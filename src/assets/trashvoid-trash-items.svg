@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 360" role="img" aria-labelledby="title desc">
+  <title id="title">TrashVoid 周边垃圾物品</title>
+  <desc id="desc">纸团、易拉罐、纸箱、纸杯、文件夹和垃圾袋，按顺序循环吸入中心。</desc>
+  <style>
+    .trash-item { transform-box: fill-box; transform-origin: center; animation: suck 8s cubic-bezier(.25,.1,.7,.8) infinite; }
+    .item-1 { --x: 58px; --y: 36px; --r: -18deg; animation-delay: -0.2s; }
+    .item-2 { --x: 302px; --y: 58px; --r: 18deg; animation-delay: -1s; }
+    .item-3 { --x: 34px; --y: 174px; --r: -10deg; animation-delay: -1.8s; }
+    .item-4 { --x: 322px; --y: 174px; --r: 12deg; animation-delay: -2.6s; }
+    .item-5 { --x: 62px; --y: 286px; --r: -14deg; animation-delay: -3.4s; }
+    .item-6 { --x: 180px; --y: 330px; --r: -8deg; animation-delay: -4.2s; }
+    .item-7 { --x: 278px; --y: 292px; --r: 14deg; animation-delay: -5s; }
+    .item-8 { --x: 218px; --y: 32px; --r: 8deg; animation-delay: -5.8s; }
+    .item-9 { --x: 124px; --y: 100px; --r: 24deg; animation-delay: -6.6s; }
+    .item-10 { --x: 252px; --y: 112px; --r: -22deg; animation-delay: -7.4s; }
+    @keyframes suck {
+      0%, 7% { opacity: 0; transform: translate(var(--x),var(--y)) rotate(var(--r)) scale(.55); }
+      15%, 68% { opacity: .98; transform: translate(var(--x),var(--y)) rotate(var(--r)) scale(1); }
+      100% { opacity: 0; transform: translate(180px,180px) rotate(220deg) scale(.06); }
+    }
+  </style>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <g class="trash-item item-1"><path d="M0 0 27-7l10 25-29 8Z" fill="#f4f0e6" stroke="#9aa9c5" stroke-width="2"/><path d="m8 9 17-3M11 17l16-3" stroke="#7b8ba9" stroke-width="2"/></g>
+    <g class="trash-item item-2"><path d="M-12-20Q0-26 12-20L10 20Q0 26-10 20Z" fill="#ef5361" stroke="#ffd0d0" stroke-width="2"/><ellipse cy="-20" rx="12" ry="4" fill="#d8e4f1" stroke="#7587a5" stroke-width="2"/><path d="M-6-3Q0 3 6-3" fill="none" stroke="#fff" stroke-width="3" opacity=".75"/></g>
+    <g class="trash-item item-3"><path d="M-17-18h34v38h-34Z" fill="#62a7ff" stroke="#b8ddff" stroke-width="2"/><path d="M-11-22h22v7h-22Z" fill="#8fc6ff" stroke="#b8ddff" stroke-width="2"/><path d="M-10-7v18M0-7v18M10-7v18" stroke="#1d5aa8" stroke-width="4"/></g>
+    <g class="trash-item item-4"><path d="m-17-15 34 0-6 36q-11 6-22 0Z" fill="#e9edf5" stroke="#7387a8" stroke-width="2"/><ellipse cy="-15" rx="17" ry="6" fill="#b9c7dd" stroke="#7387a8" stroke-width="2"/><circle cy="8" r="5" fill="#45dce0" opacity=".85"/></g>
+    <g class="trash-item item-5"><path d="m-24-15 29-9 22 12-29 9Z" fill="#f3c47e" stroke="#956d4d" stroke-width="2"/><path d="m-24-15 1 29 21 12V-12Z" fill="#d89d5d" stroke="#956d4d" stroke-width="2"/><path d="M-2-12 27-21l-1 29-27 18Z" fill="#eab36c" stroke="#956d4d" stroke-width="2"/></g>
+    <g class="trash-item item-6"><path d="M-12-20Q0-26 12-20L10 20Q0 26-10 20Z" fill="#32c7a0" stroke="#b7f7dc" stroke-width="2"/><ellipse cy="-20" rx="12" ry="4" fill="#d8e4f1" stroke="#7587a5" stroke-width="2"/><path d="M-6 1Q0-5 6 1" fill="none" stroke="#fff" stroke-width="2"/></g>
+    <g class="trash-item item-7"><path d="M-22-15Q0-28 22-15l-3 34Q0 29-19 19Z" fill="#182847" stroke="#6d82ab" stroke-width="2"/><path d="M-11-15Q-10-31 0-31t11 16" fill="none" stroke="#8ea4cc" stroke-width="3"/></g>
+    <g class="trash-item item-8"><path d="M-25-18h50v36h-50Z" fill="#d7e6f2" stroke="#8196b4" stroke-width="2"/><path d="M-25-18h50l-10-10h-50Z" fill="#eef5fa" stroke="#8196b4" stroke-width="2"/><path d="M-15-7h30M-15 3h23" stroke="#6483aa" stroke-width="3"/></g>
+    <g class="trash-item item-9"><path d="m-19-13 31-8 7 25-31 8Z" fill="#f6d36b" stroke="#a9802b" stroke-width="2"/><path d="m-8-6 14-4M-6 3 9-1" stroke="#8e6c2a" stroke-width="2"/></g>
+    <g class="trash-item item-10"><path d="m-22-15 28-9 16 15-28 9Z" fill="#9de47a" stroke="#4b9560" stroke-width="2"/><path d="m-22-15 0 25 16 13V-5Z" fill="#69bf69" stroke="#4b9560" stroke-width="2"/><path d="M-5-5 22-14v24L-6 19Z" fill="#82d773" stroke="#4b9560" stroke-width="2"/></g>
+  </g>
+</svg>
