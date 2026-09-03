@@ -1,8 +1,8 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-const emit = defineEmits(['back'])
+const emit = defineEmits(['back', 'home'])
 
 const props = defineProps({
   drive: { type: String, default: 'C:' }
@@ -12,13 +12,14 @@ const active = ref('duplicates')
 
 const features = [
   { key: 'duplicates', name: '重复文件', icon: 'Files', desc: '找出内容一样的文件，只留一份。' },
-  { key: 'apps', name: '软件管理', icon: 'FolderDelete', desc: '查看安装位置并打开系统卸载设置。' },
+  { key: 'apps', name: '软件管理', icon: 'FolderDelete', desc: '查看桌面软件和下载的图形界面程序。' },
   { key: 'leftovers', name: '卸载残留', icon: 'CopyDocument', desc: '识别卸载后留下的可疑残留目录。' },
   { key: 'large', name: '全局大文件', icon: 'Search', desc: '全盘找最大的文件，按尺寸排个队。' },
-  { key: 'recycle', name: '回收站', icon: 'Delete', desc: '查看回收站占用，确认后再永久清空。' },
+  { key: 'recycle', name: '回收站', icon: 'Delete', desc: '按 7、30 或 60 天查看旧项目，确认后再永久删除。' },
   { key: 'memory', name: '内存占用', icon: 'Odometer', desc: '查看占用最高的进程，不做强制清空。' },
   { key: 'reports', name: '报告导出', icon: 'Document', desc: '把分析结果导出成 HTML 或 CSV。' },
   { key: 'schedule', name: '定期清理', icon: 'Clock', desc: '到点自动清理，用户可选开启。' },
+  { key: 'rules', name: '规则更新', icon: 'Refresh', desc: '验签、预览并回滚清理规则。' },
   { key: 'ai', name: 'AI 解释设置', icon: 'MagicStick', desc: '让解释更懂你，也可完全离线。' }
 ]
 
@@ -29,9 +30,9 @@ const mockDuplicates = [
 ]
 
 const mockApps = [
-  { name: '微信', sizeGb: 6.8, installed: '2024-03-12' },
-  { name: 'QQ', sizeGb: 4.2, installed: '2023-11-05' },
-  { name: 'Steam', sizeGb: 42.6, installed: '2022-06-18' }
+  { name: '微信', bytes: 3127848, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', location: 'C:\\Program Files\\Tencent\\Weixin\\Weixin.exe', uninstallAvailable: true },
+  { name: 'Steam', bytes: 5774488, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', location: 'D:\\Steam\\Steam.exe', uninstallAvailable: true },
+  { name: '便携工具', bytes: 23456789, source: 'downloaded-portable', sourceLabel: '下载的便携程序', location: 'D:\\Download\\便携工具.exe', uninstallAvailable: false }
 ]
 
 const mockLeftovers = [
@@ -47,30 +48,71 @@ const mockLargeFiles = [
 
 const duplicates = ref([])
 const duplicateToken = ref(null)
+const duplicateAnalysis = ref({ scannedFiles: 0, partial: false })
 const largeFiles = ref([])
 const largeAnalysis = ref({ scannedFiles: 0, partial: false })
 const apps = ref([])
 const leftovers = ref([])
-const recycleInfo = ref({ count: 0, bytes: 0, sizeGb: 0 })
+const recycleInfo = ref({ count: 0, bytes: 0, sizeGb: 0, eligibleCount: 0, eligibleBytes: 0, eligibleSizeGb: 0, token: null })
+const recycleRetentionDays = ref(30)
+const recycleProgress = ref({ completed: 0, total: 0 })
 const memoryInfo = ref({ totalGb: 0, usedGb: 0, freeGb: 0, processes: [] })
+const ruleUpdateStatus = ref({ source: 'bundled', version: '', ruleCount: 0, canRollback: false, error: null })
+const ruleUpdatePreview = ref(null)
+const ruleUpdateToken = ref(null)
+const ruleUpdateLoading = ref(false)
 const leftoverToken = ref(null)
 const loading = ref(false)
-const reportGenerated = ref(false)
+const reportLoading = ref(false)
+const reportMessage = ref('')
 const deletingDuplicate = ref('')
 const emptyingRecycleBin = ref(false)
+const expandedDuplicateIds = ref([])
+const duplicateKeepPaths = ref({})
+let analysisRequestId = 0
+let stopRecycleProgress = null
 
 const scheduleEnabled = ref(false)
 const scheduleFrequency = ref('每周')
 const scheduleMessage = ref('')
-const aiEnabled = ref(localStorage.getItem('trashvoid-ai-enabled') !== 'false')
+const scheduleRegistered = ref(false)
 
 function remind() {
   ElMessage.info('这里是预览原型，真实桌面版会接入扫描与清理引擎。')
 }
 
-function openPath(targetPath) {
-  if (targetPath && window.trashVoidAPI?.openPath) window.trashVoidAPI.openPath(targetPath)
-  else remind()
+function showItemLocation(targetPath) {
+  if (targetPath && window.trashVoidAPI?.showItemInFolder) {
+    window.trashVoidAPI.showItemInFolder(targetPath)
+  } else {
+    remind()
+  }
+}
+
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GB`
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${value} B`
+}
+
+function formatMb(value) {
+  const size = Number(value) || 0
+  return size >= 1024 ? `${(size / 1024).toFixed(2)} GB` : `${size.toFixed(1)} MB`
+}
+
+function appSummary(app) {
+  if (app.source === 'downloaded-portable') {
+    return '这是下载目录中需要手动打开的图形界面程序；确认不用后可以移除，但先检查同目录是否有配置或数据。'
+  }
+  return '这是桌面快捷方式对应的软件；不建议直接删除程序文件，需要移除时优先使用系统卸载设置。'
+}
+
+function toggleDuplicate(group) {
+  expandedDuplicateIds.value = expandedDuplicateIds.value.includes(group.id)
+    ? expandedDuplicateIds.value.filter((id) => id !== group.id)
+    : [...expandedDuplicateIds.value, group.id]
 }
 
 function openUninstallSettings() {
@@ -94,30 +136,55 @@ function escapeCsv(value) {
 }
 
 async function loadAnalysis() {
-  if (!['duplicates', 'large', 'apps', 'leftovers', 'recycle', 'memory'].includes(active.value)) return
+  const requestId = ++analysisRequestId
+  if (!['duplicates', 'large', 'apps', 'leftovers', 'recycle', 'memory', 'rules'].includes(active.value)) {
+    loading.value = false
+    return
+  }
   loading.value = true
   try {
     if (active.value === 'duplicates' && window.trashVoidAPI?.findDuplicates) {
       const result = await window.trashVoidAPI.findDuplicates(props.drive)
+      if (requestId !== analysisRequestId) return
       duplicates.value = result.groups || result
       duplicateToken.value = result.token || null
+      duplicateAnalysis.value = {
+        scannedFiles: result.scannedFiles || 0,
+        partial: result.partial === true
+      }
+      duplicateKeepPaths.value = Object.fromEntries(duplicates.value.map((group) => [
+        group.id,
+        group.copies?.[0]?.path || group.files?.[0] || ''
+      ]))
     } else if (active.value === 'large' && window.trashVoidAPI?.findLargeFiles) {
       const result = await window.trashVoidAPI.findLargeFiles(props.drive)
+      if (requestId !== analysisRequestId) return
       largeFiles.value = result.items || result
       largeAnalysis.value = {
         scannedFiles: result.scannedFiles || largeFiles.value.length,
         partial: result.partial === true
       }
     } else if (active.value === 'apps' && window.trashVoidAPI?.listInstalledApps) {
-      apps.value = await window.trashVoidAPI.listInstalledApps()
+      const result = await window.trashVoidAPI.listInstalledApps()
+      if (requestId !== analysisRequestId) return
+      apps.value = result
     } else if (active.value === 'leftovers' && window.trashVoidAPI?.findLeftovers) {
       const result = await window.trashVoidAPI.findLeftovers()
+      if (requestId !== analysisRequestId) return
       leftovers.value = result.items || result
       leftoverToken.value = result.token || null
     } else if (active.value === 'recycle' && window.trashVoidAPI?.getRecycleBinInfo) {
-      recycleInfo.value = await window.trashVoidAPI.getRecycleBinInfo()
+      const result = await window.trashVoidAPI.getRecycleBinInfo(recycleRetentionDays.value)
+      if (requestId !== analysisRequestId) return
+      recycleInfo.value = result
     } else if (active.value === 'memory' && window.trashVoidAPI?.listMemoryProcesses) {
-      memoryInfo.value = await window.trashVoidAPI.listMemoryProcesses()
+      const result = await window.trashVoidAPI.listMemoryProcesses()
+      if (requestId !== analysisRequestId) return
+      memoryInfo.value = result
+    } else if (active.value === 'rules' && window.trashVoidAPI?.getRuleUpdateStatus) {
+      const result = await window.trashVoidAPI.getRuleUpdateStatus()
+      if (requestId !== analysisRequestId) return
+      ruleUpdateStatus.value = result
     } else {
       duplicates.value = mockDuplicates
       largeFiles.value = mockLargeFiles
@@ -125,21 +192,22 @@ async function loadAnalysis() {
       leftovers.value = mockLeftovers
     }
   } catch {
-    ElMessage.error('分析失败，请稍后再试。')
+    if (requestId === analysisRequestId) ElMessage.error('分析失败，请稍后再试。')
   } finally {
-    loading.value = false
+    if (requestId === analysisRequestId) loading.value = false
   }
 }
 
 async function emptyRecycleBin() {
+  if (!recycleInfo.value.token || recycleInfo.value.eligibleCount === 0) return
   try {
     await ElMessageBox.confirm(
-      '清空后无法从回收站恢复。确认永久删除回收站中的全部内容吗？',
-      '永久清空回收站',
+      `将永久删除回收站中已超过 ${recycleRetentionDays.value} 天的 ${recycleInfo.value.eligibleCount} 项（${formatBytes(recycleInfo.value.eligibleBytes)}）。比这更新的项目会保留，是否继续？`,
+      '永久删除旧回收站项目',
       {
         type: 'warning',
-        confirmButtonText: '永久清空',
-        cancelButtonText: '取消'
+        confirmButtonText: '确认永久删除',
+        cancelButtonText: '返回检查'
       }
     )
   } catch {
@@ -147,14 +215,24 @@ async function emptyRecycleBin() {
   }
 
   emptyingRecycleBin.value = true
+  recycleProgress.value = { completed: 0, total: recycleInfo.value.eligibleCount }
   try {
-    await window.trashVoidAPI.emptyRecycleBin()
-    recycleInfo.value = await window.trashVoidAPI.getRecycleBinInfo()
-    ElMessage.success('回收站已清空。')
+    const result = await window.trashVoidAPI.emptyRecycleBin(recycleInfo.value.token)
+    if (result.status === 'expired') {
+      ElMessage.warning('这份回收站预览已经过期，请检查刷新后的结果。')
+    } else if (result.count > 0 && result.failed > 0) {
+      ElMessage.warning(`已永久删除 ${result.count} 项，另有 ${result.failed} 项因路径变化、占用或安全检查未通过而保留。`)
+    } else if (result.count > 0) {
+      ElMessage.success(`已永久删除 ${result.count} 项，共释放 ${formatBytes(result.bytes)}。`)
+    } else {
+      ElMessage.warning('没有项目被删除，回收站内容可能已经变化。')
+    }
+    recycleInfo.value = await window.trashVoidAPI.getRecycleBinInfo(recycleRetentionDays.value)
   } catch {
-    ElMessage.error('回收站清空失败，可能有文件正在使用或权限不足。')
+    ElMessage.error('回收站旧项目删除失败，可能有文件正在使用或权限不足。')
   } finally {
     emptyingRecycleBin.value = false
+    recycleProgress.value = { completed: 0, total: 0 }
   }
 }
 
@@ -188,18 +266,41 @@ async function removeLeftover(item) {
 
 async function removeDuplicateGroup(group) {
   if (!duplicateToken.value || !window.trashVoidAPI?.trashDuplicates) return remind()
+  const keepPath = duplicateKeepPaths.value[group.id]
+  if (!keepPath || !group.files?.includes(keepPath)) {
+    ElMessage.warning('请先展开副本列表，选择要保留的一份。')
+    return
+  }
   try {
-    await ElMessageBox.confirm(`将重复组中除第一份外的 ${group.count - 1} 个文件移入回收站，是否继续？`, '确认清理重复文件', { type: 'warning' })
+    await ElMessageBox.confirm(
+      `将保留“${keepPath}”，其余 ${group.count - 1} 个副本移入回收站，是否继续？`,
+      '确认清理重复文件',
+      { type: 'warning' }
+    )
   } catch {
     return
   }
 
   deletingDuplicate.value = group.id
   try {
-    const result = await window.trashVoidAPI.trashDuplicates(duplicateToken.value, group.id)
+    const result = await window.trashVoidAPI.trashDuplicates(duplicateToken.value, group.id, keepPath)
     if (result.count > 0) {
-      duplicates.value = duplicates.value.filter((item) => item.id !== group.id)
-      ElMessage.success(`已移入回收站 ${result.count} 个文件。`)
+      if (result.failed > 0 && Array.isArray(result.remainingFiles)) {
+        const remaining = new Set(result.remainingFiles)
+        duplicates.value = duplicates.value.map((item) => item.id === group.id
+          ? {
+              ...item,
+              files: item.files.filter((filePath) => remaining.has(filePath)),
+              copies: item.copies.filter((copy) => remaining.has(copy.path)),
+              count: result.remainingFiles.length,
+              reclaimableBytes: item.bytes * Math.max(0, result.remainingFiles.length - 1)
+            }
+          : item)
+        ElMessage.warning(`已移入回收站 ${result.count} 个文件，另有 ${result.failed} 个未能处理。`)
+      } else {
+        duplicates.value = duplicates.value.filter((item) => item.id !== group.id)
+        ElMessage.success(`已移入回收站 ${result.count} 个文件。`)
+      }
     } else {
       ElMessage.warning('没有文件被移入回收站。')
     }
@@ -210,29 +311,119 @@ async function removeDuplicateGroup(group) {
   }
 }
 
+async function selectRuleUpdate() {
+  if (!window.trashVoidAPI?.selectRuleUpdate) return remind()
+  ruleUpdateLoading.value = true
+  try {
+    const result = await window.trashVoidAPI.selectRuleUpdate()
+    if (result.status !== 'ready') return
+    ruleUpdatePreview.value = result.preview
+    ruleUpdateToken.value = result.token
+  } catch (error) {
+    ElMessage.error(error?.message || '规则包校验失败。')
+  } finally {
+    ruleUpdateLoading.value = false
+  }
+}
+
+async function applyRuleUpdate() {
+  if (!ruleUpdateToken.value || !ruleUpdatePreview.value) return
+  const changes = ruleUpdatePreview.value.changes
+  const riskUpgrades = changes.changed.filter((item) => item.beforeRisk === 'caution' && item.afterRisk === 'safe').length
+  try {
+    await ElMessageBox.confirm(
+      `版本 ${ruleUpdatePreview.value.version}：新增 ${changes.added.length} 条、修改 ${changes.changed.length} 条、移除 ${changes.removed.length} 条。${riskUpgrades ? `其中 ${riskUpgrades} 条从“需确认”改为“低风险”。` : ''}应用后必须重新扫描，是否继续？`,
+      '应用已验签规则包',
+      { type: riskUpgrades ? 'warning' : 'info', confirmButtonText: '应用并重新扫描', cancelButtonText: '继续检查' }
+    )
+  } catch {
+    return
+  }
+  ruleUpdateLoading.value = true
+  try {
+    const result = await window.trashVoidAPI.applyRuleUpdate(ruleUpdateToken.value)
+    if (result.status === 'busy') ElMessage.warning('扫描正在进行，请结束扫描后重新选择规则包。')
+    else if (result.status === 'expired') ElMessage.warning('规则包预览已过期，请重新选择。')
+    else if (result.status === 'applied') {
+      ruleUpdateStatus.value = result
+      ElMessage.success('规则已更新，旧扫描结果已经失效，请重新扫描。')
+    }
+    ruleUpdatePreview.value = null
+    ruleUpdateToken.value = null
+  } catch (error) {
+    ElMessage.error(error?.message || '规则更新失败，仍会使用原有规则。')
+  } finally {
+    ruleUpdateLoading.value = false
+  }
+}
+
+async function rollbackRuleUpdate() {
+  if (!ruleUpdateStatus.value.canRollback || !window.trashVoidAPI?.rollbackRuleUpdate) return
+  try {
+    await ElMessageBox.confirm(
+      '回滚后旧扫描结果会失效，需要重新扫描。是否继续？',
+      '回滚清理规则',
+      { type: 'warning', confirmButtonText: '确认回滚', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  ruleUpdateLoading.value = true
+  try {
+    const result = await window.trashVoidAPI.rollbackRuleUpdate()
+    if (result.status === 'busy') ElMessage.warning('扫描正在进行，请结束扫描后再回滚。')
+    else if (result.status === 'rolled-back') {
+      ruleUpdateStatus.value = result
+      ruleUpdatePreview.value = null
+      ruleUpdateToken.value = null
+      ElMessage.success('规则已回滚，旧扫描结果已经失效。')
+    } else ElMessage.warning('没有可回滚的规则版本。')
+  } catch (error) {
+    ElMessage.error(error?.message || '规则回滚失败。')
+  } finally {
+    ruleUpdateLoading.value = false
+  }
+}
+
 watch(active, loadAnalysis, { immediate: true })
-watch(aiEnabled, (enabled) => localStorage.setItem('trashvoid-ai-enabled', String(enabled)))
+watch(recycleRetentionDays, () => {
+  if (active.value === 'recycle') loadAnalysis()
+})
 
 onMounted(async () => {
+  stopRecycleProgress = window.trashVoidAPI?.onRecycleProgress?.((progress) => {
+    if (!emptyingRecycleBin.value) return
+    recycleProgress.value = {
+      completed: Number(progress?.completed) || 0,
+      total: Number(progress?.total) || recycleInfo.value.eligibleCount
+    }
+  })
   if (!window.trashVoidAPI?.getSchedule) return
   try {
     const schedule = await window.trashVoidAPI.getSchedule()
     scheduleEnabled.value = schedule.enabled
     scheduleFrequency.value = schedule.frequency
+    scheduleRegistered.value = schedule.registered === true
+    if (schedule.enabled && !schedule.registered) {
+      scheduleMessage.value = '配置显示已开启，但系统计划任务不存在，请重新关闭后开启。'
+    }
   } catch {
     scheduleMessage.value = '无法读取定期清理设置。'
   }
 })
 
+onBeforeUnmount(() => stopRecycleProgress?.())
+
 async function saveSchedule() {
   if (!window.trashVoidAPI?.setSchedule) return
   try {
-    await window.trashVoidAPI.setSchedule({
+    const schedule = await window.trashVoidAPI.setSchedule({
       enabled: scheduleEnabled.value,
       frequency: scheduleFrequency.value,
       drive: props.drive
     })
-    scheduleMessage.value = scheduleEnabled.value ? '已保存定期清理计划。' : '已关闭定期清理计划。'
+    scheduleRegistered.value = schedule.registered === true
+    scheduleMessage.value = scheduleRegistered.value ? '定期清理计划已写入 Windows 任务计划程序。' : '已关闭定期清理计划。'
   } catch {
     scheduleEnabled.value = false
     scheduleMessage.value = '计划保存失败，可能需要系统权限。'
@@ -240,33 +431,42 @@ async function saveSchedule() {
 }
 
 async function exportReport(format) {
-  let report = {
-    drive: props.drive,
-    generatedAt: new Date().toISOString(),
-    largeFiles: largeFiles.value,
-    duplicates: duplicates.value
-  }
-  if (window.trashVoidAPI?.getReportData) report = await window.trashVoidAPI.getReportData(props.drive)
+  reportLoading.value = true
+  reportMessage.value = '正在重新扫描大文件和重复文件，请稍候…'
+  try {
+    let report = {
+      drive: props.drive,
+      generatedAt: new Date().toISOString(),
+      largeFiles: largeFiles.value,
+      duplicates: duplicates.value
+    }
+    if (window.trashVoidAPI?.getReportData) report = await window.trashVoidAPI.getReportData(props.drive)
 
-  const content = format === 'CSV'
-    ? [
-        '类型,名称,路径,大小GB,数量',
-        ...report.largeFiles.map((item) => [
-          '大文件', item.name, item.path, item.sizeGb, 1
-        ].map(escapeCsv).join(',')),
-        ...report.duplicates.map((item) => [
-          '重复文件', item.name, item.files.join(' | '), item.sizeGb, item.count
-        ].map(escapeCsv).join(','))
-      ].join('\n')
-    : `<html><meta charset="utf-8"><title>TrashVoid 报告</title><body><h1>TrashVoid 报告</h1><p>盘符：${escapeHtml(report.drive)}</p><p>生成时间：${escapeHtml(report.generatedAt)}</p><h2>大文件</h2><pre>${escapeHtml(JSON.stringify(report.largeFiles, null, 2))}</pre><h2>重复文件</h2><pre>${escapeHtml(JSON.stringify(report.duplicates, null, 2))}</pre></body></html>`
-  const blob = new Blob([content], { type: format === 'CSV' ? 'text/csv;charset=utf-8' : 'text/html;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `trashvoid-report-${report.drive}.${format.toLowerCase()}`
-  a.click()
-  URL.revokeObjectURL(url)
-  reportGenerated.value = true
+    reportMessage.value = '扫描完成，正在生成报告文件…'
+    const content = format === 'CSV'
+      ? [
+          '类型,名称,路径,大小GB,数量,解释',
+          ...report.largeFiles.map((item) => [
+            '大文件', item.name, item.path, item.sizeGb, 1, item.plainSummary || ''
+          ].map(escapeCsv).join(',')),
+          ...report.duplicates.map((item) => [
+            '重复文件', item.name, (item.files || []).join(' | '), item.sizeGb, item.count, item.plainSummary || ''
+          ].map(escapeCsv).join(','))
+        ].join('\n')
+      : `<html><meta charset="utf-8"><title>TrashVoid 报告</title><body><h1>TrashVoid 报告</h1><p>盘符：${escapeHtml(report.drive)}</p><p>生成时间：${escapeHtml(report.generatedAt)}</p><h2>大文件</h2><pre>${escapeHtml(JSON.stringify(report.largeFiles, null, 2))}</pre><h2>重复文件</h2><pre>${escapeHtml(JSON.stringify(report.duplicates, null, 2))}</pre></body></html>`
+    const blob = new Blob([content], { type: format === 'CSV' ? 'text/csv;charset=utf-8' : 'text/html;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `trashvoid-report-${report.drive}.${format.toLowerCase()}`
+    a.click()
+    URL.revokeObjectURL(url)
+    reportMessage.value = '报告已生成并下载。'
+  } catch {
+    reportMessage.value = '报告生成失败，请稍后重试。'
+  } finally {
+    reportLoading.value = false
+  }
 }
 </script>
 
@@ -274,7 +474,10 @@ async function exportReport(format) {
   <main class="page advanced-page">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">TV</span> TrashVoid</div>
-      <el-button text @click="$emit('back')">回到主流程</el-button>
+      <div class="topbar-actions">
+        <el-button text @click="$emit('back')">返回扫盘界面</el-button>
+        <el-button text @click="$emit('home')">返回主页</el-button>
+      </div>
     </header>
 
     <section class="advanced-body">
@@ -300,34 +503,82 @@ async function exportReport(format) {
           <div class="panel-title">重复文件</div>
           <el-skeleton v-if="loading" :rows="3" animated />
           <div v-else-if="duplicates.length === 0" class="muted">没有找到重复文件。</div>
-          <div v-for="d in duplicates" v-else :key="d.id" class="row-item">
-            <span>{{ d.name }}</span>
-            <span class="muted">{{ d.count }} 份 / {{ d.sizeGb }} GB</span>
-            <el-button size="small" :loading="deletingDuplicate === d.id" @click="removeDuplicateGroup(d)">移入回收站</el-button>
+          <template v-else>
+            <p class="panel-note">
+              已检查 {{ duplicateAnalysis.scannedFiles }} 个文件；
+              {{ duplicateAnalysis.partial ? '达到时间或数量上限，当前结果为部分统计。' : '本次扫描已完成。' }}
+            </p>
+          <div v-for="d in duplicates" :key="d.id" class="advanced-entry">
+            <div class="row-item">
+              <div class="advanced-item-main">
+                <strong>{{ d.name }}</strong>
+                <span class="muted">{{ d.count }} 份 · 每份 {{ formatBytes(d.bytes) }} · 可释放 {{ formatBytes(d.reclaimableBytes) }}</span>
+              </div>
+              <el-button size="small" @click="toggleDuplicate(d)">
+                {{ expandedDuplicateIds.includes(d.id) ? '收起副本' : '查看并选择副本' }}
+              </el-button>
+              <el-button
+                size="small"
+                :disabled="!duplicateKeepPaths[d.id]"
+                :loading="deletingDuplicate === d.id"
+                @click="removeDuplicateGroup(d)"
+              >
+                清理其余副本
+              </el-button>
+            </div>
+            <p class="advanced-summary">{{ d.plainSummary }}</p>
+            <el-radio-group
+              v-if="expandedDuplicateIds.includes(d.id)"
+              v-model="duplicateKeepPaths[d.id]"
+              class="duplicate-copies"
+            >
+              <div v-for="copy in d.copies" :key="copy.id" class="duplicate-copy">
+                <el-radio :value="copy.path">保留这份</el-radio>
+                <div class="advanced-item-main">
+                  <span class="item-path">{{ copy.path }}</span>
+                  <p class="advanced-summary">{{ copy.plainSummary }}</p>
+                </div>
+                <span class="tone-caution">{{ formatBytes(copy.bytes) }}</span>
+                <el-button size="small" @click="showItemLocation(copy.path)">查找位置</el-button>
+              </div>
+            </el-radio-group>
           </div>
+          </template>
         </template>
 
         <template v-else-if="active === 'apps'">
-          <div class="panel-title">已安装软件</div>
-          <p class="panel-note">这是 Windows 登记的程序清单；发布者或大小未知时，不代表它有问题，请先查看位置和卸载入口。</p>
-          <div v-if="apps.length === 0" class="muted">没有读取到已安装软件。</div>
+          <div class="panel-title">可直接使用的软件</div>
+          <p class="panel-note">这里只认定两类：桌面上有快捷方式的软件，以及下载目录中需要手动打开的图形界面程序。安装包、后台组件和普通文件夹不计入。</p>
+          <el-skeleton v-if="loading" :rows="4" animated />
+          <div v-else-if="apps.length === 0" class="muted">没有找到符合当前定义的软件。</div>
           <div v-for="a in apps" v-else :key="a.id || a.name" class="row-item">
-            <span>{{ a.name }}</span>
-            <span class="muted">{{ a.version || '版本未知' }}</span>
-            <span class="muted">{{ a.publisher || '发布者未知' }}</span>
-            <span class="muted">{{ a.sizeGb ? `${a.sizeGb} GB` : '大小未知' }}</span>
-            <el-button size="small" @click="openPath(a.location)">查看位置</el-button>
-            <el-button size="small" @click="openUninstallSettings">打开卸载设置</el-button>
+            <div class="advanced-item-main">
+              <strong>{{ a.name }}</strong>
+              <span class="item-path">{{ a.location || a.shortcutPath || '位置未知' }}</span>
+              <p class="advanced-summary">{{ appSummary(a) }}</p>
+            </div>
+            <span class="software-source-tag" :class="{ portable: a.source === 'downloaded-portable' }">
+              {{ a.sourceLabel || '来源未知' }}
+            </span>
+            <span class="muted">{{ a.bytes != null ? formatBytes(a.bytes) : '大小未知' }}</span>
+            <el-button size="small" :disabled="!a.location" @click="showItemLocation(a.location)">查看位置</el-button>
+            <el-button v-if="a.uninstallAvailable" size="small" @click="openUninstallSettings">打开卸载设置</el-button>
           </div>
         </template>
 
         <template v-else-if="active === 'leftovers'">
           <div class="panel-title">残留清理</div>
-          <div v-if="leftovers.length === 0" class="muted">没有发现可疑残留。</div>
+          <p class="panel-note">这里只显示“卸载登记异常且目录名完全一致”的项目；仍需确认软件已经卸载。</p>
+          <el-skeleton v-if="loading" :rows="3" animated />
+          <div v-else-if="leftovers.length === 0" class="muted">没有发现高置信度残留。</div>
           <div v-for="l in leftovers" v-else :key="l.id || l.name" class="row-item">
-            <span>{{ l.name }}</span>
-            <span class="muted">{{ l.sizeMb ? `${l.sizeMb} MB` : '待确认' }}</span>
-            <el-button size="small" @click="openPath(l.path)">查看位置</el-button>
+            <div class="advanced-item-main">
+              <strong>{{ l.name }}</strong>
+              <span class="item-path">{{ l.path }}</span>
+              <p class="advanced-summary">{{ l.plainSummary }}</p>
+            </div>
+            <span class="muted">{{ formatMb(l.sizeMb) }}</span>
+            <el-button size="small" @click="showItemLocation(l.path)">查看位置</el-button>
             <el-button size="small" @click="removeLeftover(l)">移入回收站</el-button>
           </div>
         </template>
@@ -342,10 +593,13 @@ async function exportReport(format) {
               {{ largeAnalysis.partial ? '达到时间或数量上限，当前结果为部分统计。' : '本次扫描已完成。' }}
             </p>
             <div v-for="f in largeFiles" :key="f.id" class="row-item">
-              <span>{{ f.name }}</span>
-              <span class="muted">{{ f.path }}</span>
-              <span class="tone-caution">{{ f.sizeGb }} GB</span>
-              <el-button size="small" @click="openPath(f.path)">查找位置</el-button>
+              <div class="advanced-item-main">
+                <strong>{{ f.name }}</strong>
+                <span class="item-path">{{ f.path }}</span>
+                <p class="advanced-summary">{{ f.plainSummary }}</p>
+              </div>
+              <span class="tone-caution">{{ formatBytes(f.bytes) }}</span>
+              <el-button size="small" @click="showItemLocation(f.path)">查找位置</el-button>
             </div>
           </template>
         </template>
@@ -354,22 +608,44 @@ async function exportReport(format) {
           <div class="panel-title">回收站管理</div>
           <el-skeleton v-if="loading" :rows="2" animated />
           <template v-else>
-            <p class="panel-note">清空是永久删除操作，建议先打开回收站确认内容。</p>
+            <p class="panel-note">默认参考 Windows 存储感知的 30 天保留方式。TrashVoid 不会自动清空，也不会删除比所选天数更新的项目。</p>
+            <div class="recycle-retention">
+              <span>只处理已在回收站超过</span>
+              <el-select v-model="recycleRetentionDays" size="small" :disabled="emptyingRecycleBin">
+                <el-option label="7 天" :value="7" />
+                <el-option label="30 天（推荐）" :value="30" />
+                <el-option label="60 天" :value="60" />
+              </el-select>
+            </div>
             <div class="row-item">
-              <span>当前用户回收站</span>
+              <span>当前可恢复内容</span>
               <span class="muted">{{ recycleInfo.count }} 项</span>
-              <span class="tone-caution">{{ recycleInfo.sizeGb }} GB</span>
+              <span class="tone-caution">{{ formatBytes(recycleInfo.bytes) }}</span>
               <el-button size="small" @click="openRecycleBin">打开回收站</el-button>
+            </div>
+            <div class="row-item">
+              <span>超过 {{ recycleRetentionDays }} 天</span>
+              <span class="muted">{{ recycleInfo.eligibleCount }} 项</span>
+              <span class="tone-caution">{{ formatBytes(recycleInfo.eligibleBytes) }}</span>
               <el-button
                 size="small"
                 type="danger"
-                :disabled="recycleInfo.count === 0"
+                :disabled="recycleInfo.eligibleCount === 0 || !recycleInfo.token"
                 :loading="emptyingRecycleBin"
                 @click="emptyRecycleBin"
               >
-                永久清空
+                永久删除旧项目
               </el-button>
             </div>
+            <div v-if="emptyingRecycleBin" class="recycle-progress" aria-live="polite">
+              <el-progress
+                :percentage="recycleProgress.total ? Math.round(recycleProgress.completed / recycleProgress.total * 100) : 0"
+                :stroke-width="8"
+              />
+              <span>正在核对并删除：{{ recycleProgress.completed }} / {{ recycleProgress.total }} 项</span>
+            </div>
+            <p v-if="recycleInfo.scanPartial" class="panel-note tone-caution">部分目录未能完整统计，本次只会处理已经成功核对的项目。</p>
+            <p v-if="recycleInfo.orphanMetadataCount" class="panel-note">已忽略 {{ recycleInfo.orphanMetadataCount }} 条没有对应文件的失效索引，不会把它们当成可恢复内容或删除目标。</p>
           </template>
         </template>
 
@@ -385,9 +661,20 @@ async function exportReport(format) {
               <el-button size="small" @click="openTaskManager">打开任务管理器</el-button>
             </div>
             <div v-for="process in memoryInfo.processes" :key="`${process.pid}-${process.name}`" class="row-item">
-              <span>{{ process.name }}</span>
+              <div class="advanced-item-main">
+                <strong>{{ process.name }}</strong>
+                <span class="item-path">{{ process.executablePath || '系统未提供程序位置' }}</span>
+                <p class="advanced-summary">{{ process.plainSummary }}</p>
+              </div>
               <span class="muted">PID {{ process.pid }}</span>
               <span class="tone-caution">{{ process.memoryMb }} MB</span>
+              <el-button
+                size="small"
+                :disabled="!process.executablePath"
+                @click="showItemLocation(process.executablePath)"
+              >
+                查找位置
+              </el-button>
             </div>
           </template>
         </template>
@@ -396,16 +683,22 @@ async function exportReport(format) {
           <div class="panel-title">报告导出</div>
           <div class="row-item">
             <span>导出当前分析报告</span>
-            <el-button size="small" @click="exportReport('HTML')">导出 HTML</el-button>
-            <el-button size="small" @click="exportReport('CSV')">导出 CSV</el-button>
+            <el-button size="small" :loading="reportLoading" @click="exportReport('HTML')">导出 HTML</el-button>
+            <el-button size="small" :loading="reportLoading" @click="exportReport('CSV')">导出 CSV</el-button>
           </div>
-          <p v-if="reportGenerated" class="muted">报告已生成并下载。</p>
+          <div v-if="reportLoading" class="report-progress">
+            <el-progress :percentage="100" :indeterminate="true" :duration="2" :show-text="false" />
+          </div>
+          <p v-if="reportMessage" class="muted">{{ reportMessage }}</p>
         </template>
 
         <template v-else-if="active === 'schedule'">
           <div class="panel-title">定期清理</div>
           <div class="row-item">
             <span>启用定时自动清理</span>
+            <el-tag :type="scheduleRegistered ? 'success' : 'info'">
+              {{ scheduleRegistered ? '系统任务已登记' : '系统任务未登记' }}
+            </el-tag>
             <el-switch v-model="scheduleEnabled" @change="saveSchedule" />
           </div>
           <div class="row-item">
@@ -419,13 +712,92 @@ async function exportReport(format) {
           <p v-if="scheduleMessage" class="muted">{{ scheduleMessage }}</p>
         </template>
 
+        <template v-else-if="active === 'rules'">
+          <div class="panel-title">清理规则更新</div>
+          <el-skeleton v-if="loading" :rows="3" animated />
+          <template v-else>
+            <p class="panel-note">规则包必须通过内置公钥验签和全部安全校验，选择后只显示变化，不会自动启用。应用或回滚后都需要重新扫描。</p>
+            <el-alert
+              v-if="ruleUpdateStatus.error"
+              type="warning"
+              :closable="false"
+              title="外部规则未能通过校验，当前已自动使用内置规则。"
+              :description="ruleUpdateStatus.error"
+              show-icon
+            />
+            <div class="row-item">
+              <div class="advanced-item-main">
+                <strong>{{ ruleUpdateStatus.source === 'signed-update' ? '已签名更新规则' : '软件内置规则' }}</strong>
+                <span class="muted">版本 {{ ruleUpdateStatus.version || '未知' }} · {{ ruleUpdateStatus.ruleCount }} 条规则</span>
+                <span class="item-path">验签密钥：{{ ruleUpdateStatus.keyId }}</span>
+              </div>
+              <el-button size="small" :loading="ruleUpdateLoading" @click="selectRuleUpdate">选择规则包</el-button>
+              <el-button
+                size="small"
+                :disabled="!ruleUpdateStatus.canRollback"
+                :loading="ruleUpdateLoading"
+                @click="rollbackRuleUpdate"
+              >
+                回滚规则
+              </el-button>
+            </div>
+            <div v-if="ruleUpdateStatus.previousVersion" class="rule-previous muted">
+              可回滚版本：{{ ruleUpdateStatus.previousVersion }}
+            </div>
+
+            <section v-if="ruleUpdatePreview" class="rule-preview">
+              <div class="rule-preview-heading">
+                <div>
+                  <strong>待应用版本 {{ ruleUpdatePreview.version }}</strong>
+                  <p>共 {{ ruleUpdatePreview.ruleCount }} 条规则，签名已通过。</p>
+                </div>
+                <el-button type="primary" size="small" :loading="ruleUpdateLoading" @click="applyRuleUpdate">确认应用</el-button>
+              </div>
+              <div class="rule-change-summary">
+                <el-tag type="success">新增 {{ ruleUpdatePreview.changes.added.length }}</el-tag>
+                <el-tag type="warning">修改 {{ ruleUpdatePreview.changes.changed.length }}</el-tag>
+                <el-tag type="danger">移除 {{ ruleUpdatePreview.changes.removed.length }}</el-tag>
+                <el-tag type="info">未变 {{ ruleUpdatePreview.changes.unchangedCount }}</el-tag>
+              </div>
+              <details v-if="ruleUpdatePreview.changes.added.length">
+                <summary>查看新增规则</summary>
+                <div v-for="item in ruleUpdatePreview.changes.added" :key="`added-${item.id}`" class="rule-change-item">
+                  <strong>{{ item.label }}</strong>
+                  <span>{{ item.id }} · v{{ item.revision }} · {{ item.risk === 'safe' ? '低风险' : '需确认' }}</span>
+                </div>
+              </details>
+              <details v-if="ruleUpdatePreview.changes.changed.length">
+                <summary>查看修改规则</summary>
+                <div v-for="item in ruleUpdatePreview.changes.changed" :key="`changed-${item.id}`" class="rule-change-item">
+                  <strong>{{ item.label }}</strong>
+                  <span>
+                    {{ item.id }} · v{{ item.beforeRevision }} → v{{ item.afterRevision }} ·
+                    {{ item.beforeRisk === 'safe' ? '低风险' : '需确认' }} → {{ item.afterRisk === 'safe' ? '低风险' : '需确认' }}
+                  </span>
+                </div>
+              </details>
+              <details v-if="ruleUpdatePreview.changes.removed.length">
+                <summary>查看移除规则</summary>
+                <div v-for="item in ruleUpdatePreview.changes.removed" :key="`removed-${item.id}`" class="rule-change-item">
+                  <strong>{{ item.label }}</strong>
+                  <span>{{ item.id }} · v{{ item.revision }}</span>
+                </div>
+              </details>
+            </section>
+          </template>
+        </template>
+
         <template v-else-if="active === 'ai'">
           <div class="panel-title">AI 解释设置</div>
           <div class="row-item">
-            <span>使用 AI 补充解释</span>
-            <el-switch v-model="aiEnabled" />
+            <span>本地名称与路径推理</span>
+            <el-tag type="success" effect="dark">已启用</el-tag>
           </div>
-          <p class="muted">默认本地规则先行，没有网络也能用。</p>
+          <div class="row-item">
+            <span>联网 AI 疑难项补充</span>
+            <el-tag type="info">待配置模型</el-tag>
+          </div>
+          <p class="muted">当前完全离线运行；联网 AI 只会用于本地规则无法识别的项目。</p>
         </template>
       </div>
     </section>
@@ -525,5 +897,177 @@ async function exportReport(format) {
 .row-item > span:first-child {
   flex: 1;
   min-width: 0;
+}
+
+.advanced-entry + .advanced-entry {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.advanced-item-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.advanced-item-main strong {
+  font-size: 14px;
+}
+
+.software-source-tag {
+  padding: 3px 8px;
+  border: 1px solid rgba(98, 167, 255, 0.38);
+  border-radius: 999px;
+  background: rgba(98, 167, 255, 0.08);
+  color: #9bc4ff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.software-source-tag.portable {
+  border-color: rgba(255, 194, 75, 0.38);
+  background: rgba(255, 194, 75, 0.08);
+  color: var(--amber);
+}
+
+.item-path {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.advanced-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.advanced-entry > .advanced-summary {
+  margin: -4px 0 10px;
+}
+
+.duplicate-copies {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  margin: 0 0 12px;
+  padding: 4px 12px;
+  border: 1px solid rgba(69, 240, 168, 0.18);
+  border-radius: 8px;
+  background: rgba(6, 13, 29, 0.5);
+}
+
+.duplicate-copy {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.duplicate-copy:first-child {
+  border-top: 0;
+}
+
+.report-progress {
+  margin-top: 12px;
+}
+
+.rule-previous {
+  margin: 2px 0 12px;
+  font-size: 12px;
+}
+
+.rule-preview {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid rgba(69, 240, 168, 0.25);
+  border-radius: 8px;
+  background: rgba(6, 13, 29, 0.52);
+}
+
+.rule-preview-heading,
+.rule-change-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rule-preview-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.rule-change-summary {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+
+.rule-preview details {
+  padding: 9px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.rule-preview summary {
+  color: var(--green-soft);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.rule-change-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 0 0 14px;
+  font-size: 12px;
+}
+
+.rule-change-item span {
+  color: var(--muted);
+}
+
+.recycle-retention,
+.recycle-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.recycle-retention .el-select {
+  width: 150px;
+}
+
+.recycle-progress {
+  align-items: stretch;
+  flex-direction: column;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .feature-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .row-item,
+  .duplicate-copy {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .advanced-item-main {
+    flex-basis: 100%;
+  }
 }
 </style>

@@ -40,8 +40,8 @@ export const categories = [
         sizeGb: 14.2,
         modified: '持续更新',
         type: 'folder',
-        what: '已安装软件的正式住处。',
-        result: '想清它请去卸载软件，别直接删文件夹。'
+        what: '系统用来存放多个程序文件的受保护目录，它本身不算一个软件。',
+        result: '不要直接删除；需要移除其中的软件时请使用卸载设置。'
       },
       {
         id: 'sys-pagefile',
@@ -67,71 +67,81 @@ export const categories = [
   },
   {
     key: 'apps',
-    name: '应用',
-    sizeGb: 126.8,
-    count: 342,
+    name: '软件',
+    sizeGb: 0.23,
+    count: 5,
     tone: 'caution',
-    note: '已安装软件和它们的家当。',
+    note: '桌面快捷方式对应的软件，以及下载后需手动打开的图形界面程序。',
     files: [
       {
         id: 'app-steam',
         name: 'Steam',
-        path: 'C:\\Program Files (x86)\\Steam',
-        sizeGb: 42.6,
+        path: 'D:\\Steam\\Steam.exe',
+        sizeGb: 0.01,
         modified: '2026-08-18',
         type: 'app',
-        what: '游戏平台和它下载的游戏。',
-        result: '卸载会连游戏一起清掉，先想清楚。'
+        softwareSource: 'desktop-shortcut',
+        softwareSourceLabel: '桌面快捷方式',
+        what: '桌面上有快捷方式、可以直接打开并使用的软件。',
+        result: '需要移除时优先使用系统卸载设置。'
       },
       {
         id: 'app-wechat',
         name: '微信',
-        path: 'C:\\Program Files\\WeChat',
-        sizeGb: 6.8,
+        path: 'C:\\Program Files\\Tencent\\Weixin\\Weixin.exe',
+        sizeGb: 0.01,
         modified: '2026-08-20',
         type: 'app',
-        what: '聊天软件本体。',
-        result: '卸载后聊天记录会保留在数据目录，但软件要重装。'
+        softwareSource: 'desktop-shortcut',
+        softwareSourceLabel: '桌面快捷方式',
+        what: '桌面上有快捷方式、可以直接打开并使用的软件。',
+        result: '需要移除时优先使用系统卸载设置。'
       },
       {
         id: 'app-qq',
         name: 'QQ',
-        path: 'C:\\Program Files\\Tencent\\QQ',
-        sizeGb: 4.2,
+        path: 'C:\\Program Files\\Tencent\\QQ\\QQ.exe',
+        sizeGb: 0.01,
         modified: '2026-08-19',
         type: 'app',
-        what: '聊天软件本体。',
-        result: '卸载前记得备份聊天文件。'
+        softwareSource: 'desktop-shortcut',
+        softwareSourceLabel: '桌面快捷方式',
+        what: '桌面上有快捷方式、可以直接打开并使用的软件。',
+        result: '需要移除时优先使用系统卸载设置。'
       },
       {
         id: 'app-edge',
         name: 'Edge 浏览器',
-        path: 'C:\\Program Files (x86)\\Microsoft\\Edge',
-        sizeGb: 1.9,
+        path: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+        sizeGb: 0.01,
         modified: '2026-08-21',
         type: 'app',
-        what: '系统自带的浏览器。',
-        result: '卸载可能影响系统更新，通常不建议。'
+        softwareSource: 'desktop-shortcut',
+        softwareSourceLabel: '桌面快捷方式',
+        what: '桌面上有快捷方式、可以直接打开并使用的软件。',
+        result: '需要移除时优先使用系统卸载设置。'
       },
       {
-        id: 'app-cloudmusic',
-        name: '网易云音乐',
-        path: 'C:\\Program Files\\CloudMusic',
-        sizeGb: 1.4,
+        id: 'app-portable',
+        name: '便携工具',
+        path: 'D:\\Download\\便携工具.exe',
+        sizeGb: 0.19,
         modified: '2026-07-30',
         type: 'app',
-        what: '音乐软件本体。',
-        result: '卸载后本地下载的歌可能一起没，先导出歌单。'
+        softwareSource: 'downloaded-portable',
+        softwareSourceLabel: '下载的便携程序',
+        what: '下载目录中需要手动双击打开、具有图形功能界面的程序。',
+        result: '确认不用后可以移除，但先检查同目录是否有配置或数据。'
       }
     ]
   },
   {
     key: 'files',
-    name: '我的文件',
+    name: '文件夹',
     sizeGb: 108.2,
     count: 4531,
     tone: 'info',
-    note: '下载、文档、图片和视频。',
+    note: '下载、文档、图片、视频等用户文件夹。',
     files: [
       {
         id: 'file-downloads',
@@ -187,11 +197,11 @@ export const categories = [
   },
   {
     key: 'junk',
-    name: '临时垃圾',
+    name: '临时文件',
     sizeGb: 12.4,
     count: 3820,
     tone: 'safe',
-    note: '软件用完随手留下的边角料。',
+    note: '缓存、日志及软件运行留下的临时内容。',
     files: [
       {
         id: 'junk-temp',
@@ -259,40 +269,10 @@ export const cleanupGroups = [
         name: '系统临时文件',
         path: 'C:\\Windows\\Temp',
         sizeGb: 2.4,
+        type: 'cache',
+        risk: 'safe',
         what: '软件干活时随手留下的边角料。',
         result: '不痛不痒，下次用到会重新生成。'
-      },
-      {
-        id: 'recycle',
-        name: '回收站',
-        path: '回收站',
-        sizeGb: 1.8,
-        what: '删除文件的后悔药仓库。',
-        result: '清空后后悔药失效，无法找回。'
-      },
-      {
-        id: 'chrome',
-        name: 'Chrome 缓存',
-        path: '...\\Chrome\\Cache',
-        sizeGb: 0.86,
-        what: '浏览器给网页存的临时副本。',
-        result: '网页加载会慢一点点，刷新后重新缓存。'
-      },
-      {
-        id: 'wechat',
-        name: '微信缓存',
-        path: '...\\WeChat\\FileStorage',
-        sizeGb: 1.2,
-        what: '微信聊天里图片视频的本地存档。',
-        result: '聊天记录还在，旧图片视频可能打不开，可重新下载。'
-      },
-      {
-        id: 'qq',
-        name: 'QQ 缓存',
-        path: '...\\Tencent\\QQ',
-        sizeGb: 0.64,
-        what: 'QQ 消息和头像的本地缓存。',
-        result: '聊天记录还在，旧头像图片可能重新加载。'
       }
     ]
   },
@@ -301,40 +281,7 @@ export const cleanupGroups = [
     title: '看清楚再删',
     summary: '可能有用，先想一下',
     expanded: false,
-    items: [
-      {
-        id: 'downloads',
-        name: '下载文件夹旧文件',
-        path: 'C:\\Users\\你\\Downloads',
-        sizeGb: 4.2,
-        what: '以前下载过、很久没动的文件。',
-        result: '删掉后需要时得重新下载，请先翻一眼。'
-      },
-      {
-        id: 'installers',
-        name: '旧安装包',
-        path: 'C:\\Users\\你\\Downloads\\setup*.exe',
-        sizeGb: 1.6,
-        what: '软件装完就没用的安装程序。',
-        result: '以后重装软件需要重新下载。'
-      },
-      {
-        id: 'duplicates',
-        name: '重复文件',
-        path: '全盘扫描',
-        sizeGb: 2.9,
-        what: '内容一模一样、只是存了好几份的文件。',
-        result: '每份都保留会浪费空间，确认后只留一份。'
-      },
-      {
-        id: 'update-cache',
-        name: 'Windows 更新缓存',
-        path: 'C:\\Windows\\SoftwareDistribution',
-        sizeGb: 3.1,
-        what: '系统更新下载的临时文件。',
-        result: '删掉后下次更新可能重新下载，不影响已装更新。'
-      }
-    ]
+    items: []
   },
   {
     key: 'forbidden',
@@ -363,8 +310,8 @@ export const cleanupGroups = [
         name: 'Program Files',
         path: 'C:\\Program Files',
         sizeGb: 14.2,
-        what: '已安装软件的正式住处。',
-        result: '想清它请去卸载软件，别直接删文件夹。'
+        what: '存放多个程序文件的受保护目录，它本身不算一个软件。',
+        result: '不要直接删除；需要移除其中的软件时请使用卸载设置。'
       },
       {
         id: 'pagefile',

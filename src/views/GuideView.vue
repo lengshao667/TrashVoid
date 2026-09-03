@@ -6,23 +6,23 @@ defineEmits(['start', 'back'])
 const steps = [
   {
     icon: 'Search',
-    title: '先认识清理项',
-    desc: '系统、应用、我的文件、临时垃圾，先看懂谁占了空间。'
+    title: '跟箭头选择磁盘',
+    desc: '先选择要检查的盘；不确定时保持默认 C 盘即可。'
+  },
+  {
+    icon: 'Loading',
+    title: '开始扫描并等待',
+    desc: '进度到 100% 后会自动进入结果页，不需要反复点击。'
   },
   {
     icon: 'DocumentChecked',
-    title: '每一项都解释清楚',
-    desc: '清理清单里每一项都告诉你这是什么、删了会怎样。'
+    title: '看懂四类扫描结果',
+    desc: '系统只读；软件按桌面快捷方式或下载的图形界面程序识别；个人文件需确认。'
   },
   {
     icon: 'Delete',
-    title: '删完先进回收站',
-    desc: '被吞掉的东西先躺在回收站，后悔了还能捞回来。'
-  },
-  {
-    icon: 'Lock',
-    title: '绝对不能删的只能看',
-    desc: '影响电脑正常运行的系统文件只读展示，不给你勾选的机会。'
+    title: '一键选择低风险',
+    desc: '指引只帮你选中安全项目，真正清理前仍由你最后确认。'
   }
 ]
 </script>
@@ -38,24 +38,28 @@ const steps = [
       <div class="guide-head">
         <TrashVoidMascot :size="150" />
         <div>
-          <h1>先认识，再动手</h1>
-          <p class="muted">不用懂电脑，跟着走就行。</p>
+          <h1>跟着箭头跑一次</h1>
+          <p class="muted">不用记步骤，指引会出现在真实操作页面。</p>
         </div>
       </div>
 
       <div class="step-list">
-        <article v-for="(step, i) in steps" :key="step.title" class="step-item">
-          <span class="step-num">{{ i + 1 }}</span>
-          <span class="step-icon"><el-icon :size="24"><component :is="step.icon" /></el-icon></span>
-          <div class="step-main">
-            <strong>{{ step.title }}</strong>
-            <p>{{ step.desc }}</p>
-          </div>
-        </article>
+        <template v-for="(step, i) in steps" :key="step.title">
+          <article class="step-item">
+            <span class="step-num">{{ i + 1 }}</span>
+            <span class="step-icon"><el-icon :size="24"><component :is="step.icon" /></el-icon></span>
+            <div class="step-main">
+              <strong>{{ step.title }}</strong>
+              <p>{{ step.desc }}</p>
+            </div>
+          </article>
+          <span v-if="i < steps.length - 1" class="step-arrow" aria-hidden="true">↓</span>
+        </template>
       </div>
 
+      <p class="guide-safety">指引不会自动删除文件，最终清理仍需你亲自确认。</p>
       <div class="guide-actions">
-        <el-button type="primary" size="large" @click="$emit('start')">开始体检</el-button>
+        <el-button type="primary" size="large" @click="$emit('start')">开始跟着操作</el-button>
         <el-button size="large" @click="$emit('back')">返回首页</el-button>
       </div>
     </section>
@@ -98,6 +102,14 @@ const steps = [
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.step-arrow {
+  align-self: flex-start;
+  margin: -8px 0 -8px 25px;
+  color: var(--green);
+  font-size: 25px;
+  font-weight: 900;
 }
 
 .step-item {
@@ -158,5 +170,12 @@ const steps = [
   gap: 12px;
   justify-content: center;
   margin-top: 26px;
+}
+
+.guide-safety {
+  margin: 20px 0 0;
+  color: #c9b784;
+  font-size: 13px;
+  text-align: center;
 }
 </style>

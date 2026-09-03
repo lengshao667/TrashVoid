@@ -1,28 +1,111 @@
-  const { app, BrowserWindow, ipcMain, shell } = require('electron')
+  const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
   const { randomUUID } = require('node:crypto')
   const { execFile } = require('node:child_process')
   const { promisify } = require('node:util')
+  const fs = require('node:fs/promises')
   const path = require('path')
 const { listDrives, scanDrive } = require('./scanner')
-const { trashSafeItems, trashExplicitFiles } = require('./cleanup-engine')
+const { trashSafeItems, trashExplicitFiles, selectDuplicateFilesToTrash } = require('./cleanup-engine')
 const {
   findLargeFiles,
   findDuplicates,
   getReportData,
   listInstalledApps,
   findLeftovers,
-  getRecycleBinInfo,
-  emptyRecycleBin,
+  getRecycleBinSnapshot,
+  deleteRecycleBinItems,
+  isRecycleManifestValid,
   listMemoryProcesses
 } = require('./advanced-tools')
-const { readConfig, saveSchedule } = require('./schedule-manager')
+const { getScheduleStatus, saveSchedule } = require('./schedule-manager')
+const { listRunningProcessNames, listRunningServiceNames } = require('./cleanup-rule-engine')
+const {
+  getRuleUpdateStatus,
+  initializeRuleUpdates,
+  inspectRulePackageFile,
+  installRulePackage,
+  rollbackRulePackage
+} = require('./rule-update-manager')
+const {
+  listCleanupExclusions,
+  addCleanupExclusion,
+  removeCleanupExclusion,
+  applyCleanupExclusions,
+  filterCleanupItems
+} = require('./exclusion-manager')
 
 const activeScans = new Map()
 const scanManifests = new Map()
   const duplicateManifests = new Map()
   const leftoverManifests = new Map()
+  const recycleManifests = new Map()
+  const pendingRuleUpdates = new Map()
   const execFileAsync = promisify(execFile)
   let mainWindow = null
+  const scanCacheFilename = 'last-scan.json'
+  const scanCacheVersion = 15
+
+  function getScanCachePath() {
+    return path.join(app.getPath('userData'), scanCacheFilename)
+  }
+
+  async function saveScanCache(result) {
+    try {
+      const cachePath = getScanCachePath()
+      await fs.mkdir(path.dirname(cachePath), { recursive: true })
+      await fs.writeFile(cachePath, JSON.stringify({
+        version: scanCacheVersion,
+        ruleSetVersion: getRuleUpdateStatus().version,
+        savedAt: new Date().toISOString(),
+        result
+      }), 'utf8')
+    } catch {
+      // A scan should still be usable when the local cache cannot be written.
+    }
+  }
+
+  async function clearScanCache() {
+    try {
+      await fs.unlink(getScanCachePath())
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+
+  function createScanToken(result) {
+    const scanToken = randomUUID()
+    scanManifests.set(scanToken, {
+      expiresAt: Date.now() + 30 * 60 * 1000,
+      items: result.cleanupGroups.flatMap((group) => group.items)
+    })
+    return scanToken
+  }
+
+  async function loadScanCache() {
+    try {
+      const payload = JSON.parse(await fs.readFile(getScanCachePath(), 'utf8'))
+      if (payload?.version !== scanCacheVersion
+        || payload?.ruleSetVersion !== getRuleUpdateStatus().version) return null
+      const result = payload?.result
+      if (!result?.drive || !Array.isArray(result.categories) || !Array.isArray(result.cleanupGroups)) {
+        return null
+      }
+
+      const filteredResult = applyCleanupExclusions(
+        result,
+        await listCleanupExclusions(app.getPath('userData'))
+      )
+
+      return {
+        ...filteredResult,
+        scanToken: createScanToken(filteredResult),
+        cached: true,
+        cachedAt: payload.savedAt || null
+      }
+    } catch {
+      return null
+    }
+  }
 
   function encodePowerShell(script) {
     return Buffer.from(script, 'utf16le').toString('base64')
@@ -101,6 +184,61 @@ const scanManifests = new Map()
   }
 
 ipcMain.handle('trashvoid:list-drives', () => listDrives())
+ipcMain.handle('trashvoid:load-scan-cache', () => loadScanCache())
+ipcMain.handle('trashvoid:list-cleanup-exclusions', () => listCleanupExclusions(app.getPath('userData')))
+ipcMain.handle('trashvoid:add-cleanup-exclusion', async (_event, targetPath) => {
+  const items = await addCleanupExclusion(app.getPath('userData'), targetPath)
+  await clearScanCache()
+  return items
+})
+ipcMain.handle('trashvoid:remove-cleanup-exclusion', async (_event, targetPath) => {
+  const items = await removeCleanupExclusion(app.getPath('userData'), targetPath)
+  await clearScanCache()
+  return items
+})
+ipcMain.handle('trashvoid:get-rule-update-status', () => getRuleUpdateStatus())
+ipcMain.handle('trashvoid:select-rule-update', async () => {
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: '选择 TrashVoid 规则更新包',
+    properties: ['openFile'],
+    filters: [{ name: 'TrashVoid 规则包', extensions: ['tvrules'] }]
+  })
+  if (selection.canceled || selection.filePaths.length !== 1) return { status: 'cancelled' }
+  const now = Date.now()
+  for (const [token, pending] of pendingRuleUpdates) {
+    if (pending.expiresAt < now) pendingRuleUpdates.delete(token)
+  }
+  const current = getRuleUpdateStatus()
+  const inspected = await inspectRulePackageFile(selection.filePaths[0], {
+    appVersion: app.getVersion(),
+    currentVersion: current.version || app.getVersion()
+  })
+  const token = randomUUID()
+  pendingRuleUpdates.set(token, {
+    expiresAt: now + 10 * 60 * 1000,
+    raw: inspected.raw
+  })
+  return { status: 'ready', token, preview: inspected.preview }
+})
+ipcMain.handle('trashvoid:apply-rule-update', async (_event, token) => {
+  const pending = pendingRuleUpdates.get(token)
+  pendingRuleUpdates.delete(token)
+  if (!pending || pending.expiresAt < Date.now()) return { status: 'expired' }
+  if (activeScans.size > 0) return { status: 'busy' }
+  const result = await installRulePackage(app.getPath('userData'), pending.raw, app.getVersion())
+  scanManifests.clear()
+  await clearScanCache()
+  return result
+})
+ipcMain.handle('trashvoid:rollback-rule-update', async () => {
+  if (activeScans.size > 0) return { status: 'busy' }
+  const result = await rollbackRulePackage(app.getPath('userData'), app.getVersion())
+  if (result.status === 'rolled-back') {
+    scanManifests.clear()
+    await clearScanCache()
+  }
+  return result
+})
 ipcMain.handle('trashvoid:find-large-files', (_event, drive) => findLargeFiles(drive))
 ipcMain.handle('trashvoid:find-duplicates', async (_event, drive) => {
   const result = await findDuplicates(drive)
@@ -110,8 +248,36 @@ ipcMain.handle('trashvoid:find-duplicates', async (_event, drive) => {
 })
 ipcMain.handle('trashvoid:get-report-data', (_event, drive) => getReportData(drive))
 ipcMain.handle('trashvoid:list-installed-apps', () => listInstalledApps())
-ipcMain.handle('trashvoid:get-recycle-bin-info', () => getRecycleBinInfo())
-ipcMain.handle('trashvoid:empty-recycle-bin', () => emptyRecycleBin())
+ipcMain.handle('trashvoid:get-recycle-bin-info', async (_event, retentionDays) => {
+  const snapshot = await getRecycleBinSnapshot(retentionDays)
+  const { items, cutoffMs, ...info } = snapshot
+  for (const [existingToken, manifest] of recycleManifests) {
+    if (manifest.expiresAt < Date.now()) recycleManifests.delete(existingToken)
+  }
+  const token = items.length > 0 ? randomUUID() : null
+  if (token) {
+    recycleManifests.set(token, {
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      retentionDays: snapshot.retentionDays,
+      items
+    })
+  }
+  return { ...info, token }
+})
+ipcMain.handle('trashvoid:empty-recycle-bin', async (event, payload = {}) => {
+  const manifest = recycleManifests.get(payload.token)
+  if (!isRecycleManifestValid(manifest)) {
+    if (payload.token) recycleManifests.delete(payload.token)
+    return { count: 0, bytes: 0, failed: 0, results: [], status: 'expired' }
+  }
+  recycleManifests.delete(payload.token)
+  return deleteRecycleBinItems(manifest.items, {
+    retentionDays: manifest.retentionDays,
+    onProgress: (progress) => {
+      if (!event.sender.isDestroyed()) event.sender.send('trashvoid:recycle-progress', progress)
+    }
+  })
+})
 ipcMain.handle('trashvoid:list-memory-processes', () => listMemoryProcesses())
 ipcMain.handle('trashvoid:open-task-manager', () => {
   const child = execFile('taskmgr.exe', [], { detached: true, windowsHide: false })
@@ -124,50 +290,74 @@ ipcMain.handle('trashvoid:find-leftovers', async () => {
   leftoverManifests.set(token, { expiresAt: Date.now() + 30 * 60 * 1000, items })
   return { items, token }
 })
-ipcMain.handle('trashvoid:trash-duplicates', async (_event, { token, groupId }) => {
+ipcMain.handle('trashvoid:trash-duplicates', async (_event, { token, groupId, keepPath }) => {
   const manifest = duplicateManifests.get(token)
   if (!manifest || manifest.expiresAt < Date.now()) return { results: [], count: 0, bytes: 0, status: 'expired' }
   const group = manifest.groups.find((item) => item.id === groupId)
   if (!group || !Array.isArray(group.files) || group.files.length < 2) return { results: [], count: 0, bytes: 0, status: 'invalid' }
-    return trashExplicitFiles(group.files.slice(1), trashItem)
+    const filesToTrash = selectDuplicateFilesToTrash(group.files, keepPath)
+    if (!filesToTrash) {
+      return { results: [], count: 0, bytes: 0, status: 'invalid-keep-path' }
+    }
+    const result = await trashExplicitFiles(filesToTrash, trashItem)
+    const trashedPaths = new Set(result.results.filter((item) => item.status === 'trashed').map((item) => item.path))
+    group.files = group.files.filter((filePath) => !trashedPaths.has(filePath))
+    if (Array.isArray(group.copies)) {
+      group.copies = group.copies.filter((copy) => !trashedPaths.has(copy.path))
+    }
+    group.count = group.files.length
+    await clearScanCache()
+    return { ...result, remainingFiles: group.files }
 })
 ipcMain.handle('trashvoid:trash-leftover', async (_event, { token, itemId }) => {
   const manifest = leftoverManifests.get(token)
   if (!manifest || manifest.expiresAt < Date.now()) return { results: [], count: 0, bytes: 0, status: 'expired' }
   const item = manifest.items.find((candidate) => candidate.id === itemId)
   if (!item || item.risk !== 'caution') return { results: [], count: 0, bytes: 0, status: 'invalid' }
-    return trashExplicitFiles([item.path], trashItem)
+    const result = await trashExplicitFiles([item.path], trashItem)
+    await clearScanCache()
+    return result
 })
-ipcMain.handle('trashvoid:get-schedule', () => readConfig(app.getPath('userData')))
+ipcMain.handle('trashvoid:get-schedule', () => getScheduleStatus(app.getPath('userData')))
 ipcMain.handle('trashvoid:set-schedule', (_event, config) => saveSchedule({
   userDataPath: app.getPath('userData'),
   appPath: app.getAppPath(),
+  isPackaged: app.isPackaged,
   config
 }))
-ipcMain.handle('trashvoid:open-path', (_event, targetPath) => shell.openPath(targetPath))
 ipcMain.handle('trashvoid:show-item-in-folder', (_event, targetPath) => {
   if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath)) return false
   shell.showItemInFolder(targetPath)
   return true
 })
 ipcMain.handle('trashvoid:open-uninstall-settings', () => shell.openExternal('ms-settings:appsfeatures'))
-ipcMain.handle('trashvoid:scan-drive', async (_event, drive, scanId) => {
+ipcMain.handle('trashvoid:scan-drive', async (event, drive, scanId) => {
   const controller = new AbortController()
   if (scanId) activeScans.set(scanId, controller)
 
   try {
-    const result = await scanDrive(drive, { signal: controller.signal })
-    const scanToken = randomUUID()
-    scanManifests.set(scanToken, {
-      expiresAt: Date.now() + 30 * 60 * 1000,
-      items: result.cleanupGroups.flatMap((group) => group.items)
-    })
+    const sendProgress = (progress) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('trashvoid:scan-progress', { scanId, ...progress })
+      }
+    }
+    const scannedResult = {
+      ...(await scanDrive(drive, { signal: controller.signal, onProgress: sendProgress })),
+      scannedAt: new Date().toISOString(),
+      cached: false
+    }
+    const result = applyCleanupExclusions(
+      scannedResult,
+      await listCleanupExclusions(app.getPath('userData'))
+    )
+    const scanToken = createScanToken(result)
+    await saveScanCache(result)
     return { ...result, scanToken }
   } finally {
     if (scanId) activeScans.delete(scanId)
   }
 })
-ipcMain.handle('trashvoid:cleanup', async (_event, { scanToken, itemIds }) => {
+ipcMain.handle('trashvoid:cleanup', async (event, { scanToken, itemIds, allowCaution }) => {
   const manifest = scanManifests.get(scanToken)
   if (!manifest || manifest.expiresAt < Date.now()) {
     scanManifests.delete(scanToken)
@@ -175,13 +365,28 @@ ipcMain.handle('trashvoid:cleanup', async (_event, { scanToken, itemIds }) => {
   }
 
   const requestedIds = new Set(Array.isArray(itemIds) ? itemIds : [])
-  const items = manifest.items.filter((item) => requestedIds.has(item.id))
+  const items = filterCleanupItems(
+    manifest.items.filter((item) => requestedIds.has(item.id)),
+    await listCleanupExclusions(app.getPath('userData'))
+  )
   try {
-    const result = await trashSafeItems(items, trashItem)
+    const sendProgress = (progress) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('trashvoid:cleanup-progress', progress)
+      }
+    }
+    sendProgress({ completed: 0, total: items.length, name: '', status: 'running' })
+    const result = await trashSafeItems(items, trashItem, sendProgress, {
+      allowCaution: allowCaution === true,
+      runningProcessNames: await listRunningProcessNames(),
+      runningServiceNames: await listRunningServiceNames(items.flatMap((item) => item.serviceNames || []))
+    })
+    await clearScanCache()
     return {
       count: Number(result.count) || 0,
       bytes: Number(result.bytes) || 0,
       failed: Number(result.failed) || 0,
+      results: Array.isArray(result.results) ? result.results : [],
       status: typeof result.status === 'string' ? result.status : 'done'
     }
   } catch (error) {
@@ -189,6 +394,14 @@ ipcMain.handle('trashvoid:cleanup', async (_event, { scanToken, itemIds }) => {
       count: 0,
       bytes: 0,
       failed: items.length || 1,
+      results: items.map((item) => ({
+        id: item.id,
+        name: item.name || path.basename(item.path),
+        path: item.path,
+        status: 'error',
+        count: 0,
+        bytes: 0
+      })),
       status: 'error'
     }
   }
@@ -232,12 +445,19 @@ function createWindow() {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await initializeRuleUpdates(app.getPath('userData'), app.getVersion())
   if (process.argv.includes('--scheduled-clean')) {
     const driveArg = process.argv[process.argv.indexOf('--scheduled-clean') + 1] || 'C:'
     scanDrive(driveArg)
-      .then((result) => result.cleanupGroups.find((group) => group.key === 'safe')?.items || [])
-        .then((items) => trashSafeItems(items, trashItem))
+      .then(async (result) => filterCleanupItems(
+        result.cleanupGroups.find((group) => group.key === 'safe')?.items || [],
+        await listCleanupExclusions(app.getPath('userData'))
+      ))
+      .then(async (items) => trashSafeItems(items, trashItem, undefined, {
+        runningProcessNames: await listRunningProcessNames(),
+        runningServiceNames: await listRunningServiceNames(items.flatMap((item) => item.serviceNames || []))
+      }))
       .finally(() => app.quit())
     return
   }

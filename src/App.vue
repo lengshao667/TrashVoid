@@ -19,8 +19,18 @@ const currentCategory = ref(null)
 const freedBytes = ref(0)
 const eatenCount = ref(0)
 const failedCount = ref(0)
+const cleanupResults = ref([])
 const scanPartial = ref(false)
+const cleanupScanTruncations = ref([])
+const cleanupRuleAudit = ref(null)
+const cleanupRuleError = ref(null)
 const scanToken = ref(null)
+const scanCached = ref(false)
+const scanCachedAt = ref(null)
+const scanStale = ref(false)
+const advancedReturnView = ref('welcome')
+const guideActive = ref(false)
+const guideStep = ref('drive')
 
 onMounted(async () => {
   if (!window.trashVoidAPI?.listDrives) return
@@ -33,6 +43,11 @@ onMounted(async () => {
         currentDrive.value = detectedDrives[0].letter
       }
     }
+
+    const cachedResult = await window.trashVoidAPI.loadScanCache?.()
+    if (cachedResult && drives.value.some((drive) => drive.letter === cachedResult.drive.letter)) {
+      handleScanDone(cachedResult)
+    }
   } catch {
     // Keep the mock drive list available for browser preview and restricted environments.
   }
@@ -42,8 +57,28 @@ function goScan() {
   view.value = 'scan'
 }
 
+function startGuidedScan() {
+  guideActive.value = true
+  guideStep.value = 'drive'
+  view.value = 'scan'
+}
+
+function advanceGuide(step) {
+  guideStep.value = step
+}
+
+function finishGuide() {
+  guideActive.value = false
+  guideStep.value = 'drive'
+}
+
 function goAdvanced() {
+  advancedReturnView.value = view.value
   view.value = 'advanced'
+}
+
+function goBackFromAdvanced() {
+  view.value = advancedReturnView.value || 'welcome'
 }
 
 function openCategory(key) {
@@ -57,17 +92,41 @@ function handleScanDone(result) {
   if (result?.cleanupGroups?.length) cleanupGroups.value = result.cleanupGroups
   scanToken.value = result?.scanToken || null
   scanPartial.value = result?.partial === true
+  cleanupScanTruncations.value = Array.isArray(result?.cleanupScanTruncations)
+    ? result.cleanupScanTruncations
+    : []
+  cleanupRuleAudit.value = result?.cleanupRuleAudit || null
+  cleanupRuleError.value = result?.cleanupRuleError || null
+  scanCached.value = result?.cached === true
+  scanCachedAt.value = result?.cachedAt || result?.scannedAt || null
+  const liveDrive = drives.value.find((drive) => drive.letter === result?.drive?.letter)
+  scanStale.value = Boolean(
+    result?.cached &&
+    liveDrive &&
+    Math.abs(Number(liveDrive.usedGb) - Number(result.drive.usedGb)) >= 0.01
+  )
+  if (guideActive.value) guideStep.value = 'overview'
   view.value = 'overview'
 }
 
-function handleCleanupDone({ bytes, count, failed = 0 }) {
+function handleCleanupDone({ bytes, count, failed = 0, results = [] }) {
+  finishGuide()
   freedBytes.value = bytes
   eatenCount.value = count
   failedCount.value = failed
+  cleanupResults.value = results
   view.value = 'result'
 }
 
+function handleCleanupExcluded(itemId) {
+  cleanupGroups.value = cleanupGroups.value.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.id !== itemId)
+  }))
+}
+
 function goHome() {
+  finishGuide()
   view.value = 'welcome'
 }
 </script>
@@ -80,14 +139,19 @@ function goHome() {
       @guide="view = 'guide'"
       @advanced="goAdvanced"
     />
-    <GuideView v-else-if="view === 'guide'" @start="goScan" @back="goHome" />
+    <GuideView v-else-if="view === 'guide'" @start="startGuidedScan" @back="goHome" />
     <ScanView
       v-else-if="view === 'scan'"
       :drives="drives"
       :drive="currentDrive"
+      :guide-active="guideActive"
+      :guide-step="guideStep"
       @update:drive="currentDrive = $event"
       @done="handleScanDone"
+      @guide-next="advanceGuide"
+      @guide-exit="finishGuide"
       @advanced="goAdvanced"
+      @home="goHome"
     />
     <OverviewView
       v-else-if="view === 'overview'"
@@ -96,29 +160,54 @@ function goHome() {
       :partial="scanPartial"
       @select="openCategory"
       @next="view = 'cleanup'"
+      :cached="scanCached"
+      :cached-at="scanCachedAt"
+      :stale="scanStale"
+      :guide-active="guideActive"
+      :guide-step="guideStep"
+      @rescan="goScan"
+      @guide-next="advanceGuide"
+      @guide-exit="finishGuide"
       @advanced="goAdvanced"
+      @home="goHome"
     />
     <CategoryDetailView
       v-else-if="view === 'category'"
       :category="currentCategory"
       @back="view = 'overview'"
+      @home="goHome"
     />
     <CleanupView
       v-else-if="view === 'cleanup'"
       :groups="cleanupGroups"
+      :scan-truncations="cleanupScanTruncations"
+      :rule-audit="cleanupRuleAudit"
+      :rule-error="cleanupRuleError"
       :scan-token="scanToken"
+      :guide-active="guideActive"
+      :guide-step="guideStep"
       @done="handleCleanupDone"
+      @exclude="handleCleanupExcluded"
       @back="view = 'overview'"
+      @home="goHome"
+      @guide-next="advanceGuide"
+      @guide-exit="finishGuide"
     />
     <ResultView
       v-else-if="view === 'result'"
       :freed-bytes="freedBytes"
       :count="eatenCount"
       :failed="failedCount"
+      :results="cleanupResults"
       @again="goScan"
       @advanced="goAdvanced"
       @home="goHome"
     />
-    <AdvancedView v-else-if="view === 'advanced'" :drive="currentDrive" @back="goHome" />
+    <AdvancedView
+      v-else-if="view === 'advanced'"
+      :drive="currentDrive"
+      @back="goBackFromAdvanced"
+      @home="goHome"
+    />
   </div>
 </template>

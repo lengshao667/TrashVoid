@@ -10,7 +10,11 @@
     "preview": "vite preview",
     "electron": "electron .",
     "start": "electron .",
-    "dist": "electron-builder"
+    "test:explanations": "node --test electron/file-explainer.test.js",
+    "rules:keygen": "node scripts/create-rule-signing-key.js",
+    "rules:sign": "node scripts/sign-rule-package.js",
+    "build:icon": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/generate-icon.ps1",
+    "dist": "pnpm build:icon && electron-builder"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
@@ -37,12 +41,22 @@
       "package.json"
     ],
     "win": {
+      "icon": "build/trashvoid.ico",
       "signAndEditExecutable": false,
       "target": [
         "nsis"
       ]
     },
+    "extraResources": [
+      {
+        "from": "build/trashvoid.ico",
+        "to": "trashvoid.ico"
+      }
+    ],
     "nsis": {
+      "include": "build/installer.nsh",
+      "installerIcon": "build/trashvoid.ico",
+      "uninstallerIcon": "build/trashvoid.ico",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

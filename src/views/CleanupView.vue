@@ -1,12 +1,19 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import GuideCallout from '../components/GuideCallout.vue'
 
 const props = defineProps({
   groups: { type: Array, required: true },
-  scanToken: { type: String, default: null }
+  scanTruncations: { type: Array, default: () => [] },
+  ruleAudit: { type: Object, default: null },
+  ruleError: { type: String, default: null },
+  scanToken: { type: String, default: null },
+  guideActive: { type: Boolean, default: false },
+  guideStep: { type: String, default: 'cleanup' }
 })
 
-const emit = defineEmits(['done', 'back'])
+const emit = defineEmits(['done', 'exclude', 'back', 'home', 'guide-next', 'guide-exit'])
 
 const selected = ref([])
 const cautionOpen = ref(false)
@@ -14,6 +21,14 @@ const deleting = ref(false)
 const errorMessage = ref('')
 const riskFilter = ref('all')
 const itemLimit = ref(40)
+const memoryLoading = ref(false)
+const memoryInfo = ref({ totalGb: 0, usedGb: 0, freeGb: 0, processes: [] })
+const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
+const exclusionDialogOpen = ref(false)
+const exclusions = ref([])
+const exclusionsLoading = ref(false)
+const desktopExclusionsAvailable = Boolean(window.trashVoidAPI?.addCleanupExclusion)
+let stopCleanupProgress = null
 
 const riskOptions = [
   { value: 'all', label: '全部风险等级' },
@@ -29,6 +44,69 @@ const selectedItems = computed(() => {
 })
 
 const selectedSizeGb = computed(() => selectedItems.value.reduce((sum, item) => sum + item.sizeGb, 0))
+const cleanupPercent = computed(() => {
+  if (cleanupProgress.value.total <= 0) return 0
+  return Math.min(100, Math.round((cleanupProgress.value.completed / cleanupProgress.value.total) * 100))
+})
+
+const selectableItems = computed(() => props.groups
+  .filter((group) => group.key !== 'forbidden')
+  .flatMap((group) => group.items))
+
+const selectableIds = computed(() => selectableItems.value.map((item) => item.id))
+const allSelected = computed(() => selectableIds.value.length > 0 && selectableIds.value.every((id) => selected.value.includes(id)))
+const selectionIndeterminate = computed(() => selected.value.length > 0 && !allSelected.value)
+
+async function loadMemory() {
+  if (!window.trashVoidAPI?.listMemoryProcesses) return
+  memoryLoading.value = true
+  try {
+    memoryInfo.value = await window.trashVoidAPI.listMemoryProcesses()
+  } catch {
+    memoryInfo.value = { totalGb: 0, usedGb: 0, freeGb: 0, processes: [] }
+  } finally {
+    memoryLoading.value = false
+  }
+}
+
+function toggleAll(value) {
+  selected.value = value ? [...selectableIds.value] : []
+}
+
+function selectSafe() {
+  const safeIds = props.groups
+    .filter((group) => group.key === 'safe')
+    .flatMap((group) => group.items)
+    .map((item) => item.id)
+  selected.value = [...new Set([...selected.value, ...safeIds])]
+}
+
+function selectSafeFromGuide() {
+  selectSafe()
+  emit('guide-next', 'finish')
+}
+
+function clearSelection() {
+  selected.value = []
+}
+
+function openTaskManager() {
+  window.trashVoidAPI?.openTaskManager?.()
+}
+
+onMounted(() => {
+  loadMemory()
+  stopCleanupProgress = window.trashVoidAPI?.onCleanupProgress?.((progress) => {
+    if (!deleting.value) return
+    cleanupProgress.value = {
+      completed: Number(progress?.completed) || 0,
+      total: Number(progress?.total) || selectedItems.value.length,
+      name: String(progress?.name || '')
+    }
+  })
+})
+
+onBeforeUnmount(() => stopCleanupProgress?.())
 
 const visibleGroups = computed(() => {
   return props.groups
@@ -56,21 +134,135 @@ function openItemLocation(item) {
   }
 }
 
+async function openExclusionManager() {
+  exclusionDialogOpen.value = true
+  exclusionsLoading.value = true
+  try {
+    exclusions.value = await window.trashVoidAPI.listCleanupExclusions()
+  } catch {
+    ElMessage.error('暂时无法读取忽略清单。')
+  } finally {
+    exclusionsLoading.value = false
+  }
+}
+
+async function excludeItem(item) {
+  try {
+    await ElMessageBox.confirm(
+      `以后扫描时不再显示“${item.name}”。你可以随时从“管理忽略项”恢复。`,
+      '以后忽略这个项目',
+      { type: 'warning', confirmButtonText: '加入忽略清单', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+
+  try {
+    exclusions.value = await window.trashVoidAPI.addCleanupExclusion(item.path)
+    selected.value = selected.value.filter((id) => id !== item.id)
+    emit('exclude', item.id)
+    ElMessage.success('已加入忽略清单。')
+  } catch {
+    ElMessage.error('加入忽略清单失败，请稍后再试。')
+  }
+}
+
+async function restoreExclusion(item) {
+  try {
+    exclusions.value = await window.trashVoidAPI.removeCleanupExclusion(item.path)
+    ElMessage.success('已恢复，重新扫描后会再次显示。')
+  } catch {
+    ElMessage.error('恢复失败，请稍后再试。')
+  }
+}
+
+function explanationSourceLabel(item) {
+  if (item.ruleSource) return '成熟安全规则'
+  if (item.explanationSource === 'local-rule') return '本地名称推理'
+  if (item.explanationSource === 'directory-rule') return '目录规则'
+  return '暂未识别'
+}
+
+function confidencePercent(item) {
+  return Math.round(Number(item.explanationConfidence || 0) * 100)
+}
+
+function plainSummaryFor(item) {
+  if (item.plainSummary) return item.plainSummary
+  const what = String(item.what || '一个暂时无法确认来源的文件').replace(/[。；;，,\s]+$/u, '')
+  const lead = what.startsWith('这是') ? what : `这是${what}`
+  if (item.risk === 'safe') return `${lead}，建议删除；如果相关软件正在使用它，先关闭软件。`
+  if (item.risk === 'forbidden') return `${lead}，不建议删除，否则可能影响电脑正常使用。`
+  return `${lead}，不建议直接删除，先确认它是否还需要。`
+}
+
+function truncationReason(item) {
+  if (item.reason === 'file-limit') return `已展示前 ${item.collected} 项，达到每条规则 ${item.maxEntries} 项的安全上限`
+  return `已展示 ${item.collected} 项，扫描约 ${Math.round(item.maxScanMs / 1000)} 秒后停止`
+}
+
 async function submit() {
   errorMessage.value = ''
+
+  const cautionCount = selectedItems.value.filter((item) => item.risk === 'caution').length
+  let allowCaution = false
+
+  if (cautionCount > 0) {
+    try {
+      await ElMessageBox.confirm(
+        `你选择了 ${cautionCount} 个“看清楚再删”项目。请确认已经看过文件说明和位置，删除后它们会先进入回收站。`,
+        '确认清理需确认项目',
+        {
+          type: 'warning',
+          confirmButtonText: '确认放入回收站',
+          cancelButtonText: '返回检查'
+        }
+      )
+      allowCaution = true
+    } catch {
+      return
+    }
+  }
 
   if (!window.trashVoidAPI?.cleanup || !props.scanToken) {
     emit('done', {
       bytes: Math.round(selectedSizeGb.value * 1024 * 1024 * 1024),
-      count: selectedItems.value.length
+      count: selectedItems.value.length,
+      results: selectedItems.value.map((item) => ({
+        id: item.id,
+        name: item.name,
+        path: item.path,
+        status: 'trashed',
+        count: 1,
+        bytes: Math.round((Number(item.sizeGb) || 0) * 1024 ** 3)
+      }))
     })
     return
   }
 
+  cleanupProgress.value = {
+    completed: 0,
+    total: selectedItems.value.length,
+    name: ''
+  }
   deleting.value = true
   try {
-    const result = await window.trashVoidAPI.cleanup(props.scanToken, [...selected.value])
-      emit('done', { bytes: result.bytes, count: result.count, failed: result.failed || 0 })
+    const result = await window.trashVoidAPI.cleanup(props.scanToken, [...selected.value], allowCaution)
+
+    if (result.status === 'expired') {
+      errorMessage.value = '这份扫描结果已经过期，请返回重新扫描后再清理。'
+      return
+    }
+    if (result.status === 'error' && !result.results?.length) {
+      errorMessage.value = result.message || '清理没有完成，请稍后再试。'
+      return
+    }
+    emit('done', {
+      bytes: result.bytes,
+      count: result.count,
+      failed: result.failed || 0,
+      results: Array.isArray(result.results) ? result.results : []
+    })
   } catch {
     errorMessage.value = '清理没有完成，请检查回收站权限后再试。'
   } finally {
@@ -83,7 +275,10 @@ async function submit() {
   <main class="page cleanup-page">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">TV</span> TrashVoid</div>
-      <el-button text @click="$emit('back')">回到总览</el-button>
+      <div class="topbar-actions">
+        <el-button text @click="$emit('back')">回到总览</el-button>
+        <el-button text @click="$emit('home')">返回主页</el-button>
+      </div>
     </header>
 
     <section class="cleanup-body">
@@ -92,13 +287,125 @@ async function submit() {
           <h1>清理清单</h1>
           <p class="muted">每一项都先告诉你这是什么、删了会怎样，再决定勾不勾。</p>
         </div>
-        <el-select v-model="riskFilter" class="risk-filter" aria-label="按危险程度筛选" placeholder="筛选风险等级">
-          <el-option v-for="option in riskOptions" :key="option.value" :label="option.label" :value="option.value" />
-        </el-select>
+        <div class="cleanup-head-actions">
+          <el-button v-if="desktopExclusionsAvailable" @click="openExclusionManager">管理忽略项</el-button>
+          <el-select v-model="riskFilter" class="risk-filter" aria-label="按危险程度筛选" placeholder="筛选风险等级">
+            <el-option v-for="option in riskOptions" :key="option.value" :label="option.label" :value="option.value" />
+          </el-select>
+        </div>
+      </div>
+
+      <section v-if="scanTruncations.length" class="scan-limit-alert panel" role="status">
+        <div class="scan-limit-title">
+          <strong>本次仅展示部分清理结果</strong>
+          <span>{{ scanTruncations.length }} 条规则达到扫描上限</span>
+        </div>
+        <p>未展示的文件不会在本次被选中或清理。重新扫描时磁盘状态不同，展示数量也可能变化。</p>
+        <details>
+          <summary>查看受影响的规则</summary>
+          <div class="scan-limit-list">
+            <div v-for="item in scanTruncations" :key="`${item.id}-${item.ruleRoot}`" class="scan-limit-item">
+              <strong>{{ item.ruleLabel }}</strong>
+              <span>{{ truncationReason(item) }}</span>
+              <small>{{ item.ruleRoot }}</small>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section v-if="ruleError" class="scan-limit-alert rule-error-alert panel" role="alert">
+        <div class="scan-limit-title">
+          <strong>安全清理规则没有正常加载</strong>
+          <span>已自动关闭对应清理入口</span>
+        </div>
+        <p>本次不会把未经规则确认的缓存或系统文件列为可清理项。请重新扫描；如果仍出现此提示，再更新或修复软件。</p>
+        <details>
+          <summary>查看技术原因</summary>
+          <small>{{ ruleError }}</small>
+        </details>
+      </section>
+
+      <p v-else-if="ruleAudit?.duplicateTargetCount" class="rule-audit-note" role="status">
+        已自动合并 {{ ruleAudit.duplicateTargetCount }} 个指向同一位置的规则，文件不会重复统计或重复清理。
+      </p>
+
+      <el-dialog v-model="exclusionDialogOpen" title="忽略清单" width="620px">
+        <p class="muted">这些项目不会出现在后续清理清单中。恢复后需要重新扫描。</p>
+        <el-skeleton v-if="exclusionsLoading" :rows="3" animated />
+        <el-empty v-else-if="exclusions.length === 0" description="还没有忽略任何项目" />
+        <div v-else class="exclusion-list">
+          <div v-for="item in exclusions" :key="item.path" class="exclusion-item">
+            <span>{{ item.path }}</span>
+            <el-button size="small" @click="restoreExclusion(item)">恢复显示</el-button>
+          </div>
+        </div>
+      </el-dialog>
+
+      <GuideCallout
+        v-if="guideActive && guideStep === 'cleanup'"
+        :step="4"
+        title="先一键选择低风险项目"
+        description="这里只会勾选明确的缓存、日志和临时文件，不会删除。你仍可以逐项查看大小、位置和删除影响。"
+        action-label="一键选择低风险"
+        @next="selectSafeFromGuide"
+        @exit="$emit('guide-exit')"
+      />
+      <GuideCallout
+        v-else-if="guideActive && guideStep === 'finish'"
+        :step="4"
+        title="新手演练完成"
+        description="低风险项目已经选中。请先核对清单；只有你亲自点击底部“放入回收站”后，文件才会移动。"
+        action-label="结束指引，自己操作"
+        @next="$emit('guide-exit')"
+        @exit="$emit('guide-exit')"
+      />
+
+      <div class="cleanup-tools">
+        <div class="batch-tools panel">
+          <div class="batch-title">
+            <strong>批量选择</strong>
+            <span class="muted">不用逐项勾选</span>
+          </div>
+          <el-checkbox
+            :model-value="allSelected"
+            :indeterminate="selectionIndeterminate"
+            @change="toggleAll"
+          >
+            全选可清理项
+          </el-checkbox>
+          <el-button size="small" @click="guideActive ? selectSafeFromGuide() : selectSafe()">只选低风险</el-button>
+          <el-button size="small" text @click="clearSelection">清空选择</el-button>
+        </div>
+
+        <div class="memory-summary panel">
+          <div>
+            <strong>内存占用</strong>
+            <span v-if="memoryLoading" class="muted">正在读取…</span>
+            <span v-else-if="memoryInfo.totalGb">已用 {{ memoryInfo.usedGb }} / {{ memoryInfo.totalGb }} GB</span>
+            <span v-else class="muted">暂时无法读取</span>
+          </div>
+          <span v-if="memoryInfo.processes?.length" class="muted">
+            最高：{{ memoryInfo.processes[0].name }} {{ memoryInfo.processes[0].memoryMb }} MB
+          </span>
+          <div class="memory-summary-actions">
+            <el-button size="small" text @click="loadMemory">刷新</el-button>
+            <el-button size="small" @click="openTaskManager">任务管理器</el-button>
+          </div>
+        </div>
       </div>
 
       <footer class="cleanup-bar">
-        <div>
+        <div v-if="deleting" class="cleanup-progress" aria-live="polite">
+          <div class="cleanup-progress-head">
+            <strong>正在放入回收站</strong>
+            <span>{{ cleanupProgress.completed }} / {{ cleanupProgress.total }} 项 · {{ cleanupPercent }}%</span>
+          </div>
+          <el-progress :percentage="cleanupPercent" :stroke-width="8" :show-text="false" />
+          <span class="cleanup-progress-file">
+            {{ cleanupProgress.name ? `正在处理：${cleanupProgress.name}` : '正在准备清理…' }}
+          </span>
+        </div>
+        <div v-else>
           <span class="bar-count">已选 {{ selected.length }} 项</span>
           <span class="bar-size">共 {{ selectedSizeGb.toFixed(2) }} GB</span>
         </div>
@@ -108,7 +415,7 @@ async function submit() {
           :disabled="selected.length === 0 || deleting"
           @click.stop="submit"
         >
-          {{ deleting ? '正在放回收站…' : '开始吞噬' }}
+          {{ deleting ? '正在放入回收站…' : '放入回收站' }}
         </button>
       </footer>
 
@@ -145,9 +452,54 @@ async function submit() {
                     >
                       查找位置
                     </button>
+                    <button
+                      v-if="group.key !== 'forbidden' && desktopExclusionsAvailable"
+                      type="button"
+                      class="item-location"
+                      @click.stop="excludeItem(item)"
+                    >
+                      以后忽略
+                    </button>
                   </div>
-                  <p class="item-what">这是什么：{{ item.what }}</p>
-                  <p class="item-result">删了会怎样：{{ item.result }}</p>
+                  <p class="item-summary">{{ plainSummaryFor(item) }}</p>
+                  <div v-if="item.explanationSource" class="explanation-meta">
+                    <span class="explanation-source" :class="`source-${item.explanationSource}`">
+                      {{ explanationSourceLabel(item) }} · 可信度 {{ confidencePercent(item) }}%
+                    </span>
+                    <span v-if="item.explanationEvidence?.length" class="explanation-evidence">
+                      推理依据：{{ item.explanationEvidence.join('、') }}
+                    </span>
+                    <span v-if="item.ruleSource" class="explanation-evidence">
+                      判断依据：{{ item.ruleLabel }} · {{ item.ruleSource }}
+                    </span>
+                    <span v-if="item.ruleRevision && item.ruleReviewedAt" class="explanation-evidence">
+                      规则 v{{ item.ruleRevision }} · {{ item.ruleReviewedAt }} 审核
+                    </span>
+                    <span v-if="item.ruleTestedProduct && item.ruleVersionRange" class="explanation-evidence">
+                      适用范围：{{ item.ruleTestedProduct }} · {{ item.ruleVersionRange }}
+                    </span>
+                    <span v-if="item.ruleTestMethod" class="explanation-evidence">
+                      测试方式：{{ item.ruleTestMethod }}
+                    </span>
+                    <span v-if="item.ruleMinAgeHours" class="explanation-evidence">
+                      只列出至少 {{ item.ruleMinAgeHours }} 小时前生成的文件
+                    </span>
+                    <span v-if="item.ruleCompatibilityStatus === 'supported'" class="explanation-evidence">
+                      已验证当前版本{{ item.ruleDetectedVersion ? ` ${item.ruleDetectedVersion}` : '' }}
+                    </span>
+                    <span v-else-if="item.ruleDeclaredRisk === 'safe' && item.ruleCompatibilityStatus === 'unknown'" class="explanation-evidence">
+                      未识别当前软件版本，已自动降为需确认
+                    </span>
+                    <span v-else-if="item.ruleDeclaredRisk === 'safe' && item.ruleCompatibilityStatus === 'out-of-range'" class="explanation-evidence">
+                      当前版本 {{ item.ruleDetectedVersion }} 超出验证范围，已自动降为需确认
+                    </span>
+                    <span v-if="item.requiresSoftwareClosed" class="explanation-evidence">
+                      清理前请关闭相关软件
+                    </span>
+                    <span v-if="item.requiresServicesStopped" class="explanation-evidence">
+                      清理前会复查 Windows 更新相关服务
+                    </span>
+                  </div>
                 </div>
               </div>
             </el-checkbox-group>
@@ -199,9 +551,167 @@ async function submit() {
   margin: 0;
 }
 
+.scan-limit-alert {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-color: rgba(255, 194, 75, 0.48);
+  background: rgba(255, 194, 75, 0.08);
+}
+
+.scan-limit-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.scan-limit-title strong,
+.scan-limit-alert summary {
+  color: var(--amber);
+}
+
+.scan-limit-alert p {
+  margin: 7px 0 9px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.scan-limit-alert summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.scan-limit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.scan-limit-item {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.7fr) minmax(220px, 1.3fr);
+  gap: 3px 12px;
+  padding: 9px 10px;
+  border: 1px solid rgba(255, 194, 75, 0.2);
+  border-radius: 8px;
+  background: rgba(6, 13, 29, 0.42);
+  font-size: 12px;
+}
+
+.scan-limit-item small {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.rule-error-alert {
+  border-color: rgba(255, 91, 117, 0.5);
+  background: rgba(255, 91, 117, 0.08);
+}
+
+.rule-error-alert .scan-limit-title strong,
+.rule-error-alert summary {
+  color: var(--danger);
+}
+
+.rule-error-alert small {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.rule-audit-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .risk-filter {
   width: 190px;
   flex-shrink: 0;
+}
+
+.cleanup-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.exclusion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.exclusion-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.exclusion-item span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleanup-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.batch-tools,
+.memory-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 11px 13px;
+}
+
+.batch-title,
+.memory-summary > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.batch-title strong,
+.memory-summary strong {
+  color: var(--green-soft);
+  font-size: 13px;
+}
+
+.batch-title span,
+.memory-summary span {
+  font-size: 12px;
+}
+
+.memory-summary {
+  flex-wrap: wrap;
+}
+
+.memory-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .zone-list {
@@ -332,11 +842,43 @@ async function submit() {
   border-color: var(--green-soft);
 }
 
-.item-what,
-.item-result {
+.item-summary {
   margin: 5px 0 0;
   font-size: 13px;
   line-height: 1.5;
+  color: var(--muted);
+}
+
+.explanation-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+.explanation-source {
+  padding: 3px 7px;
+  border: 1px solid rgba(98, 167, 255, 0.34);
+  border-radius: 999px;
+  background: rgba(98, 167, 255, 0.08);
+  color: #9bc4ff;
+}
+
+.explanation-source.source-local-rule {
+  border-color: rgba(69, 240, 168, 0.34);
+  background: rgba(69, 240, 168, 0.08);
+  color: var(--green-soft);
+}
+
+.explanation-source.source-unknown {
+  border-color: rgba(255, 194, 75, 0.34);
+  background: rgba(255, 194, 75, 0.08);
+  color: var(--amber);
+}
+
+.explanation-evidence {
   color: var(--muted);
 }
 
@@ -364,6 +906,35 @@ async function submit() {
 
 .bar-size {
   color: var(--green-soft);
+}
+
+.cleanup-progress {
+  flex: 1;
+  max-width: 560px;
+  min-width: 260px;
+}
+
+.cleanup-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 7px;
+  font-size: 13px;
+}
+
+.cleanup-progress-head strong {
+  color: var(--green-soft);
+}
+
+.cleanup-progress-file {
+  display: block;
+  overflow: hidden;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cleanup-error {
@@ -402,5 +973,17 @@ async function submit() {
   margin-top: 24px;
   color: var(--muted);
   text-align: center;
+}
+
+@media (max-width: 760px) {
+  .cleanup-tools {
+    grid-template-columns: 1fr;
+  }
+
+  .batch-tools,
+  .memory-summary {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
 }
 </style>

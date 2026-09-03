@@ -4,17 +4,38 @@ const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
+const { listUserSoftware } = require('./software-catalog')
+const { explainFile, buildPlainSummary } = require('./file-explainer')
 
 const MAX_ROOTS = 24
 const MAX_FILES = 120000
 const MAX_HASH_FILES = 4000
 const MAX_FULL_SCAN_MS = 60000
+const RECYCLE_RETENTION_DAYS = new Set([7, 30, 60])
+const WINDOWS_FILETIME_EPOCH_MS = 11644473600000n
 const execFileAsync = (...args) => new Promise((resolve, reject) => execFile(...args, (error, stdout) => error ? reject(error) : resolve(stdout)))
 
 function parseRegistryNumber(value) {
   const text = String(value || '').trim().toLowerCase()
   if (!text) return 0
   return text.startsWith('0x') ? Number.parseInt(text, 16) : Number(text)
+}
+
+function normalizeProductName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\bv?\d+(?:\.\d+)+(?:\.\d+)?\b/g, '')
+    .replace(/\b(x64|x86|64-bit|32-bit|64bit|32bit|setup|installer)\b/g, '')
+    .replace(/(?:64位|32位|中文版|汉化版)/g, '')
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '')
+}
+
+function isStrongLeftoverMatch(app, entryName, existsSync = fs.existsSync) {
+  if (app.systemComponent || app.uninstallAvailable) return false
+  if (app.location && existsSync(app.location)) return false
+  const appName = normalizeProductName(app.name)
+  const directoryName = normalizeProductName(entryName)
+  return appName.length >= 5 && appName === directoryName
 }
 
 function normalizeDrive(value) {
@@ -102,19 +123,67 @@ function toGb(bytes) {
   return Number((bytes / 1024 ** 3).toFixed(2))
 }
 
+function isSameOrInside(targetPath, rootPath) {
+  if (!targetPath || !rootPath) return false
+  const target = path.win32.normalize(targetPath).replace(/[\\/]$/, '').toLowerCase()
+  const root = path.win32.normalize(rootPath).replace(/[\\/]$/, '').toLowerCase()
+  return target === root || target.startsWith(`${root}\\`)
+}
+
+function riskForPath(targetPath) {
+  const protectedRoots = [
+    process.env.SystemRoot,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.PROGRAMDATA
+  ].filter(Boolean)
+  const safeRoots = [
+    process.env.TEMP,
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Temp')
+  ].filter(Boolean)
+
+  if (protectedRoots.some((root) => isSameOrInside(targetPath, root))) return 'forbidden'
+  if (safeRoots.some((root) => isSameOrInside(targetPath, root))) return 'safe'
+  return 'caution'
+}
+
+function explainAdvancedFile(targetPath) {
+  const risk = riskForPath(targetPath)
+  const explanation = explainFile({
+    name: path.basename(targetPath),
+    path: targetPath,
+    type: 'file'
+  })
+  return {
+    risk,
+    what: explanation.what,
+    result: explanation.result,
+    plainSummary: buildPlainSummary(explanation, risk),
+    explanationKind: explanation.kind,
+    explanationSource: explanation.source,
+    explanationConfidence: explanation.confidence,
+    explanationEvidence: explanation.evidence
+  }
+}
+
 async function findLargeFiles(drive) {
   const result = await collectFiles(getFullDriveRoots(drive))
   return {
     items: result.files
       .sort((a, b) => b.size - a.size)
       .slice(0, 50)
-      .map((file, index) => ({
-        id: `large-${index}`,
-        name: path.basename(file.path),
-        path: file.path,
-        sizeGb: toGb(file.size),
-        modified: new Date(file.modifiedAt).toLocaleDateString('zh-CN')
-      })),
+      .map((file, index) => {
+        const explanation = explainAdvancedFile(file.path)
+        return {
+          id: `large-${index}`,
+          name: path.basename(file.path),
+          path: file.path,
+          bytes: file.size,
+          sizeGb: toGb(file.size),
+          modified: new Date(file.modifiedAt).toLocaleDateString('zh-CN'),
+          ...explanation
+        }
+      }),
     scannedFiles: result.scannedFiles,
     partial: result.partial
   }
@@ -157,12 +226,26 @@ async function findDuplicates(drive) {
     }
     for (const duplicateFiles of byHash.values()) {
       if (duplicateFiles.length < 2) continue
+      const copies = duplicateFiles.map((file, index) => ({
+        id: `copy-${groups.length}-${index}`,
+        name: path.basename(file.path),
+        path: file.path,
+        bytes: file.size,
+        sizeGb: toGb(file.size),
+        modified: new Date(file.modifiedAt).toLocaleDateString('zh-CN'),
+        ...explainAdvancedFile(file.path)
+      }))
       groups.push({
         id: `duplicate-${groups.length}`,
         name: path.basename(duplicateFiles[0].path),
+        bytes: duplicateFiles[0].size,
         sizeGb: toGb(duplicateFiles[0].size),
         count: duplicateFiles.length,
-        files: duplicateFiles.map((file) => file.path)
+        reclaimableBytes: duplicateFiles[0].size * (duplicateFiles.length - 1),
+        reclaimableGb: toGb(duplicateFiles[0].size * (duplicateFiles.length - 1)),
+        files: duplicateFiles.map((file) => file.path),
+        copies,
+        plainSummary: '这些文件内容完全相同，先选择要保留的一份，再把其余副本移入回收站。'
       })
     }
   }
@@ -213,39 +296,297 @@ async function runPowerShellJson(script) {
   return JSON.parse(String(output).trim())
 }
 
-async function getRecycleBinInfo() {
-  if (process.platform !== 'win32') return { count: 0, bytes: 0, sizeGb: 0 }
-  const result = await runPowerShellJson(`
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $count = 0
-    $bytes = 0
-    Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
-      $bin = [IO.Path]::Combine($_.DeviceID + '\\', '$Recycle.Bin', $sid)
-      if (Test-Path -LiteralPath $bin) {
-        $count += @(Get-ChildItem -LiteralPath $bin -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '$I*' }).Count
-        $sum = Get-ChildItem -LiteralPath $bin -Force -File -Recurse -ErrorAction SilentlyContinue |
-          Where-Object { $_.Name -notlike '$I*' } |
-          Measure-Object -Property Length -Sum
-        if ($sum.Sum) { $bytes += [int64]$sum.Sum }
-      }
-    }
-    [PSCustomObject]@{ count = $count; bytes = $bytes } | ConvertTo-Json -Compress
-  `)
-  const bytes = Number(result.bytes) || 0
-  return {
-    count: Number(result.count) || 0,
-    bytes,
-    sizeGb: toGb(bytes)
+function normalizeRecycleRetentionDays(value) {
+  const days = Number(value)
+  if (!Number.isInteger(days) || !RECYCLE_RETENTION_DAYS.has(days)) {
+    throw new Error('Recycle Bin retention must be 7, 30 or 60 days')
+  }
+  return days
+}
+
+function isRecycleManifestValid(manifest, nowMs = Date.now()) {
+  if (!manifest || !Number.isFinite(manifest.expiresAt) || manifest.expiresAt < nowMs) return false
+  if (!Array.isArray(manifest.items)) return false
+  try {
+    normalizeRecycleRetentionDays(manifest.retentionDays)
+    return true
+  } catch {
+    return false
   }
 }
 
-async function emptyRecycleBin() {
-  if (process.platform !== 'win32') return { success: false }
-  return runPowerShellJson(`
-    $ErrorActionPreference = 'Stop'
-    Clear-RecycleBin -Force -ErrorAction SilentlyContinue
-    [PSCustomObject]@{ success = $true } | ConvertTo-Json -Compress
+function parseRecycleMetadataBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 24) return null
+  const version = buffer.readBigInt64LE(0)
+  const originalBytes = buffer.readBigInt64LE(8)
+  const deletedFileTime = buffer.readBigInt64LE(16)
+  if (![1n, 2n].includes(version) || originalBytes < 0n || originalBytes > BigInt(Number.MAX_SAFE_INTEGER)) return null
+  if (deletedFileTime <= WINDOWS_FILETIME_EPOCH_MS * 10000n) return null
+
+  const deletedAtMs = Number((deletedFileTime / 10000n) - WINDOWS_FILETIME_EPOCH_MS)
+  if (!Number.isSafeInteger(deletedAtMs) || deletedAtMs <= 0 || deletedAtMs > Date.now() + 24 * 60 * 60 * 1000) return null
+  return { bytes: Number(originalBytes), deletedAtMs }
+}
+
+async function readRecycleMetadata(metadataPath) {
+  const handle = await fsp.open(metadataPath, 'r')
+  try {
+    const buffer = Buffer.alloc(24)
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    return bytesRead === buffer.length ? parseRecycleMetadataBuffer(buffer) : null
+  } finally {
+    await handle.close()
+  }
+}
+
+async function listCurrentUserRecycleRoots() {
+  if (process.platform !== 'win32') return []
+  const result = await runPowerShellJson(`
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $roots = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
+      $bin = [IO.Path]::Combine($_.DeviceID + '\\', '$Recycle.Bin', $sid)
+      if (Test-Path -LiteralPath $bin) { $bin }
+    })
+    [PSCustomObject]@{ roots = $roots } | ConvertTo-Json -Compress
   `)
+  const roots = Array.isArray(result.roots) ? result.roots : (result.roots ? [result.roots] : [])
+  return roots.map((root) => path.resolve(String(root)))
+}
+
+async function measureRecyclePayload(payloadPath, state) {
+  const firstStat = await fsp.lstat(payloadPath)
+  if (!firstStat.isDirectory()) return { bytes: firstStat.size, partial: false }
+
+  const queue = [payloadPath]
+  let bytes = 0
+  while (queue.length > 0) {
+    if (state.visited >= 50000 || Date.now() >= state.deadline) return { bytes, partial: true }
+    const directory = queue.pop()
+    let entries
+    try {
+      entries = await fsp.readdir(directory, { withFileTypes: true })
+    } catch {
+      return { bytes, partial: true }
+    }
+    for (const entry of entries) {
+      state.visited += 1
+      if (state.visited >= 50000 || Date.now() >= state.deadline) return { bytes, partial: true }
+      const entryPath = path.join(directory, entry.name)
+      if (entry.isSymbolicLink()) continue
+      if (entry.isDirectory()) queue.push(entryPath)
+      else if (entry.isFile()) {
+        try {
+          bytes += (await fsp.stat(entryPath)).size
+        } catch {
+          return { bytes, partial: true }
+        }
+      }
+    }
+  }
+  return { bytes, partial: false }
+}
+
+async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now() } = {}) {
+  const days = normalizeRecycleRetentionDays(retentionDays)
+  const cutoffMs = nowMs - days * 24 * 60 * 60 * 1000
+  const items = []
+  let orphanMetadataCount = 0
+  let invalidMetadataCount = 0
+  let scanPartial = false
+  let processedMetadata = 0
+  const measureState = { visited: 0, deadline: Date.now() + 5000 }
+
+  for (const recycleRoot of roots) {
+    let entries
+    try {
+      entries = await fsp.readdir(recycleRoot, { withFileTypes: true })
+    } catch {
+      scanPartial = true
+      continue
+    }
+
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^\$I.+/i.test(entry.name)) continue
+      processedMetadata += 1
+      if (processedMetadata > 100000) {
+        scanPartial = true
+        break
+      }
+
+      const metadataPath = path.join(recycleRoot, entry.name)
+      const payloadPath = path.join(recycleRoot, `$R${entry.name.slice(2)}`)
+      let payloadStat
+      try {
+        payloadStat = await fsp.lstat(payloadPath)
+      } catch {
+        orphanMetadataCount += 1
+        continue
+      }
+
+      let metadata
+      try {
+        metadata = await readRecycleMetadata(metadataPath)
+      } catch {
+        metadata = null
+      }
+      if (!metadata) {
+        invalidMetadataCount += 1
+        continue
+      }
+
+      let measurement = { bytes: metadata.bytes, partial: false }
+      try {
+        measurement = await measureRecyclePayload(payloadPath, measureState)
+      } catch {
+        measurement.partial = true
+      }
+      scanPartial ||= measurement.partial
+      const bytes = Math.max(metadata.bytes, measurement.bytes)
+      items.push({
+        id: crypto.createHash('sha256').update(`${recycleRoot}\0${entry.name}\0${metadata.deletedAtMs}`).digest('hex').slice(0, 24),
+        recycleRoot: path.resolve(recycleRoot),
+        metadataPath,
+        payloadPath,
+        metadataName: entry.name,
+        bytes,
+        deletedAtMs: metadata.deletedAtMs,
+        topLevelSymbolicLink: payloadStat.isSymbolicLink()
+      })
+    }
+    if (processedMetadata > 100000) break
+  }
+
+  const eligibleItems = items.filter((item) => item.deletedAtMs <= cutoffMs)
+  const bytes = items.reduce((sum, item) => sum + item.bytes, 0)
+  const eligibleBytes = eligibleItems.reduce((sum, item) => sum + item.bytes, 0)
+  return {
+    retentionDays: days,
+    scannedAt: new Date(nowMs).toISOString(),
+    cutoffMs,
+    count: items.length,
+    bytes,
+    sizeGb: toGb(bytes),
+    eligibleCount: eligibleItems.length,
+    eligibleBytes,
+    eligibleSizeGb: toGb(eligibleBytes),
+    orphanMetadataCount,
+    invalidMetadataCount,
+    scanPartial,
+    items: eligibleItems
+  }
+}
+
+async function getRecycleBinSnapshot(retentionDays = 30) {
+  if (process.platform !== 'win32') {
+    return {
+      retentionDays: normalizeRecycleRetentionDays(retentionDays),
+      count: 0,
+      bytes: 0,
+      sizeGb: 0,
+      eligibleCount: 0,
+      eligibleBytes: 0,
+      eligibleSizeGb: 0,
+      orphanMetadataCount: 0,
+      invalidMetadataCount: 0,
+      scanPartial: false,
+      items: []
+    }
+  }
+  return scanRecycleBinRoots(await listCurrentUserRecycleRoots(), { retentionDays })
+}
+
+async function getRecycleBinInfo(retentionDays = 30) {
+  const { items, cutoffMs, ...info } = await getRecycleBinSnapshot(retentionDays)
+  return info
+}
+
+function normalizeRecyclePath(targetPath) {
+  return path.resolve(targetPath).replace(/[\\/]$/, '').toLowerCase()
+}
+
+async function verifyNoRecycleLinks(payloadPath) {
+  const queue = [payloadPath]
+  const deadline = Date.now() + 5000
+  let visited = 0
+  while (queue.length > 0) {
+    if (visited >= 100000 || Date.now() >= deadline) return false
+    const current = queue.pop()
+    const stat = await fsp.lstat(current)
+    if (stat.isSymbolicLink()) return false
+    if (!stat.isDirectory()) continue
+    const entries = await fsp.readdir(current, { withFileTypes: true })
+    for (const entry of entries) {
+      visited += 1
+      if (entry.isSymbolicLink()) return false
+      if (entry.isDirectory()) queue.push(path.join(current, entry.name))
+    }
+  }
+  return true
+}
+
+async function deleteRecycleBinItems(items, {
+  retentionDays = 30,
+  allowedRoots,
+  nowMs = Date.now(),
+  onProgress
+} = {}) {
+  const days = normalizeRecycleRetentionDays(retentionDays)
+  const roots = (allowedRoots || await listCurrentUserRecycleRoots()).map(normalizeRecyclePath)
+  const cutoffMs = nowMs - days * 24 * 60 * 60 * 1000
+  const results = []
+  let count = 0
+  let bytes = 0
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]
+    let status = 'error'
+    try {
+      const recycleRoot = normalizeRecyclePath(item.recycleRoot)
+      const metadataPath = path.resolve(item.metadataPath)
+      const payloadPath = path.resolve(item.payloadPath)
+      const metadataName = path.basename(metadataPath)
+      const pairedPayloadName = `$R${metadataName.slice(2)}`
+      const exactRoot = roots.includes(recycleRoot)
+      const immediateChildren = normalizeRecyclePath(path.dirname(metadataPath)) === recycleRoot
+        && normalizeRecyclePath(path.dirname(payloadPath)) === recycleRoot
+      if (!exactRoot || !immediateChildren || !/^\$I.+/i.test(metadataName) || path.basename(payloadPath) !== pairedPayloadName) {
+        status = 'unsafe-path'
+      } else {
+        const metadataStat = await fsp.lstat(metadataPath)
+        const currentMetadata = await readRecycleMetadata(metadataPath)
+        const stillOldEnough = currentMetadata && currentMetadata.deletedAtMs <= cutoffMs
+        const sameMetadata = currentMetadata && currentMetadata.deletedAtMs === item.deletedAtMs
+        if (!metadataStat.isFile() || metadataStat.isSymbolicLink() || !stillOldEnough || !sameMetadata) {
+          status = stillOldEnough ? 'changed' : 'too-new'
+        } else if (!await verifyNoRecycleLinks(payloadPath)) {
+          status = 'unsafe-path'
+        } else {
+          const payloadStat = await fsp.lstat(payloadPath)
+          if (payloadStat.isDirectory()) await fsp.rm(payloadPath, { recursive: true, force: false })
+          else await fsp.unlink(payloadPath)
+          try {
+            await fsp.unlink(metadataPath)
+            status = 'deleted'
+          } catch {
+            status = 'partial'
+          }
+          count += 1
+          bytes += Number(item.bytes) || 0
+        }
+      }
+    } catch (error) {
+      status = error?.code === 'ENOENT' ? 'missing' : 'error'
+    }
+    results.push({ id: item.id, status, bytes: status === 'deleted' || status === 'partial' ? item.bytes : 0 })
+    try {
+      onProgress?.({ completed: index + 1, total: items.length, status })
+    } catch {
+      // Progress feedback must not interrupt deletion.
+    }
+  }
+
+  const failed = results.filter((item) => !['deleted', 'partial'].includes(item.status)).length
+  return { count, bytes, failed, results, status: failed > 0 ? 'partial' : 'done' }
 }
 
 function parseCsvLine(line) {
@@ -274,20 +615,48 @@ function parseCsvLine(line) {
 
 async function listMemoryProcesses() {
   if (process.platform !== 'win32') return { totalGb: 0, usedGb: 0, freeGb: 0, processes: [] }
-  const output = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 15000 })
-  const processes = String(output)
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => parseCsvLine(line))
-    .filter((columns) => columns.length >= 5)
-    .map((columns) => {
-      const memoryKb = Number(String(columns[4]).replace(/[^0-9]/g, '')) || 0
-      return {
-        name: columns[0],
-        pid: Number(columns[1]) || 0,
-        memoryMb: Number((memoryKb / 1024).toFixed(1))
-      }
-    })
+  let processes
+  try {
+    const result = await runPowerShellJson(`
+      $items = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
+        [PSCustomObject]@{
+          name = $_.Name
+          pid = $_.ProcessId
+          executablePath = $_.ExecutablePath
+          workingSetBytes = $_.WorkingSetSize
+        }
+      })
+      ConvertTo-Json -InputObject $items -Compress
+    `)
+    const rows = Array.isArray(result) ? result : (result ? [result] : [])
+    processes = rows.map((item) => ({
+      name: String(item.name || '未知进程'),
+      pid: Number(item.pid) || 0,
+      executablePath: String(item.executablePath || ''),
+      memoryMb: Number(((Number(item.workingSetBytes) || 0) / 1024 ** 2).toFixed(1))
+    }))
+  } catch {
+    const output = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 15000 })
+    processes = String(output)
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => parseCsvLine(line))
+      .filter((columns) => columns.length >= 5)
+      .map((columns) => {
+        const memoryKb = Number(String(columns[4]).replace(/[^0-9]/g, '')) || 0
+        return {
+          name: columns[0],
+          pid: Number(columns[1]) || 0,
+          executablePath: '',
+          memoryMb: Number((memoryKb / 1024).toFixed(1))
+        }
+      })
+  }
+  processes = processes
+    .map((process) => ({
+      ...process,
+      plainSummary: explainProcess(process.name, process.executablePath)
+    }))
     .sort((a, b) => b.memoryMb - a.memoryMb)
     .slice(0, 30)
   const totalBytes = os.totalmem()
@@ -300,7 +669,30 @@ async function listMemoryProcesses() {
   }
 }
 
-async function listInstalledApps() {
+function explainProcess(name, executablePath) {
+  const lowerName = String(name || '').toLowerCase()
+  if (lowerName === 'memory compression') {
+    return '这是 Windows 的内存压缩功能，用来减少磁盘换页，不建议结束。'
+  }
+  if (['system', 'registry', 'secure system'].includes(lowerName) || /^(svchost|dwm|csrss|lsass|services)\.exe$/.test(lowerName)) {
+    return '这是 Windows 系统进程，不建议结束，否则可能影响电脑正常运行。'
+  }
+  if (lowerName === 'explorer.exe') {
+    return '这是 Windows 桌面和文件管理器进程，结束后任务栏和桌面会暂时消失。'
+  }
+  if (lowerName === 'msmpeng.exe') {
+    return '这是 Windows 安全中心的防护进程，不建议为了释放内存而结束。'
+  }
+  if (/^(chrome|msedge|firefox)\.exe$/.test(lowerName)) {
+    return '这是浏览器进程，关闭不用的标签页通常比直接结束整个进程更稳妥。'
+  }
+  if (executablePath) {
+    return '这是当前正在运行的软件进程，可通过程序位置确认所属软件；不建议只因占用较高就强制结束。'
+  }
+  return '这是当前正在运行的进程，系统未提供程序位置，不建议在不了解用途时强制结束。'
+}
+
+async function listRegisteredApps() {
   if (process.platform !== 'win32') return []
   const registryRoots = [
     'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
@@ -347,11 +739,14 @@ async function listInstalledApps() {
   return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 300)
 }
 
+async function listInstalledApps() {
+  return listUserSoftware()
+}
+
 async function findLeftovers() {
-  const apps = await listInstalledApps()
+  const apps = await listRegisteredApps()
   const roots = [process.env.APPDATA, process.env.LOCALAPPDATA, process.env.PROGRAMDATA].filter(Boolean)
   const leftovers = []
-  const ignoredTokens = new Set(['microsoft', 'windows', 'software', 'system', 'update', 'common', 'corporation'])
 
   async function measureDirectory(root) {
     const stack = [root]
@@ -389,13 +784,7 @@ async function findLeftovers() {
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
-      const entryName = entry.name.toLowerCase()
-      const related = apps.find((app) => {
-        const locationMissing = !app.location || !fs.existsSync(app.location)
-        const uninstallIncomplete = !app.uninstallAvailable
-        const tokens = app.name.toLowerCase().split(/\s+/).filter((token) => token.length >= 4 && !ignoredTokens.has(token))
-        return (locationMissing || uninstallIncomplete) && tokens.some((token) => entryName.includes(token))
-      })
+      const related = apps.find((app) => isStrongLeftoverMatch(app, entry.name))
       if (!related) continue
       const bytes = await measureDirectory(path.join(root, entry.name))
       const leftoverPath = path.join(root, entry.name)
@@ -405,8 +794,12 @@ async function findLeftovers() {
         path: leftoverPath,
         sizeMb: Number((bytes / 1024 ** 2).toFixed(1)),
         risk: 'caution',
-        what: '可能是软件留下的数据目录，需要人工确认。',
-        result: '删除前请确认软件已卸载且目录中没有需要保留的数据。'
+        what: `与“${related.name}”同名的软件数据目录。`,
+        result: '删除前请确认软件已经卸载，并且目录中没有账号、存档或配置。',
+        plainSummary: `这是与“${related.name}”同名的软件数据目录，只有确认软件已经卸载且数据不再需要时才建议删除。`,
+        explanationSource: 'directory-rule',
+        explanationConfidence: 0.78,
+        explanationEvidence: ['目录名与软件登记名称完全匹配', '安装位置不存在', '没有可用的卸载命令']
       })
     }
   }
@@ -421,6 +814,14 @@ module.exports = {
   listInstalledApps,
   findLeftovers,
   getRecycleBinInfo,
-  emptyRecycleBin,
-  listMemoryProcesses
+  getRecycleBinSnapshot,
+  deleteRecycleBinItems,
+  scanRecycleBinRoots,
+  parseRecycleMetadataBuffer,
+  normalizeRecycleRetentionDays,
+  isRecycleManifestValid,
+  listMemoryProcesses,
+  explainAdvancedFile,
+  explainProcess,
+  isStrongLeftoverMatch
 }

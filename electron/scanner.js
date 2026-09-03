@@ -3,15 +3,63 @@ const fsp = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { buildCleanupGroups, classifyPath, isSameOrInside } = require('./cleanup-rules')
+const { explainFile, buildPlainSummary } = require('./file-explainer')
+const { listUserSoftware } = require('./software-catalog')
+const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
 
 const DRIVE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const MAX_ENTRIES_PER_ROOT = 50000
 const MAX_MEASURE_MS_PER_ROOT = 5000
 const MAX_CLEANUP_ENTRIES_PER_ROOT = 500
+const MAX_CLEANUP_SCAN_MS_PER_ROOT = 3000
 const MAX_DATA_ROOT_CANDIDATES = 24
+const CAUTION_EXPLANATION_KINDS = new Set([
+  'partial-download',
+  'installer',
+  'backup-file',
+  'archive',
+  'disk-image',
+  'document',
+  'media-file',
+  'executable',
+  'unknown'
+])
 
 function toGb(bytes) {
   return Number((bytes / 1024 ** 3).toFixed(2))
+}
+
+function reportProgress(onProgress, progress) {
+  try {
+    onProgress?.(progress)
+  } catch {
+    // Renderer progress feedback must not interrupt a scan.
+  }
+}
+
+function matchesFilePattern(filename, pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  const expression = `^${escaped.replace(/\*/g, '.*').replace(/\?/g, '.')}$`
+  return new RegExp(expression, 'i').test(filename)
+}
+
+function ruleAllowsFile(measurement, filename) {
+  if (measurement.cleanupOperation !== 'delete-matches') return true
+  const included = measurement.includePatterns?.some((pattern) => matchesFilePattern(filename, pattern))
+  const excluded = measurement.excludePatterns?.some((pattern) => matchesFilePattern(filename, pattern))
+  return included === true && excluded !== true
+}
+
+function adjustRiskForExplanation(risk, explanation) {
+  if (risk === 'forbidden') return risk
+  return CAUTION_EXPLANATION_KINDS.has(explanation.kind) ? 'caution' : risk
+}
+
+function determineBaseRisk(measurement, targetPath, risks) {
+  if (measurement.ruleRisk) return measurement.ruleRisk
+  return isTrustedCleanupCandidate(measurement, targetPath, risks)
+    ? 'safe'
+    : classifyPath(targetPath, risks)
 }
 
 function normalizeDriveLetter(value) {
@@ -112,83 +160,197 @@ async function measureDirectory(root, state) {
   }
 }
 
-async function measureCandidates(candidates, signal) {
+async function measureCandidates(candidates, signal, onProgress) {
   const seen = new Set()
   const state = { signal, visited: 0 }
   const results = []
 
-  for (const candidate of candidates) {
-    const normalizedRoot = path.win32.normalize(candidate.root).toLowerCase()
-    if (seen.has(normalizedRoot)) continue
-    seen.add(normalizedRoot)
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index]
+    if (signal?.aborted) throw new Error('Scan cancelled')
+    try {
+      const normalizedRoot = path.win32.normalize(candidate.root).toLowerCase()
+      if (seen.has(normalizedRoot)) continue
+      seen.add(normalizedRoot)
 
-    if (!fs.existsSync(candidate.root)) continue
+      if (!fs.existsSync(candidate.root)) continue
 
-    const stat = await fsp.stat(candidate.root)
-    const measured = stat.isDirectory()
-      ? await measureDirectory(candidate.root, state)
-      : {
-          bytes: stat.size,
-          fileCount: 1,
-          folderCount: 0,
-          unreadableCount: 0,
-          partial: false
-        }
-    results.push({
-      ...candidate,
-      ...measured,
-      sizeGb: toGb(measured.bytes)
-    })
+      const stat = await fsp.stat(candidate.root)
+      const measured = stat.isDirectory()
+        ? await measureDirectory(candidate.root, state)
+        : {
+            bytes: stat.size,
+            fileCount: 1,
+            folderCount: 0,
+            unreadableCount: 0,
+            partial: false
+          }
+      results.push({
+        ...candidate,
+        ...measured,
+        sizeGb: toGb(measured.bytes)
+      })
+    } catch (error) {
+      if (signal?.aborted) throw error
+    } finally {
+      reportProgress(onProgress, {
+        progress: 5 + Math.round(((index + 1) / Math.max(1, candidates.length)) * 65),
+        phase: `正在统计：${candidate.name}`,
+        visited: state.visited
+      })
+    }
   }
 
   return results
 }
 
-async function collectCleanupEntries(measurements, risks, signal) {
+async function collectCleanupEntries(measurements, risks, signal, onProgress) {
   const entries = []
+  const truncations = []
+  const candidates = measurements.filter((measurement) => measurement.cleanupCandidate && measurement.risk !== 'forbidden')
 
-  for (const measurement of measurements) {
-    if (!measurement.cleanupCandidate || measurement.risk === 'forbidden') continue
+  for (let index = 0; index < candidates.length; index += 1) {
+    const measurement = candidates[index]
+    const queue = [measurement.root]
+    const deadline = Date.now() + MAX_CLEANUP_SCAN_MS_PER_ROOT
+    const entryStartIndex = entries.length
+    let queueIndex = 0
+    let collectedForRoot = 0
+    let stopReason = null
 
-    let children
-    try {
-      children = await fsp.readdir(measurement.root, { withFileTypes: true })
-    } catch {
-      continue
-    }
-
-    for (const child of children.slice(0, MAX_CLEANUP_ENTRIES_PER_ROOT)) {
+    while (queueIndex < queue.length) {
       if (signal?.aborted) throw new Error('Scan cancelled')
-      if (!child.isFile()) continue
-
-      const childPath = path.join(measurement.root, child.name)
-      try {
-        const stat = await fsp.stat(childPath)
-        entries.push({
-          id: `${measurement.id}:${child.name}`,
-          category: 'cleanup',
-          name: child.name,
-          root: childPath,
-          type: measurement.type,
-          itemKind: 'file',
-          bytes: stat.size,
-          sizeGb: toGb(stat.size),
-          fileCount: 1,
-          folderCount: 0,
-          partial: false,
-          what: measurement.what,
-          result: measurement.result,
-          risk: isTrustedCleanupCandidate(measurement, childPath, risks)
-            ? 'safe'
-            : classifyPath(childPath, risks)
-        })
-      } catch {
-        // Files can disappear between directory listing and stat.
+      if (collectedForRoot >= MAX_CLEANUP_ENTRIES_PER_ROOT) {
+        stopReason = 'file-limit'
+        break
       }
+      if (Date.now() >= deadline) {
+        stopReason = 'time-limit'
+        break
+      }
+      const directory = queue[queueIndex]
+      queueIndex += 1
+      let children
+      try {
+        children = await fsp.readdir(directory, { withFileTypes: true })
+      } catch {
+        continue
+      }
+
+      for (const child of children) {
+        if (collectedForRoot >= MAX_CLEANUP_ENTRIES_PER_ROOT) {
+          stopReason = 'file-limit'
+          break
+        }
+        if (Date.now() >= deadline) {
+          stopReason = 'time-limit'
+          break
+        }
+        const childPath = path.join(directory, child.name)
+        if (child.isDirectory()) {
+          queue.push(childPath)
+          continue
+        }
+        if (!child.isFile()) continue
+        if (!ruleAllowsFile(measurement, child.name)) continue
+
+        try {
+          const stat = await fsp.stat(childPath)
+          if (measurement.ruleMinAgeHours > 0) {
+            const ageMs = Date.now() - stat.mtimeMs
+            if (ageMs < measurement.ruleMinAgeHours * 60 * 60 * 1000) continue
+          }
+          const explanation = explainFile({
+            name: child.name,
+            path: childPath,
+            type: measurement.type,
+            parentWhat: measurement.what,
+            parentResult: measurement.result
+          })
+          const baseRisk = determineBaseRisk(measurement, childPath, risks)
+          const risk = adjustRiskForExplanation(baseRisk, explanation)
+          const relativePath = path.relative(measurement.root, childPath)
+          entries.push({
+            id: `${measurement.id}:${relativePath}`,
+            category: 'cleanup',
+            name: child.name,
+            root: childPath,
+            type: measurement.type,
+            itemKind: 'file',
+            bytes: stat.size,
+            sizeGb: toGb(stat.size),
+            fileCount: 1,
+            folderCount: 0,
+            partial: false,
+            what: explanation.what,
+            result: explanation.result,
+            plainSummary: buildPlainSummary(explanation, risk),
+            explanationKind: explanation.kind,
+            explanationSource: explanation.source,
+            explanationConfidence: explanation.confidence,
+            explanationEvidence: explanation.evidence,
+            ruleId: measurement.ruleId,
+            ruleRoot: measurement.ruleId ? measurement.root : undefined,
+            ruleRevision: measurement.ruleRevision,
+            ruleReviewedAt: measurement.ruleReviewedAt,
+            ruleDeclaredRisk: measurement.ruleDeclaredRisk,
+            ruleCompatibilityStatus: measurement.ruleCompatibilityStatus,
+            ruleDetectedVersion: measurement.ruleDetectedVersion,
+            ruleLabel: measurement.ruleLabel,
+            ruleSource: measurement.ruleSource,
+            ruleSourceUrl: measurement.ruleSourceUrl,
+            ruleLicense: measurement.ruleLicense,
+            ruleTestedPlatform: measurement.ruleTestedPlatform,
+            ruleTestedProduct: measurement.ruleTestedProduct,
+            ruleVersionRange: measurement.ruleVersionRange,
+            ruleTestMethod: measurement.ruleTestMethod,
+            ruleMinAgeHours: measurement.ruleMinAgeHours,
+            ruleCategory: measurement.ruleCategory,
+            cleanupOperation: measurement.cleanupOperation,
+            includePatterns: measurement.includePatterns,
+            excludePatterns: measurement.excludePatterns,
+            requiresSoftwareClosed: measurement.requiresSoftwareClosed,
+            softwareRunning: measurement.softwareRunning,
+            processNames: measurement.processNames,
+            requiresServicesStopped: measurement.requiresServicesStopped,
+            servicesRunning: measurement.servicesRunning,
+            serviceNames: measurement.serviceNames,
+            risk
+          })
+          collectedForRoot += 1
+        } catch {
+          // Files can disappear between directory listing and stat.
+        }
+      }
+      if (stopReason) break
     }
+
+    if (stopReason) {
+      for (let entryIndex = entryStartIndex; entryIndex < entries.length; entryIndex += 1) {
+        entries[entryIndex].scanPartial = true
+        entries[entryIndex].scanPartialReason = stopReason
+      }
+      truncations.push({
+        id: measurement.id,
+        ruleId: measurement.ruleId || null,
+        ruleLabel: measurement.ruleLabel || measurement.name,
+        ruleRoot: measurement.root,
+        risk: measurement.risk,
+        reason: stopReason,
+        collected: collectedForRoot,
+        maxEntries: MAX_CLEANUP_ENTRIES_PER_ROOT,
+        maxScanMs: MAX_CLEANUP_SCAN_MS_PER_ROOT
+      })
+    }
+
+    reportProgress(onProgress, {
+      progress: 72 + Math.round(((index + 1) / Math.max(1, candidates.length)) * 25),
+      phase: `正在整理清理清单：${measurement.name}`,
+      cleanupItems: entries.length
+    })
   }
 
-  return entries
+  return { entries, truncations }
 }
 
 function isTrustedCleanupCandidate(measurement, targetPath, risks) {
@@ -200,58 +362,19 @@ function isTrustedCleanupCandidate(measurement, targetPath, risks) {
   return !insideProtectedRoot || measurement.id === 'junk-windows-temp'
 }
 
-async function addBrowserCacheCandidates(addCleanupCandidate) {
-  const browserRoots = [
-    ['Chrome', process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'User Data')],
-    ['Edge', process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Microsoft', 'Edge', 'User Data')]
-  ]
-
-  for (const [browserName, userDataRoot] of browserRoots) {
-    if (!userDataRoot || !fs.existsSync(userDataRoot)) continue
-
-    let profiles
-    try {
-      profiles = await fsp.readdir(userDataRoot, { withFileTypes: true })
-    } catch {
-      continue
+async function loadRuleCandidatesFailClosed(driveLetter, ruleBuilder = buildCleanupRuleCandidates) {
+  try {
+    const build = await ruleBuilder({ drive: driveLetter })
+    return {
+      candidates: Array.isArray(build?.candidates) ? build.candidates : [],
+      audit: build?.audit || null,
+      error: null
     }
-
-    for (const profile of profiles) {
-      if (!profile.isDirectory() || !/^(Default|Profile \d+)$/i.test(profile.name)) continue
-      for (const cacheName of ['Cache', 'Code Cache']) {
-        addCleanupCandidate({
-          id: `junk-${browserName.toLowerCase()}-${profile.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${cacheName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-          name: `${browserName} ${profile.name}：${cacheName}`,
-          root: path.join(userDataRoot, profile.name, cacheName),
-          what: '浏览器为网页和脚本保存的临时缓存。',
-          result: '网页首次打开时可能需要重新加载，登录状态和收藏夹不会因此删除。'
-        })
-      }
-    }
-  }
-
-  const firefoxRoots = [
-    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Mozilla', 'Firefox', 'Profiles'),
-    process.env.APPDATA && path.join(process.env.APPDATA, 'Mozilla', 'Firefox', 'Profiles')
-  ].filter(Boolean)
-
-  for (const profilesRoot of firefoxRoots) {
-    let profiles
-    try {
-      profiles = await fsp.readdir(profilesRoot, { withFileTypes: true })
-    } catch {
-      continue
-    }
-
-    for (const profile of profiles) {
-      if (!profile.isDirectory()) continue
-      addCleanupCandidate({
-        id: `junk-firefox-${profile.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-        name: `Firefox ${profile.name}：cache2`,
-        root: path.join(profilesRoot, profile.name, 'cache2'),
-        what: 'Firefox 保存的网页临时缓存。',
-        result: '网页首次打开时可能需要重新加载，书签和浏览记录不会因此删除。'
-      })
+  } catch (error) {
+    return {
+      candidates: [],
+      audit: null,
+      error: String(error?.message || 'Cleanup rules could not be loaded')
     }
   }
 }
@@ -287,17 +410,31 @@ async function addDataDriveCandidates(candidates, driveLetter) {
     if (existing.has(normalizedPath)) continue
     existing.add(normalizedPath)
 
-    const looksLikeApp = /app|program|software|game|steam|launcher|tool/i.test(entry.name)
     candidates.push({
       id: `data-${entry.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-      category: looksLikeApp ? 'apps' : 'files',
+      category: 'files',
       name: entry.name,
       root: path.normalize(entryPath),
       type: 'folder',
-      what: looksLikeApp ? '数据盘中的软件或游戏目录。' : '数据盘中的普通目录。',
+      what: '数据盘中的普通目录。仅凭文件夹名称不把它认定为软件。',
       result: '这里只统计占用，不提供直接删除入口。',
       cleanupCandidate: false
     })
+  }
+}
+
+function buildUserFolderCandidate(home, name) {
+  const isDownloads = name === 'Downloads'
+  return {
+    id: `files-${name.toLowerCase()}`,
+    category: 'files',
+    name,
+    root: path.join(home, name),
+    type: name === 'Videos' || name === 'Pictures' ? 'media' : 'folder',
+    what: isDownloads ? '浏览器和软件默认保存下载内容的个人文件夹。' : '当前用户常用文件夹中的实际内容。',
+    result: isDownloads ? '这里只显示占用和位置，不会加入清理清单；请打开文件夹后自行确认。' : '删除前请先确认是否仍然需要。',
+    plainSummary: isDownloads ? '这是下载文件夹，只提醒你查看占用，不会自动勾选或清理里面的文件。' : undefined,
+    cleanupCandidate: false
   }
 }
 
@@ -306,82 +443,51 @@ async function createCandidates(driveLetter) {
   const home = os.homedir()
   const sameDrive = home.slice(0, 2).toUpperCase() === normalizeDriveLetter(driveLetter)
   const candidates = []
+  let cleanupRuleAudit = null
+  let cleanupRuleError = null
 
   function add(candidate) {
     candidates.push({ ...candidate, root: path.normalize(candidate.root) })
-  }
-
-  function addCleanupCandidate({ id, name, root: candidateRoot, what, result }) {
-    if (!candidateRoot || !fs.existsSync(candidateRoot)) return
-    add({
-      id,
-      category: 'junk',
-      name,
-      root: candidateRoot,
-      type: 'cache',
-      what,
-      result,
-      cleanupCandidate: true,
-      safeCleanup: true
-    })
   }
 
   add({
     id: 'system-windows', category: 'system', name: 'Windows', root: path.join(root, 'Windows'),
     type: 'folder', what: '系统运行需要的核心目录。', result: '系统目录只读，不能直接删除。'
   })
-  add({
-    id: 'apps-program-files', category: 'apps', name: 'Program Files', root: path.join(root, 'Program Files'),
-    type: 'folder', what: '已安装软件的正式目录。', result: '请通过卸载程序清理，不要直接删除。'
-  })
-  add({
-    id: 'apps-program-files-x86', category: 'apps', name: 'Program Files (x86)', root: path.join(root, 'Program Files (x86)'),
-    type: 'folder', what: '32 位软件的安装目录。', result: '请通过卸载程序清理，不要直接删除。'
-  })
+
+  const software = await listUserSoftware({ drive: driveLetter })
+  for (const item of software) {
+    add({
+      id: item.id,
+      category: 'apps',
+      name: item.name,
+      root: item.path,
+      type: 'app',
+      itemKind: item.itemKind,
+      what: item.what,
+      result: item.result,
+      plainSummary: item.plainSummary,
+      softwareSource: item.source,
+      softwareSourceLabel: item.sourceLabel,
+      shortcutPath: item.shortcutPath,
+      sizeUnknown: item.bytes == null,
+      cleanupCandidate: false
+    })
+  }
+
+  const ruleBuild = await loadRuleCandidatesFailClosed(driveLetter)
+  cleanupRuleAudit = ruleBuild.audit
+  cleanupRuleError = ruleBuild.error
+  for (const candidate of ruleBuild.candidates) add(candidate)
 
   if (sameDrive) {
     for (const name of ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Videos']) {
-      add({
-        id: `files-${name.toLowerCase()}`, category: 'files', name, root: path.join(home, name),
-        type: name === 'Videos' || name === 'Pictures' ? 'media' : 'folder',
-        what: '当前用户常用文件夹中的实际内容。', result: '删除前请先确认是否仍然需要。',
-        cleanupCandidate: name === 'Downloads'
-      })
+      add(buildUserFolderCandidate(home, name))
     }
   }
-
-  add({
-    id: 'junk-windows-temp', category: 'junk', name: 'Windows 临时文件', root: path.join(root, 'Windows', 'Temp'),
-    type: 'cache', what: '系统和软件运行时留下的临时文件。', result: '正在使用的文件可能无法删除，其他文件可重新生成。',
-    cleanupCandidate: true, safeCleanup: true
-  })
-
-  if (sameDrive) {
-    for (const [id, name, tempRoot] of [
-      ['junk-user-temp', '用户临时文件', process.env.TEMP],
-      ['junk-local-temp', '应用临时文件', process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Temp')]
-    ]) {
-      if (!tempRoot) continue
-      add({
-        id, category: 'junk', name, root: tempRoot, type: 'cache',
-        what: '应用运行时留下的临时文件。', result: '正在使用的文件可能无法删除，其他文件通常会重新生成。',
-        cleanupCandidate: true, safeCleanup: true
-      })
-    }
-  }
-
-  addCleanupCandidate({
-    id: 'junk-windows-update',
-    name: 'Windows 更新下载缓存',
-    root: path.join(root, 'Windows', 'SoftwareDistribution', 'Download'),
-    what: 'Windows 更新下载过程中留下的临时安装包。',
-    result: '需要更新时 Windows 会重新下载；正在使用的文件可能无法移动。'
-  })
-
-  if (sameDrive) await addBrowserCacheCandidates(addCleanupCandidate)
 
   await addDataDriveCandidates(candidates, driveLetter)
-  return candidates
+  return { candidates, cleanupRuleAudit, cleanupRuleError }
 }
 
 function getRiskRoots(driveLetter) {
@@ -423,40 +529,141 @@ function makeCategory(key, name, tone, note, measurements) {
       name: item.name,
       path: item.root,
       sizeGb: item.sizeGb,
+      bytes: item.bytes,
       modified: item.partial ? '已完成部分统计' : '刚刚扫描',
       type: item.type,
       what: item.what,
-      result: item.result
+      result: item.result,
+      plainSummary: item.plainSummary,
+      explanationKind: item.explanationKind,
+      explanationSource: item.explanationSource,
+      explanationConfidence: item.explanationConfidence,
+      explanationEvidence: item.explanationEvidence,
+      ruleId: item.ruleId,
+      ruleLabel: item.ruleLabel,
+      ruleDeclaredRisk: item.ruleDeclaredRisk,
+      ruleCompatibilityStatus: item.ruleCompatibilityStatus,
+      ruleDetectedVersion: item.ruleDetectedVersion,
+      ruleSource: item.ruleSource,
+      ruleSourceUrl: item.ruleSourceUrl,
+      ruleLicense: item.ruleLicense,
+      ruleTestedPlatform: item.ruleTestedPlatform,
+      ruleTestedProduct: item.ruleTestedProduct,
+      ruleVersionRange: item.ruleVersionRange,
+      ruleTestMethod: item.ruleTestMethod,
+      ruleMinAgeHours: item.ruleMinAgeHours,
+      ruleCategory: item.ruleCategory,
+      cleanupOperation: item.cleanupOperation,
+      includePatterns: item.includePatterns,
+      excludePatterns: item.excludePatterns,
+      requiresSoftwareClosed: item.requiresSoftwareClosed,
+      softwareRunning: item.softwareRunning,
+      processNames: item.processNames,
+      requiresServicesStopped: item.requiresServicesStopped,
+      servicesRunning: item.servicesRunning,
+      serviceNames: item.serviceNames,
+      risk: item.risk,
+      softwareSource: item.softwareSource,
+      softwareSourceLabel: item.softwareSourceLabel,
+      shortcutPath: item.shortcutPath,
+      sizeUnknown: item.sizeUnknown === true
     }))
   }
 }
 
-async function scanDrive(letter, { signal } = {}) {
-  const drive = readDriveStats(letter)
-  const measurements = await measureCandidates(await createCandidates(drive.letter), signal)
-  const risks = getRiskRoots(drive.letter)
-  const classified = measurements.map((measurement) => ({
-    ...measurement,
-    risk: isTrustedCleanupCandidate(measurement, measurement.root, risks)
-      ? 'safe'
-      : classifyPath(measurement.root, risks)
-  }))
-  const cleanupEntries = await collectCleanupEntries(classified, risks, signal)
-
-  return {
-    drive,
-    partial: classified.some((measurement) => measurement.partial),
-    categories: [
-      makeCategory('system', '系统', 'danger', '系统目录只展示，不提供删除入口。', classified),
-      makeCategory('apps', '应用', 'caution', '已安装程序目录的实际占用。', classified),
-      makeCategory('files', '我的文件', 'info', '当前用户常用文件夹的实际占用。', classified),
-      makeCategory('junk', '临时垃圾', 'safe', '明确的临时目录占用，后续再逐项确认规则。', classified)
-    ],
-    cleanupGroups: buildCleanupGroups([
-      ...cleanupEntries,
-      ...classified.filter((measurement) => measurement.risk === 'forbidden')
-    ])
-  }
+function removeSoftwareOverlap(measurements) {
+  const software = measurements.filter((measurement) => measurement.category === 'apps')
+  return measurements.map((measurement) => {
+    if (measurement.category === 'apps') return measurement
+    const overlappingSoftware = software.filter((item) => isSameOrInside(item.root, measurement.root))
+    if (overlappingSoftware.length === 0) return measurement
+    const overlappingBytes = overlappingSoftware.reduce((sum, item) => sum + item.bytes, 0)
+    const overlappingFiles = overlappingSoftware.reduce((sum, item) => sum + item.fileCount, 0)
+    const bytes = Math.max(0, measurement.bytes - overlappingBytes)
+    return {
+      ...measurement,
+      bytes,
+      sizeGb: toGb(bytes),
+      fileCount: Math.max(0, measurement.fileCount - overlappingFiles)
+    }
+  })
 }
 
-module.exports = { listDrives, scanDrive, normalizeDriveLetter }
+async function scanDrive(letter, { signal, onProgress } = {}) {
+  reportProgress(onProgress, { progress: 2, phase: '正在读取磁盘信息' })
+  const drive = readDriveStats(letter)
+  const candidateBuild = await createCandidates(drive.letter)
+  const candidates = candidateBuild.candidates
+  reportProgress(onProgress, { progress: 5, phase: '正在准备安全扫描范围' })
+  const measurements = await measureCandidates(candidates, signal, onProgress)
+  const risks = getRiskRoots(drive.letter)
+  reportProgress(onProgress, { progress: 72, phase: '正在判断文件风险等级' })
+  const classified = measurements.map((measurement) => {
+    const explanation = measurement.softwareSource
+      ? {
+          what: measurement.what,
+          result: measurement.result,
+          kind: 'software',
+          source: 'software-definition',
+          confidence: 1,
+          evidence: [measurement.softwareSourceLabel]
+        }
+      : explainFile({
+          name: measurement.name,
+          path: measurement.root,
+          type: measurement.type,
+          parentWhat: measurement.what,
+          parentResult: measurement.result
+        })
+    const baseRisk = determineBaseRisk(measurement, measurement.root, risks)
+    const risk = adjustRiskForExplanation(baseRisk, explanation)
+
+    return {
+      ...measurement,
+      what: explanation.what,
+      result: explanation.result,
+      plainSummary: measurement.plainSummary || buildPlainSummary(explanation, risk),
+      explanationKind: explanation.kind,
+      explanationSource: explanation.source,
+      explanationConfidence: explanation.confidence,
+      explanationEvidence: explanation.evidence,
+      risk
+    }
+  })
+  const nonOverlappingClassified = removeSoftwareOverlap(classified)
+  const cleanupCollection = await collectCleanupEntries(nonOverlappingClassified, risks, signal, onProgress)
+  reportProgress(onProgress, { progress: 98, phase: '正在生成扫描结果' })
+
+  const result = {
+    drive,
+    partial: nonOverlappingClassified.some((measurement) => measurement.partial) || cleanupCollection.truncations.length > 0,
+    cleanupRuleAudit: candidateBuild.cleanupRuleAudit,
+    cleanupRuleError: candidateBuild.cleanupRuleError,
+    cleanupScanTruncations: cleanupCollection.truncations,
+    categories: [
+      makeCategory('system', '系统', 'danger', '系统目录只展示，不提供删除入口。', nonOverlappingClassified),
+      makeCategory('apps', '软件', 'caution', '桌面快捷方式对应的软件，以及下载后需手动打开的图形界面程序。', nonOverlappingClassified),
+      makeCategory('files', '文件夹', 'info', '下载、文档、图片、视频等用户文件夹的实际占用。', nonOverlappingClassified),
+      makeCategory('junk', '临时文件', 'safe', '经过安全规则确认的缓存与临时目录占用。', nonOverlappingClassified)
+    ],
+    cleanupGroups: buildCleanupGroups([
+      ...cleanupCollection.entries,
+      ...nonOverlappingClassified.filter((measurement) => measurement.risk === 'forbidden')
+    ])
+  }
+  reportProgress(onProgress, { progress: 100, phase: '扫描完成' })
+  return result
+}
+
+module.exports = {
+  listDrives,
+  scanDrive,
+  normalizeDriveLetter,
+  removeSoftwareOverlap,
+  matchesFilePattern,
+  ruleAllowsFile,
+  determineBaseRisk,
+  collectCleanupEntries,
+  loadRuleCandidatesFailClosed,
+  buildUserFolderCandidate
+}

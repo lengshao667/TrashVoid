@@ -18,6 +18,20 @@ async function readConfig(userDataPath) {
   }
 }
 
+async function taskExists() {
+  try {
+    await execFileAsync('schtasks.exe', ['/Query', '/TN', TASK_NAME])
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function getScheduleStatus(userDataPath) {
+  const config = await readConfig(userDataPath)
+  return { ...config, registered: config.enabled && await taskExists() }
+}
+
 async function writeConfig(userDataPath, config) {
   await fsp.mkdir(userDataPath, { recursive: true })
   await fsp.writeFile(path.join(userDataPath, 'schedule.json'), `${JSON.stringify(config, null, 2)}\n`, 'utf8')
@@ -31,12 +45,17 @@ function normalizeConfig(config) {
   }
 }
 
-async function saveSchedule({ userDataPath, appPath, config }) {
+function buildScheduledCommand({ appPath, isPackaged, drive }) {
+  const appArgument = isPackaged ? '' : ` "${appPath}"`
+  return `"${process.execPath}"${appArgument} --scheduled-clean ${drive}`
+}
+
+async function saveSchedule({ userDataPath, appPath, isPackaged = false, config }) {
   const next = normalizeConfig(config)
 
   if (next.enabled) {
     const frequency = { 每天: 'DAILY', 每周: 'WEEKLY', 每月: 'MONTHLY' }[next.frequency]
-    const command = `"${process.execPath}" "${appPath}" --scheduled-clean ${next.drive}`
+    const command = buildScheduledCommand({ appPath, isPackaged, drive: next.drive })
     await execFileAsync('schtasks.exe', ['/Create', '/TN', TASK_NAME, '/SC', frequency, '/TR', command, '/F'])
   } else {
     try {
@@ -47,7 +66,7 @@ async function saveSchedule({ userDataPath, appPath, config }) {
   }
 
   await writeConfig(userDataPath, next)
-  return next
+  return { ...next, registered: next.enabled }
 }
 
-module.exports = { readConfig, saveSchedule, normalizeConfig, TASK_NAME }
+module.exports = { readConfig, getScheduleStatus, saveSchedule, normalizeConfig, buildScheduledCommand, TASK_NAME }

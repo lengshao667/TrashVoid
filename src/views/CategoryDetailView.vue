@@ -3,7 +3,7 @@ const props = defineProps({
   category: { type: Object, required: true }
 })
 
-defineEmits(['back'])
+defineEmits(['back', 'home'])
 
 const iconMap = {
   folder: 'Folder',
@@ -17,13 +17,48 @@ const iconMap = {
 function iconFor(file) {
   return iconMap[file.type] || 'Files'
 }
+
+function explanationSourceLabel(file) {
+  if (file.ruleSource) return '成熟安全规则'
+  if (file.explanationSource === 'local-rule') return '本地名称推理'
+  if (file.explanationSource === 'directory-rule') return '目录规则'
+  if (file.explanationSource === 'software-definition') return '软件界定'
+  return '暂未识别'
+}
+
+function confidencePercent(file) {
+  return Math.round(Number(file.explanationConfidence || 0) * 100)
+}
+
+function sizeLabel(file) {
+  if (file.sizeUnknown) return '大小未知'
+  const bytes = file.bytes != null
+    ? Math.max(0, Number(file.bytes) || 0)
+    : Math.max(0, Number(file.sizeGb) || 0) * 1024 ** 3
+  if (bytes >= 1024 ** 3) return `${Number(file.sizeGb).toFixed(2)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${Math.round(bytes)} B`
+}
+
+function plainSummaryFor(file) {
+  if (file.plainSummary) return file.plainSummary
+  const what = String(file.what || '一个暂时无法确认来源的文件').replace(/[。；;，,\s]+$/u, '')
+  const lead = what.startsWith('这是') ? what : `这是${what}`
+  if (file.risk === 'safe') return `${lead}，建议删除；如果相关软件正在使用它，先关闭软件。`
+  if (file.risk === 'forbidden') return `${lead}，不建议删除，否则可能影响电脑正常使用。`
+  return `${lead}，不建议直接删除，先确认它是否还需要。`
+}
 </script>
 
 <template>
   <main class="page detail-page">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">TV</span> TrashVoid</div>
-      <el-button text @click="$emit('back')">回到总览</el-button>
+      <div class="topbar-actions">
+        <el-button text @click="$emit('back')">回到总览</el-button>
+        <el-button text @click="$emit('home')">返回主页</el-button>
+      </div>
     </header>
 
     <section class="detail-body">
@@ -35,7 +70,7 @@ function iconFor(file) {
         <div class="detail-meta">
           <span v-if="category.key === 'system'" class="locked-label">只读</span>
           <span>{{ category.sizeGb }} GB</span>
-          <span>{{ category.count }} 个文件</span>
+          <span>{{ category.count }} {{ category.key === 'apps' ? '个软件' : '个文件' }}</span>
         </div>
       </div>
 
@@ -44,17 +79,34 @@ function iconFor(file) {
           <span class="file-icon"><el-icon :size="22"><component :is="iconFor(file)" /></el-icon></span>
           <div class="file-main">
             <div class="file-title-row">
-              <strong>{{ file.name }}</strong>
-              <span class="file-size">{{ file.sizeGb }} GB</span>
+              <div class="file-name-group">
+                <strong>{{ file.name }}</strong>
+                <span v-if="file.softwareSourceLabel" class="software-source">{{ file.softwareSourceLabel }}</span>
+              </div>
+              <span class="file-size">{{ sizeLabel(file) }}</span>
             </div>
             <div class="file-path">{{ file.path }} · {{ file.modified }}</div>
-            <p class="file-what">这是什么：{{ file.what }}</p>
-            <p class="file-result">删了会怎样：{{ file.result }}</p>
+            <p class="file-summary">{{ plainSummaryFor(file) }}</p>
+            <div v-if="file.explanationSource" class="explanation-meta">
+              <span class="explanation-source" :class="`source-${file.explanationSource}`">
+                {{ explanationSourceLabel(file) }} · 可信度 {{ confidencePercent(file) }}%
+              </span>
+              <span v-if="file.explanationEvidence?.length" class="explanation-evidence">
+                推理依据：{{ file.explanationEvidence.join('、') }}
+              </span>
+              <span v-if="file.ruleSource" class="explanation-evidence">
+                判断依据：{{ file.ruleLabel }} · {{ file.ruleSource }}
+              </span>
+            </div>
           </div>
         </article>
       </div>
 
-      <p class="detail-tip">这里只负责看清楚占空间的文件，删除操作请回到清理清单。</p>
+      <p class="detail-tip">
+        {{ category.key === 'apps'
+          ? '这里只显示符合软件定义的项目；桌面软件建议通过卸载设置移除，便携程序先检查同目录数据。'
+          : '这里只负责看清楚占空间的文件，删除操作请回到清理清单。' }}
+      </p>
     </section>
   </main>
 </template>
@@ -150,6 +202,25 @@ function iconFor(file) {
   font-size: 16px;
 }
 
+.file-name-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.software-source {
+  padding: 2px 7px;
+  border: 1px solid rgba(255, 194, 75, 0.38);
+  border-radius: 999px;
+  background: rgba(255, 194, 75, 0.09);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .file-size {
   color: var(--green-soft);
   font-weight: 700;
@@ -163,10 +234,48 @@ function iconFor(file) {
   word-break: break-all;
 }
 
-.file-what,
-.file-result {
+.file-summary {
   margin: 6px 0 0;
   font-size: 13px;
+  color: var(--muted);
+}
+
+.explanation-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+  font-size: 11px;
+}
+
+.explanation-source {
+  padding: 3px 7px;
+  border: 1px solid rgba(98, 167, 255, 0.34);
+  border-radius: 999px;
+  background: rgba(98, 167, 255, 0.08);
+  color: #9bc4ff;
+}
+
+.explanation-source.source-local-rule {
+  border-color: rgba(69, 240, 168, 0.34);
+  background: rgba(69, 240, 168, 0.08);
+  color: var(--green-soft);
+}
+
+.explanation-source.source-unknown {
+  border-color: rgba(255, 194, 75, 0.34);
+  background: rgba(255, 194, 75, 0.08);
+  color: var(--amber);
+}
+
+.explanation-source.source-software-definition {
+  border-color: rgba(255, 194, 75, 0.34);
+  background: rgba(255, 194, 75, 0.08);
+  color: var(--amber);
+}
+
+.explanation-evidence {
   color: var(--muted);
 }
 
