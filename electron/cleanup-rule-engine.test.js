@@ -25,7 +25,7 @@ const {
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
-  assert.equal(rules.length, 55)
+  assert.equal(rules.length, 58)
   for (const rule of rules) {
     assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
     assert.ok(['safe', 'caution'].includes(rule.risk))
@@ -64,6 +64,14 @@ test('Built-in cleanup rules are verified, attributable and beginner-safe', () =
   const operaCaches = rules.filter((rule) => rule.id.startsWith('opera.'))
   assert.equal(operaCaches.length, 4)
   assert.ok(operaCaches.every((rule) => rule.risk === 'safe' && rule.processNames.includes('opera.exe')))
+  const wechatDevtoolsCaches = rules.filter((rule) => rule.id.startsWith('wechat-devtools.'))
+  assert.equal(wechatDevtoolsCaches.length, 3)
+  assert.ok(wechatDevtoolsCaches.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 24))
+  assert.ok(wechatDevtoolsCaches.every((rule) => (
+    rule.requiresSoftwareClosed
+    && rule.processNames.includes('微信开发者工具.exe')
+    && rule.profilePattern === '^[a-f0-9]{32}$'
+  )))
 })
 
 test('Graphics, TRAE and Opera rules resolve only exact cache directories', async (t) => {
@@ -228,7 +236,7 @@ test('Unsafe root rules and unverified rules are rejected', () => {
   assert.throws(() => validateRule({
     ...baseRule,
     target: { template: '%PROFILE%\\Documents', operation: 'delete-children' }
-  }), /not narrowly scoped/)
+  }), /sensitive data/)
   assert.throws(() => validateRule({
     ...baseRule,
     target: { template: '%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer', operation: 'delete-matches', includePatterns: ['*.*'] }
@@ -237,6 +245,85 @@ test('Unsafe root rules and unverified rules are rejected', () => {
     SystemDrive: 'C:',
     USERPROFILE: 'C:\\Users\\u'
   }), /protected root/)
+})
+
+test('Sensitive user, account, project and messaging areas are rejected globally', () => {
+  const baseRule = loadCleanupRules().find((rule) => rule.id === 'discord.web-cache')
+  const targets = [
+    '%PROFILE%\\Documents\\WeChat Files\\wxid\\FileStorage\\Cache',
+    '%APPDATA%\\Example\\Local Storage\\Cache',
+    '%APPDATA%\\Example\\Service Worker\\CacheStorage',
+    '%APPDATA%\\Editor\\User\\workspaceStorage\\Cache',
+    '%LOCALAPPDATA%\\Packages\\TencentWeChat\\LocalCache',
+    '%APPDATA%\\Tencent\\xwechat\\radium\\cache',
+    '%APPDATA%\\Tencent\\QQ\\webkit_cache'
+  ]
+
+  for (const [index, template] of targets.entries()) {
+    assert.throws(() => validateRule({
+      ...baseRule,
+      id: `test.sensitive-${index}`,
+      target: { template, operation: 'delete-children' }
+    }), /(sensitive data|protected application data area)/)
+  }
+
+  assert.throws(() => validateRule({
+    ...baseRule,
+    id: 'test.broad-wildcard',
+    target: { template: '%APPDATA%\\Tencent\\*\\Cache', operation: 'delete-children' },
+    profilePattern: '^[^\\\\/]+$'
+  }), /wildcard scope/)
+})
+
+test('Resolved targets cannot enter personal folders even if validation is bypassed', () => {
+  const rule = { id: 'test.runtime-guard' }
+  assert.throws(() => assertResolvedTargetSafe(
+    rule,
+    'C:\\Users\\u\\Documents\\WeChat Files\\wxid\\FileStorage',
+    {
+      SystemDrive: 'C:',
+      USERPROFILE: 'C:\\Users\\u',
+      LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local',
+      APPDATA: 'C:\\Users\\u\\AppData\\Roaming'
+    }
+  ), /sensitive data/)
+})
+
+test('WeChat Developer Tools rules resolve only 32-character account cache directories', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-wechat-devtools-'))
+  const localAppData = path.join(tempRoot, 'Local')
+  const accountId = '54252acabaf469132762ee64310ac078'
+  const accountRoot = path.join(localAppData, '微信开发者工具', 'User Data', accountId)
+  const expectedRoots = [
+    path.join(accountRoot, 'Default', 'Cache'),
+    path.join(accountRoot, 'Default', 'Code Cache'),
+    path.join(accountRoot, 'Default', 'GPUCache')
+  ]
+  await Promise.all(expectedRoots.map((target) => fsp.mkdir(target, { recursive: true })))
+  await fsp.mkdir(path.join(localAppData, '微信开发者工具', 'User Data', 'not-an-account', 'Default', 'Cache'), { recursive: true })
+  await fsp.mkdir(path.join(accountRoot, 'Default', 'Local Storage'), { recursive: true })
+  await fsp.mkdir(path.join(accountRoot, 'WeappPlugin'), { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: path.join(localAppData, 'Temp'),
+      LOCALAPPDATA: localAppData,
+      APPDATA: path.join(tempRoot, 'Roaming'),
+      USERPROFILE: path.join(tempRoot, 'Profile'),
+      ProgramFiles: path.join(tempRoot, 'Program Files'),
+      'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
+    }
+  })
+  const candidates = build.candidates.filter((item) => item.ruleId.startsWith('wechat-devtools.'))
+  assert.deepEqual(candidates.map((item) => item.root).sort(), expectedRoots.sort())
+  assert.ok(candidates.every((item) => item.ruleRisk === 'caution' && item.ruleMinAgeHours === 24))
+  assert.ok(candidates.every((item) => item.processNames.includes('微信开发者工具.exe')))
+  const roots = new Set(candidates.map((item) => item.root.toLowerCase()))
+  assert.ok(!roots.has(path.join(accountRoot, 'Default', 'Local Storage').toLowerCase()))
+  assert.ok(!roots.has(path.join(accountRoot, 'WeappPlugin').toLowerCase()))
 })
 
 test('Rules that require software to close must declare executable process names', () => {

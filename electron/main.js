@@ -43,7 +43,7 @@ const scanManifests = new Map()
   const execFileAsync = promisify(execFile)
   let mainWindow = null
   const scanCacheFilename = 'last-scan.json'
-  const scanCacheVersion = 16
+  const scanCacheVersion = 17
 
   function getScanCachePath() {
     return path.join(app.getPath('userData'), scanCacheFilename)

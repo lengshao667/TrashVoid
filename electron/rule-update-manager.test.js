@@ -7,6 +7,7 @@ const path = require('node:path')
 const test = require('node:test')
 
 const { configureCleanupRuleDocuments, loadBundledCleanupRules } = require('./cleanup-rule-engine')
+const BUILT_IN_RULE_COUNT = loadBundledCleanupRules().length
 const {
   PACKAGE_ID,
   PUBLIC_KEY_ID,
@@ -79,7 +80,7 @@ test('signed rule package shows changed rules before activation', () => {
     currentVersion: '0.1.0',
     currentRules: loadBundledCleanupRules()
   })
-  assert.equal(inspected.preview.ruleCount, 55)
+  assert.equal(inspected.preview.ruleCount, BUILT_IN_RULE_COUNT)
   assert.equal(inspected.preview.changes.changed.length, 1)
   assert.equal(inspected.preview.changes.added.length, 0)
   assert.equal(inspected.preview.changes.removed.length, 0)
@@ -149,6 +150,6 @@ test('tampered active package falls back to bundled rules on startup', async (t)
 
   const status = await initializeRuleUpdates(userDataPath, '0.1.0', { publicKey: keys.publicKey })
   assert.equal(status.source, 'bundled')
-  assert.equal(status.ruleCount, 55)
+  assert.equal(status.ruleCount, BUILT_IN_RULE_COUNT)
   assert.match(status.error, /摘要不一致|签名校验失败/)
 })

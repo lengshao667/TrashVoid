@@ -31,6 +31,66 @@ const REQUIRED_RULE_FIELDS = [
   'tested',
   'samples'
 ]
+const SENSITIVE_RULE_SEGMENTS = new Set([
+  'desktop',
+  'documents',
+  'downloads',
+  'favorites',
+  'music',
+  'pictures',
+  'videos',
+  'saved games',
+  'onedrive',
+  'wechat files',
+  'tencent files',
+  'filestorage',
+  'msg',
+  'message',
+  'messages',
+  'chat',
+  'chats',
+  'local storage',
+  'session storage',
+  'indexeddb',
+  'service worker',
+  'webstorage',
+  'storage',
+  'blob_storage',
+  'databases',
+  'cookies',
+  'login',
+  'login data',
+  'history',
+  'bookmarks',
+  'preferences',
+  'accounts',
+  'credentials',
+  'vault',
+  'user',
+  'globalstorage',
+  'workspacestorage',
+  'extensions',
+  'plugins',
+  'projects',
+  'workspace',
+  'workspaces',
+  'packages',
+  'shared dictionary',
+  'network',
+  'weappplugin',
+  'weappplugindata',
+  'weappstorage',
+  'weappfilesystem'
+])
+const PROTECTED_RULE_PREFIXES = [
+  '%PROFILE%\\DOCUMENTS\\WECHAT FILES',
+  '%PROFILE%\\DOCUMENTS\\TENCENT FILES',
+  '%APPDATA%\\TENCENT\\XWECHAT',
+  '%APPDATA%\\TENCENT\\WECHAT',
+  '%APPDATA%\\TENCENT\\WECHATAPPSTORE',
+  '%APPDATA%\\TENCENT\\QQ',
+  '%APPDATA%\\TENCENT\\WXWORK'
+]
 
 function normalize(targetPath) {
   return path.win32.normalize(targetPath).replace(/[\\/]$/, '').toLowerCase()
@@ -39,6 +99,42 @@ function normalize(targetPath) {
 function matchesFilePattern(filename, pattern) {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')
   return new RegExp(`^${escaped.replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i').test(filename)
+}
+
+function findSensitivePathSegment(targetPath) {
+  const segments = String(targetPath).replace(/\//g, '\\').split('\\')
+  return segments.find((segment) => SENSITIVE_RULE_SEGMENTS.has(segment.toLowerCase())) || null
+}
+
+function validateRuleTargetScope(rule, normalizedTemplate) {
+  const protectedPrefix = PROTECTED_RULE_PREFIXES.find((prefix) => (
+    normalizedTemplate === prefix || normalizedTemplate.startsWith(`${prefix}\\`)
+  ))
+  if (protectedPrefix) {
+    throw new Error(`Cleanup rule targets a protected application data area: ${rule.id}`)
+  }
+
+  const sensitiveSegment = findSensitivePathSegment(normalizedTemplate)
+  if (sensitiveSegment) {
+    throw new Error(`Cleanup rule targets sensitive data (${sensitiveSegment}): ${rule.id}`)
+  }
+
+  const segments = normalizedTemplate.split('\\')
+  const wildcardIndex = segments.indexOf('*')
+  if (wildcardIndex < 0) return
+  const fixedParentSegments = segments.slice(1, wildcardIndex)
+  if (fixedParentSegments.length < 2
+    || wildcardIndex === segments.length - 1
+    || typeof rule.profilePattern !== 'string'
+    || !rule.profilePattern.startsWith('^')
+    || !rule.profilePattern.endsWith('$')) {
+    throw new Error(`Cleanup rule wildcard scope is not narrow enough: ${rule.id}`)
+  }
+  try {
+    new RegExp(rule.profilePattern)
+  } catch {
+    throw new Error(`Cleanup rule profile pattern is invalid: ${rule.id}`)
+  }
 }
 
 function parseVersion(value) {
@@ -149,6 +245,7 @@ function validateRule(rule) {
   if (normalizedTemplate.includes('..') || (normalizedTemplate.match(/\*/g) || []).length > 1) {
     throw new Error(`Cleanup rule target is too broad: ${rule.id}`)
   }
+  validateRuleTargetScope(rule, normalizedTemplate)
   const exactSystemTargets = new Set([
     '%WINDIR%\\TEMP',
     '%TEMP%',
@@ -370,6 +467,8 @@ function assertResolvedTargetSafe(rule, targetPath, environment = process.env) {
   ].filter(Boolean).map(normalize)
   const target = normalize(targetPath)
   if (dangerousRoots.includes(target)) throw new Error(`Cleanup rule resolves to a protected root: ${rule.id}`)
+  const sensitiveSegment = findSensitivePathSegment(targetPath)
+  if (sensitiveSegment) throw new Error(`Cleanup rule resolves inside sensitive data (${sensitiveSegment}): ${rule.id}`)
   return targetPath
 }
 
@@ -393,6 +492,7 @@ async function expandRuleTargets(rule, environment = process.env) {
   for (const entry of entries) {
     if (!entry.isDirectory() || !profilePattern.test(entry.name)) continue
     const target = path.join(base, entry.name, suffix)
+    if (findSensitivePathSegment(target)) continue
     if (fs.existsSync(target)) targets.push(assertResolvedTargetSafe(rule, target, environment))
   }
   return targets
