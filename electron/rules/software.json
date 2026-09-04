@@ -153,6 +153,57 @@
       "source": { "name": "Electron 官方 userData 说明（Codex 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
       "tested": { "platform": "Windows 11 x64", "product": "Codex Windows 桌面版", "versionRange": "2026-09-03 本机 web profile 布局", "method": "精确目录只读扫描、正反路径样本、Codex.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-03" },
       "samples": { "positive": ["%APPDATA%\\Codex\\web\\Codex\\Default\\GPUCache\\data_0"], "negative": ["%APPDATA%\\Codex\\web\\Codex\\Default\\Login Data"] }
+    },
+    {
+      "id": "trae.web-cache",
+      "revision": 1,
+      "label": "TRAE 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": { "template": "%APPDATA%\\Trae\\Cache", "operation": "delete-children" },
+      "processNames": ["Trae.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "TRAE 桌面界面保存的网页资源缓存。",
+      "result": "不会清理 User、Local Storage、扩展包或项目文件，重新打开 TRAE 时会重新加载界面资源。",
+      "plainSummary": "这是 TRAE 至少一天前的界面缓存；关闭 TRAE 后可以确认删除，项目、设置和扩展不会受影响。",
+      "source": { "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
+      "tested": { "platform": "Windows 11 x64", "product": "TRAE Windows 桌面版", "versionRange": "2026-09-04 本机 AppData Electron 布局", "method": "精确 Cache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
+      "samples": { "positive": ["%APPDATA%\\Trae\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Trae\\User\\settings.json", "%APPDATA%\\Trae\\Local Storage\\leveldb\\CURRENT"] }
+    },
+    {
+      "id": "trae.code-cache",
+      "revision": 1,
+      "label": "TRAE 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": { "template": "%APPDATA%\\Trae\\Code Cache", "operation": "delete-children" },
+      "processNames": ["Trae.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "TRAE 桌面界面保存的可重新生成脚本缓存。",
+      "result": "不会清理项目、用户设置和扩展，第一次重新打开时可能重新编译界面脚本。",
+      "plainSummary": "这是 TRAE 至少一天前的脚本缓存；关闭 TRAE 后可以确认删除，项目、设置和扩展不会受影响。",
+      "source": { "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
+      "tested": { "platform": "Windows 11 x64", "product": "TRAE Windows 桌面版", "versionRange": "2026-09-04 本机 AppData Electron 布局", "method": "精确 Code Cache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
+      "samples": { "positive": ["%APPDATA%\\Trae\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\Trae\\User\\settings.json", "%APPDATA%\\Trae\\CachedExtensionVSIXs\\extension.vsix"] }
+    },
+    {
+      "id": "trae.gpu-cache",
+      "revision": 1,
+      "label": "TRAE 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": { "template": "%APPDATA%\\Trae\\GPUCache", "operation": "delete-children" },
+      "processNames": ["Trae.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "TRAE 桌面界面保存的可重新生成图形渲染缓存。",
+      "result": "不会清理项目、设置、登录状态或扩展，首次启动时会重新生成图形缓存。",
+      "plainSummary": "这是 TRAE 至少一天前的图形缓存；关闭 TRAE 后可以确认删除，项目、设置和登录状态不会受影响。",
+      "source": { "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
+      "tested": { "platform": "Windows 11 x64", "product": "TRAE Windows 桌面版", "versionRange": "2026-09-04 本机 AppData Electron 布局", "method": "精确 GPUCache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
+      "samples": { "positive": ["%APPDATA%\\Trae\\GPUCache\\data_0"], "negative": ["%APPDATA%\\Trae\\Local Storage\\leveldb\\CURRENT", "%APPDATA%\\Trae\\Preferences"] }
     }
   ]
 }

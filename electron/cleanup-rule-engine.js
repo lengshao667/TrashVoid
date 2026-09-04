@@ -12,6 +12,7 @@ const RULE_FILES = [
   path.join(__dirname, 'rules', 'browsers.json'),
   path.join(__dirname, 'rules', 'chromium-browsers.json'),
   path.join(__dirname, 'rules', 'opera.json'),
+  path.join(__dirname, 'rules', 'graphics.json'),
   path.join(__dirname, 'rules', 'software.json')
 ]
 let activeRuleDocuments = null

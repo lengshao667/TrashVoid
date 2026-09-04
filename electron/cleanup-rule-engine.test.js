@@ -25,7 +25,7 @@ const {
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
-  assert.equal(rules.length, 42)
+  assert.equal(rules.length, 55)
   for (const rule of rules) {
     assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
     assert.ok(['safe', 'caution'].includes(rule.risk))
@@ -54,6 +54,76 @@ test('Built-in cleanup rules are verified, attributable and beginner-safe', () =
   const firefoxAdditionalCaches = rules.filter((rule) => ['firefox.startup-cache', 'firefox.shader-cache'].includes(rule.id))
   assert.equal(firefoxAdditionalCaches.length, 2)
   assert.ok(firefoxAdditionalCaches.every((rule) => rule.risk === 'safe' && rule.processNames.includes('firefox.exe')))
+  const graphicsDriverCaches = rules.filter((rule) => /^(nvidia|amd)\./.test(rule.id))
+  assert.equal(graphicsDriverCaches.length, 8)
+  assert.ok(graphicsDriverCaches.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 168))
+  const traeCaches = rules.filter((rule) => rule.id.startsWith('trae.'))
+  assert.equal(traeCaches.length, 3)
+  assert.ok(traeCaches.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 24))
+  assert.ok(traeCaches.every((rule) => rule.requiresSoftwareClosed && rule.processNames.includes('Trae.exe')))
+  const operaCaches = rules.filter((rule) => rule.id.startsWith('opera.'))
+  assert.equal(operaCaches.length, 4)
+  assert.ok(operaCaches.every((rule) => rule.risk === 'safe' && rule.processNames.includes('opera.exe')))
+})
+
+test('Graphics, TRAE and Opera rules resolve only exact cache directories', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-extra-caches-'))
+  const localAppData = path.join(tempRoot, 'Local')
+  const appData = path.join(tempRoot, 'Roaming')
+  const expectedRoots = {
+    'nvidia.compute-cache': path.join(appData, 'NVIDIA', 'ComputeCache'),
+    'nvidia.dx-cache': path.join(localAppData, 'NVIDIA', 'DXCache'),
+    'nvidia.gl-cache': path.join(localAppData, 'NVIDIA', 'GLCache'),
+    'amd.dx-cache': path.join(localAppData, 'AMD', 'DxCache'),
+    'amd.dx9-cache': path.join(localAppData, 'AMD', 'DX9Cache'),
+    'amd.dxc-cache': path.join(localAppData, 'AMD', 'DxcCache'),
+    'amd.vulkan-cache': path.join(localAppData, 'AMD', 'VkCache'),
+    'amd.opengl-cache': path.join(localAppData, 'AMD', 'OglCache'),
+    'trae.web-cache': path.join(appData, 'Trae', 'Cache'),
+    'trae.code-cache': path.join(appData, 'Trae', 'Code Cache'),
+    'trae.gpu-cache': path.join(appData, 'Trae', 'GPUCache'),
+    'opera.code-cache': path.join(localAppData, 'Opera Software', 'Opera Stable', 'Code Cache'),
+    'opera.gpu-cache': path.join(localAppData, 'Opera Software', 'Opera Stable', 'GPUCache')
+  }
+  await Promise.all(Object.values(expectedRoots).map((target) => fsp.mkdir(target, { recursive: true })))
+  await fsp.mkdir(path.join(localAppData, 'AMD', 'RadeonSoftware'), { recursive: true })
+  await fsp.mkdir(path.join(appData, 'Trae', 'User'), { recursive: true })
+  await fsp.mkdir(path.join(appData, 'Trae', 'Local Storage'), { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: path.join(localAppData, 'Temp'),
+      LOCALAPPDATA: localAppData,
+      APPDATA: appData,
+      USERPROFILE: path.join(tempRoot, 'Profile'),
+      ProgramData: path.join(tempRoot, 'ProgramData'),
+      ProgramFiles: path.join(tempRoot, 'Program Files'),
+      'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
+    },
+    detectedVersions: {
+      'opera.web-cache': '120.0.0',
+      'opera.media-cache': '120.0.0',
+      'opera.code-cache': '120.0.0',
+      'opera.gpu-cache': '120.0.0'
+    }
+  })
+  const byRuleId = new Map(build.candidates.map((candidate) => [candidate.ruleId, candidate]))
+  for (const [ruleId, expectedRoot] of Object.entries(expectedRoots)) {
+    assert.equal(byRuleId.get(ruleId)?.root, expectedRoot)
+  }
+  assert.equal(byRuleId.get('opera.code-cache').ruleRisk, 'safe')
+  assert.equal(byRuleId.get('opera.gpu-cache').ruleRisk, 'safe')
+  assert.equal(byRuleId.get('nvidia.dx-cache').ruleRisk, 'caution')
+  assert.equal(byRuleId.get('nvidia.dx-cache').ruleMinAgeHours, 168)
+  assert.equal(byRuleId.get('trae.web-cache').ruleRisk, 'caution')
+  assert.equal(byRuleId.get('trae.web-cache').ruleMinAgeHours, 24)
+  const candidateRoots = new Set(build.candidates.map((candidate) => candidate.root.toLowerCase()))
+  assert.ok(!candidateRoots.has(path.join(localAppData, 'AMD', 'RadeonSoftware').toLowerCase()))
+  assert.ok(!candidateRoots.has(path.join(appData, 'Trae', 'User').toLowerCase()))
+  assert.ok(!candidateRoots.has(path.join(appData, 'Trae', 'Local Storage').toLowerCase()))
 })
 
 test('Firefox startup and shader rules resolve only their exact profile cache directories', async (t) => {
