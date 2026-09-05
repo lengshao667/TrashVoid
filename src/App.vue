@@ -10,10 +10,12 @@ import ResultView from './views/ResultView.vue'
 import AdvancedView from './views/AdvancedView.vue'
 import { drives as mockDrives, categories as mockCategories, cleanupGroups as mockCleanupGroups } from './data/mock.js'
 
+const isElectronRuntime = /Electron/i.test(navigator.userAgent)
+const previewMode = !isElectronRuntime
 const view = ref('welcome')
-const drives = ref(mockDrives)
-const categories = ref(mockCategories)
-const cleanupGroups = ref(mockCleanupGroups)
+const drives = ref(previewMode ? mockDrives : [])
+const categories = ref(previewMode ? mockCategories : [])
+const cleanupGroups = ref(previewMode ? mockCleanupGroups : [])
 const currentDrive = ref('C:')
 const currentCategory = ref(null)
 const freedBytes = ref(0)
@@ -49,7 +51,7 @@ onMounted(async () => {
       handleScanDone(cachedResult)
     }
   } catch {
-    // Keep the mock drive list available for browser preview and restricted environments.
+    drives.value = []
   }
 })
 

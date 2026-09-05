@@ -12,6 +12,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:drive', 'done', 'advanced', 'home', 'guide-next', 'guide-exit'])
 
+const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 const scanning = ref(false)
 const progress = ref(0)
 const phase = ref('')
@@ -38,6 +39,14 @@ function choose(drive) {
 }
 
 function startScan() {
+  if (isElectronRuntime && !window.trashVoidAPI?.scanDrive) {
+    errorMessage.value = '桌面扫描接口没有加载成功，请关闭 TrashVoid 后重新打开。'
+    return
+  }
+  if (!selectedDrive.value) {
+    errorMessage.value = '没有读取到可扫描的磁盘，请关闭 TrashVoid 后重新打开。'
+    return
+  }
   if (props.guideActive) emit('guide-next', 'scanning')
   scanning.value = true
   progress.value = 0
@@ -72,7 +81,7 @@ function startScan() {
     return
   }
 
-  // Browser preview keeps the existing demo flow when Electron APIs are unavailable.
+  // Only the ordinary browser development preview uses the demo flow.
   indeterminate.value = false
   timer = setInterval(() => {
     progress.value = Math.min(100, progress.value + Math.random() * 3.2 + 1.2)
@@ -104,6 +113,9 @@ function goHome() {
 }
 
 const selectedDrive = computed(() => props.drives.find((d) => d.letter === props.drive))
+const scanUnavailable = computed(() => (
+  isElectronRuntime && (!window.trashVoidAPI?.scanDrive || !selectedDrive.value)
+))
 
 onMounted(() => {
   stopScanProgress = window.trashVoidAPI?.onScanProgress?.((scanProgress) => {
@@ -176,6 +188,7 @@ onBeforeUnmount(() => {
           <el-button
             type="primary"
             size="large"
+            :disabled="scanUnavailable"
             :class="{ 'guide-target': guideActive && guideStep === 'scan' }"
             @click="startScan"
           >
@@ -202,9 +215,9 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
-      <div v-if="errorMessage" class="scan-error">
-        {{ errorMessage }}
-        <el-button type="primary" link @click="startScan">重新扫描</el-button>
+      <div v-if="errorMessage || scanUnavailable" class="scan-error">
+        {{ errorMessage || '没有读取到桌面扫描接口或可用磁盘，请关闭 TrashVoid 后重新打开。' }}
+        <el-button v-if="!scanUnavailable" type="primary" link @click="startScan">重新扫描</el-button>
       </div>
     </section>
   </main>

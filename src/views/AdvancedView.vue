@@ -8,6 +8,7 @@ const props = defineProps({
   drive: { type: String, default: 'C:' }
 })
 
+const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 const active = ref('duplicates')
 
 const features = [
@@ -63,6 +64,7 @@ const ruleUpdateToken = ref(null)
 const ruleUpdateLoading = ref(false)
 const leftoverToken = ref(null)
 const loading = ref(false)
+const analysisError = ref('')
 const reportLoading = ref(false)
 const reportMessage = ref('')
 const deletingDuplicate = ref('')
@@ -78,7 +80,8 @@ const scheduleMessage = ref('')
 const scheduleRegistered = ref(false)
 
 function remind() {
-  ElMessage.info('这里是预览原型，真实桌面版会接入扫描与清理引擎。')
+  if (isElectronRuntime) ElMessage.error('桌面功能接口没有加载成功，请关闭 TrashVoid 后重新打开。')
+  else ElMessage.info('浏览器中只展示开发预览，请在 TrashVoid 桌面版使用此功能。')
 }
 
 function showItemLocation(targetPath) {
@@ -137,9 +140,22 @@ function escapeCsv(value) {
 
 async function loadAnalysis() {
   const requestId = ++analysisRequestId
+  analysisError.value = ''
   if (!['duplicates', 'large', 'apps', 'leftovers', 'recycle', 'memory', 'rules'].includes(active.value)) {
     loading.value = false
     return
+  }
+  if (active.value === 'duplicates') {
+    duplicates.value = []
+    duplicateToken.value = null
+    duplicateAnalysis.value = { scannedFiles: 0, partial: false }
+  } else if (active.value === 'large') {
+    largeFiles.value = []
+    largeAnalysis.value = { scannedFiles: 0, partial: false }
+  } else if (active.value === 'apps') apps.value = []
+  else if (active.value === 'leftovers') {
+    leftovers.value = []
+    leftoverToken.value = null
   }
   loading.value = true
   try {
@@ -185,14 +201,20 @@ async function loadAnalysis() {
       const result = await window.trashVoidAPI.getRuleUpdateStatus()
       if (requestId !== analysisRequestId) return
       ruleUpdateStatus.value = result
-    } else {
+    } else if (!isElectronRuntime) {
       duplicates.value = mockDuplicates
       largeFiles.value = mockLargeFiles
       apps.value = mockApps
       leftovers.value = mockLeftovers
+    } else {
+      throw new Error('Desktop analysis API unavailable')
     }
   } catch {
-    if (requestId === analysisRequestId) ElMessage.error('分析失败，请稍后再试。')
+    if (requestId === analysisRequestId) {
+      const featureName = features.find((feature) => feature.key === active.value)?.name || '当前功能'
+      analysisError.value = `${featureName}未能完成，没有使用演示数据。请重试或重新打开 TrashVoid。`
+      ElMessage.error(analysisError.value)
+    }
   } finally {
     if (requestId === analysisRequestId) loading.value = false
   }
@@ -398,7 +420,10 @@ onMounted(async () => {
       total: Number(progress?.total) || recycleInfo.value.eligibleCount
     }
   })
-  if (!window.trashVoidAPI?.getSchedule) return
+  if (!window.trashVoidAPI?.getSchedule) {
+    if (isElectronRuntime) scheduleMessage.value = '桌面接口没有加载成功，无法读取定期清理设置。'
+    return
+  }
   try {
     const schedule = await window.trashVoidAPI.getSchedule()
     scheduleEnabled.value = schedule.enabled
@@ -415,7 +440,13 @@ onMounted(async () => {
 onBeforeUnmount(() => stopRecycleProgress?.())
 
 async function saveSchedule() {
-  if (!window.trashVoidAPI?.setSchedule) return
+  if (!window.trashVoidAPI?.setSchedule) {
+    scheduleEnabled.value = false
+    scheduleMessage.value = isElectronRuntime
+      ? '桌面接口没有加载成功，定期清理未保存。'
+      : '浏览器预览不会创建定期清理任务。'
+    return
+  }
   try {
     const schedule = await window.trashVoidAPI.setSchedule({
       enabled: scheduleEnabled.value,
@@ -441,6 +472,7 @@ async function exportReport(format) {
       duplicates: duplicates.value
     }
     if (window.trashVoidAPI?.getReportData) report = await window.trashVoidAPI.getReportData(props.drive)
+    else if (isElectronRuntime) throw new Error('Desktop report API unavailable')
 
     reportMessage.value = '扫描完成，正在生成报告文件…'
     const content = format === 'CSV'
@@ -499,7 +531,16 @@ async function exportReport(format) {
       </div>
 
       <div class="advanced-panel panel">
-        <template v-if="active === 'duplicates'">
+        <el-alert
+          v-if="analysisError"
+          type="error"
+          :closable="false"
+          title="分析没有完成"
+          :description="analysisError"
+          show-icon
+        />
+
+        <template v-else-if="active === 'duplicates'">
           <div class="panel-title">重复文件</div>
           <el-skeleton v-if="loading" :rows="3" animated />
           <div v-else-if="duplicates.length === 0" class="muted">没有找到重复文件。</div>
