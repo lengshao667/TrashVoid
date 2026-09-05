@@ -1,15 +1,16 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-const emit = defineEmits(['back', 'home'])
+defineEmits(['back'])
 
 const props = defineProps({
-  drive: { type: String, default: 'C:' }
+  drive: { type: String, default: 'C:' },
+  initialFeature: { type: String, default: 'duplicates' }
 })
 
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
-const active = ref('duplicates')
+const active = ref(props.initialFeature)
 
 const features = [
   { key: 'duplicates', name: '重复文件', icon: 'Files', desc: '找出内容一样的文件，只留一份。' },
@@ -23,6 +24,43 @@ const features = [
   { key: 'rules', name: '规则更新', icon: 'Refresh', desc: '验签、预览并回滚清理规则。' },
   { key: 'ai', name: '智能解释', icon: 'MagicStick', desc: '查看解释依据和本地隐私边界。' }
 ]
+
+const detailGroups = {
+  duplicates: {
+    title: '空间分析',
+    description: '按大文件、重复文件和报告查看磁盘空间去向。',
+    features: ['duplicates', 'large', 'reports']
+  },
+  large: { group: 'duplicates' },
+  reports: { group: 'duplicates' },
+  apps: {
+    title: '软件整理',
+    description: '已安装软件、便携软件和确认过的卸载残留统一按软件显示。',
+    features: ['apps']
+  },
+  leftovers: { group: 'apps' },
+  recycle: {
+    title: '回收站',
+    description: '查看可恢复内容，或按保留天数清理旧项目。',
+    features: ['recycle']
+  },
+  memory: {
+    title: '运行内存',
+    description: '定位高占用软件，不进行没有意义的强制内存清空。',
+    features: ['memory']
+  },
+  schedule: {
+    title: '设置',
+    description: '管理定时清理、安全规则与 AI 解释边界。',
+    features: ['schedule', 'rules', 'ai']
+  },
+  rules: { group: 'schedule' },
+  ai: { group: 'schedule' }
+}
+
+const activeGroupKey = computed(() => detailGroups[active.value]?.group || active.value)
+const activeGroup = computed(() => detailGroups[activeGroupKey.value] || detailGroups.duplicates)
+const visibleFeatures = computed(() => features.filter((feature) => activeGroup.value.features.includes(feature.key)))
 
 const mockDuplicates = [
   { id: 'dup1', name: '照片备份副本.jpg', sizeGb: 1.2, count: 3 },
@@ -78,6 +116,11 @@ const scheduleEnabled = ref(false)
 const scheduleFrequency = ref('每周')
 const scheduleMessage = ref('')
 const scheduleRegistered = ref(false)
+
+const softwareItems = computed(() => [
+  ...apps.value.map((item) => ({ ...item, itemKind: 'software' })),
+  ...leftovers.value.map((item) => ({ ...item, itemKind: 'leftover' }))
+])
 
 function remind() {
   if (isElectronRuntime) ElMessage.error('桌面功能接口没有加载成功，请关闭 TrashVoid 后重新打开。')
@@ -152,7 +195,11 @@ async function loadAnalysis() {
   } else if (active.value === 'large') {
     largeFiles.value = []
     largeAnalysis.value = { scannedFiles: 0, partial: false }
-  } else if (active.value === 'apps') apps.value = []
+  } else if (active.value === 'apps') {
+    apps.value = []
+    leftovers.value = []
+    leftoverToken.value = null
+  }
   else if (active.value === 'leftovers') {
     leftovers.value = []
     leftoverToken.value = null
@@ -181,9 +228,14 @@ async function loadAnalysis() {
         partial: result.partial === true
       }
     } else if (active.value === 'apps' && window.trashVoidAPI?.listInstalledApps) {
-      const result = await window.trashVoidAPI.listInstalledApps()
+      const [result, leftoverResult] = await Promise.all([
+        window.trashVoidAPI.listInstalledApps(),
+        window.trashVoidAPI.findLeftovers?.() || Promise.resolve({ items: [], token: null })
+      ])
       if (requestId !== analysisRequestId) return
       apps.value = result
+      leftovers.value = leftoverResult.items || leftoverResult
+      leftoverToken.value = leftoverResult.token || null
     } else if (active.value === 'leftovers' && window.trashVoidAPI?.findLeftovers) {
       const result = await window.trashVoidAPI.findLeftovers()
       if (requestId !== analysisRequestId) return
@@ -407,6 +459,9 @@ async function rollbackRuleUpdate() {
   }
 }
 
+watch(() => props.initialFeature, (feature) => {
+  if (feature && feature !== active.value) active.value = feature
+})
 watch(active, loadAnalysis, { immediate: true })
 watch(recycleRetentionDays, () => {
   if (active.value === 'recycle') loadAnalysis()
@@ -505,20 +560,19 @@ async function exportReport(format) {
 <template>
   <main class="page advanced-page">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark">TV</span> TrashVoid</div>
+      <div class="brand"><span class="brand-mark">TV</span> {{ activeGroup.title }}</div>
       <div class="topbar-actions">
-        <el-button text @click="$emit('back')">返回扫盘界面</el-button>
-        <el-button text @click="$emit('home')">返回主页</el-button>
+        <el-button text @click="$emit('back')">返回空间清理</el-button>
       </div>
     </header>
 
     <section class="advanced-body">
-      <h1>进阶模式</h1>
-      <p class="muted">想折腾得更深入就来这里，新手主流程不受影响。</p>
+      <h1>{{ activeGroup.title }}</h1>
+      <p class="muted">{{ activeGroup.description }}</p>
 
-      <div class="feature-grid">
+      <div v-if="visibleFeatures.length > 1" class="feature-grid">
         <button
-          v-for="f in features"
+          v-for="f in visibleFeatures"
           :key="f.key"
           class="feature-card"
           :class="{ active: active === f.key }"
@@ -588,22 +642,25 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'apps'">
-          <div class="panel-title">可直接使用的软件</div>
-          <p class="panel-note">这里只认定两类：桌面上有快捷方式的软件，以及下载目录中需要手动打开的图形界面程序。安装包、后台组件和普通文件夹不计入。</p>
+          <div class="panel-title">全部软件</div>
+          <p class="panel-note">已安装软件、桌面快捷方式软件、便携软件和高置信度卸载残留统一按软件排列；安装包、后台组件和普通文件夹不计入。</p>
           <el-skeleton v-if="loading" :rows="4" animated />
-          <div v-else-if="apps.length === 0" class="muted">没有找到符合当前定义的软件。</div>
-          <div v-for="a in apps" v-else :key="a.id || a.name" class="row-item">
+          <div v-else-if="softwareItems.length === 0" class="muted">没有找到符合当前定义的软件。</div>
+          <div v-for="a in softwareItems" v-else :key="`${a.itemKind}-${a.id || a.name}`" class="row-item">
             <div class="advanced-item-main">
               <strong>{{ a.name }}</strong>
-              <span class="item-path">{{ a.location || a.shortcutPath || '位置未知' }}</span>
-              <p class="advanced-summary">{{ appSummary(a) }}</p>
+              <span class="item-path">{{ a.location || a.shortcutPath || a.path || '位置未知' }}</span>
+              <p class="advanced-summary">
+                {{ a.itemKind === 'leftover' ? (a.plainSummary || '这是已卸载软件留下的目录，确认软件已经卸载后再处理。') : appSummary(a) }}
+              </p>
             </div>
-            <span class="software-source-tag" :class="{ portable: a.source === 'downloaded-portable' }">
-              {{ a.sourceLabel || '来源未知' }}
+            <span class="software-source-tag" :class="{ portable: a.source === 'downloaded-portable' || a.itemKind === 'leftover' }">
+              {{ a.itemKind === 'leftover' ? '卸载残留' : (a.sourceLabel || '已识别软件') }}
             </span>
-            <span class="muted">{{ a.bytes != null ? formatBytes(a.bytes) : '大小未知' }}</span>
-            <el-button size="small" :disabled="!a.location" @click="showItemLocation(a.location)">查看位置</el-button>
-            <el-button v-if="a.uninstallAvailable" size="small" @click="openUninstallSettings">打开卸载设置</el-button>
+            <span class="muted">{{ a.bytes != null ? formatBytes(a.bytes) : a.sizeMb != null ? formatMb(a.sizeMb) : '大小未知' }}</span>
+            <el-button size="small" :disabled="!(a.location || a.path)" @click="showItemLocation(a.location || a.path)">查看位置</el-button>
+            <el-button v-if="a.itemKind === 'software' && a.uninstallAvailable" size="small" @click="openUninstallSettings">打开卸载设置</el-button>
+            <el-button v-else-if="a.itemKind === 'leftover'" size="small" @click="removeLeftover(a)">移入回收站</el-button>
           </div>
         </template>
 
@@ -850,7 +907,7 @@ async function exportReport(format) {
   position: relative;
   z-index: 1;
   flex: 1;
-  max-width: 980px;
+  max-width: 1080px;
   width: 100%;
   margin: 0 auto;
 }
@@ -866,7 +923,7 @@ async function exportReport(format) {
 
 .feature-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 24px;
 }
@@ -877,7 +934,8 @@ async function exportReport(format) {
   align-items: flex-start;
   gap: 8px;
   padding: 16px;
-  background: rgba(12, 24, 48, 0.82);
+  min-height: 118px;
+  background: #ffffff;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--text);
@@ -886,8 +944,8 @@ async function exportReport(format) {
 }
 
 .feature-card.active {
-  border-color: var(--green);
-  box-shadow: 0 0 0 1px var(--green);
+  border-color: #74d6e6;
+  box-shadow: 0 10px 28px rgba(55, 125, 160, 0.1);
 }
 
 .feature-card strong {
@@ -903,13 +961,14 @@ async function exportReport(format) {
 .advanced-panel {
   margin-top: 16px;
   padding: 20px;
+  box-shadow: 0 16px 36px rgba(45, 75, 109, 0.07);
 }
 
 .panel-title {
   margin-bottom: 10px;
   font-size: 18px;
   font-weight: 800;
-  color: var(--green-soft);
+  color: var(--text);
 }
 
 .panel-note {
@@ -928,7 +987,7 @@ async function exportReport(format) {
   align-items: center;
   gap: 14px;
   padding: 11px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid #e7edf4;
 }
 
 .row-item:first-of-type {
@@ -941,7 +1000,7 @@ async function exportReport(format) {
 }
 
 .advanced-entry + .advanced-entry {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid #e7edf4;
 }
 
 .advanced-item-main {
@@ -961,7 +1020,7 @@ async function exportReport(format) {
   border: 1px solid rgba(98, 167, 255, 0.38);
   border-radius: 999px;
   background: rgba(98, 167, 255, 0.08);
-  color: #9bc4ff;
+  color: #3978f6;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
@@ -1000,7 +1059,7 @@ async function exportReport(format) {
   padding: 4px 12px;
   border: 1px solid rgba(69, 240, 168, 0.18);
   border-radius: 8px;
-  background: rgba(6, 13, 29, 0.5);
+  background: #f7f9fc;
 }
 
 .duplicate-copy {
@@ -1009,7 +1068,7 @@ async function exportReport(format) {
   align-items: center;
   gap: 12px;
   padding: 10px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid #e7edf4;
 }
 
 .duplicate-copy:first-child {
@@ -1030,7 +1089,7 @@ async function exportReport(format) {
   padding: 14px;
   border: 1px solid rgba(69, 240, 168, 0.25);
   border-radius: 8px;
-  background: rgba(6, 13, 29, 0.52);
+  background: #f7f9fc;
 }
 
 .rule-preview-heading,
@@ -1055,11 +1114,11 @@ async function exportReport(format) {
 
 .rule-preview details {
   padding: 9px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid #e7edf4;
 }
 
 .rule-preview summary {
-  color: var(--green-soft);
+  color: var(--blue);
   cursor: pointer;
   font-size: 13px;
   font-weight: 700;

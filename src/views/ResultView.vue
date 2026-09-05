@@ -75,7 +75,7 @@ function openRecycleBin() {
     </header>
 
     <section class="result-body">
-      <TrashVoidMascot :size="results.length ? 160 : 250" eating />
+      <TrashVoidMascot :size="results.length ? 180 : 250" :state="count ? 'success' : 'protected'" />
       <h1 v-if="count">本次已放入回收站 {{ freedSize }}</h1>
       <h1 v-else>这次没有移动任何文件</h1>
       <p v-if="count" class="muted">{{ count }} 个项目已成功处理，需要时仍可从回收站恢复。</p>
@@ -98,7 +98,7 @@ function openRecycleBin() {
       <div class="result-actions">
         <el-button size="large" @click="openRecycleBin">打开回收站</el-button>
         <el-button type="primary" size="large" @click="$emit('again')">再扫一轮</el-button>
-        <el-button size="large" class="advanced-entry" @click="$emit('advanced')">进入进阶模式</el-button>
+        <el-button size="large" class="advanced-entry" @click="$emit('advanced')">查看空间分析</el-button>
       </div>
     </section>
   </main>
@@ -142,7 +142,7 @@ function openRecycleBin() {
   padding: 13px 15px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: rgba(12, 24, 48, 0.78);
+  background: #ffffff;
 }
 
 .result-item + .result-item {

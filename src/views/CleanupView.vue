@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import GuideCallout from '../components/GuideCallout.vue'
+import TrashVoidMascot from '../components/TrashVoidMascot.vue'
 
 const props = defineProps({
   groups: { type: Array, required: true },
@@ -14,7 +15,7 @@ const props = defineProps({
   guideStep: { type: String, default: 'cleanup' }
 })
 
-const emit = defineEmits(['done', 'exclude', 'back', 'home', 'guide-next', 'guide-exit'])
+const emit = defineEmits(['done', 'exclude', 'back', 'guide-next', 'guide-exit'])
 
 const selected = ref([])
 const quickDetails = ref(false)
@@ -29,6 +30,8 @@ const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
 const exclusionDialogOpen = ref(false)
 const exclusions = ref([])
 const exclusionsLoading = ref(false)
+const explanationDialogOpen = ref(false)
+const explanationItem = ref(null)
 const desktopExclusionsAvailable = Boolean(window.trashVoidAPI?.addCleanupExclusion)
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 let stopCleanupProgress = null
@@ -142,6 +145,11 @@ function openItemLocation(item) {
   }
 }
 
+function openExplanation(item) {
+  explanationItem.value = item
+  explanationDialogOpen.value = true
+}
+
 async function openExclusionManager() {
   exclusionDialogOpen.value = true
   exclusionsLoading.value = true
@@ -182,17 +190,6 @@ async function restoreExclusion(item) {
   } catch {
     ElMessage.error('恢复失败，请稍后再试。')
   }
-}
-
-function explanationSourceLabel(item) {
-  if (item.ruleSource) return '成熟安全规则'
-  if (item.explanationSource === 'local-rule') return '本地名称推理'
-  if (item.explanationSource === 'directory-rule') return '目录规则'
-  return '暂未识别'
-}
-
-function confidencePercent(item) {
-  return Math.round(Number(item.explanationConfidence || 0) * 100)
 }
 
 function plainSummaryFor(item) {
@@ -288,8 +285,7 @@ async function submit() {
     <header class="topbar">
       <div class="brand"><span class="brand-mark">TV</span> TrashVoid</div>
       <div class="topbar-actions">
-        <el-button text @click="$emit('back')">{{ quickMode ? '查看完整结果' : '回到总览' }}</el-button>
-        <el-button text @click="$emit('home')">返回主页</el-button>
+        <el-button text @click="$emit('back')">返回空间清理</el-button>
       </div>
     </header>
 
@@ -307,6 +303,13 @@ async function submit() {
             <el-option v-for="option in riskOptions" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
         </div>
+      </div>
+
+      <div class="risk-legend" aria-label="清理风险颜色">
+        <span class="safe"><i></i>可放心清理</span>
+        <span class="caution"><i></i>需要你确认</span>
+        <span class="forbidden"><i></i>已保护</span>
+        <small>文件只用颜色标记风险，点击“AI 解释”时再查看具体原因。</small>
       </div>
 
       <section v-if="scanTruncations.length" class="scan-limit-alert panel" role="status">
@@ -344,6 +347,12 @@ async function submit() {
       </p>
 
       <section v-if="quickMode" class="quick-confirm panel">
+        <div class="quick-confirm-mascot">
+          <TrashVoidMascot
+            :size="150"
+            :state="deleting ? 'cleaning' : (errorMessage || ruleError) ? 'protected' : 'ready'"
+          />
+        </div>
         <div class="quick-confirm-count">
           <span>准备清理</span>
           <strong>{{ selected.length }} 项 · {{ selectedSizeGb.toFixed(2) }} GB</strong>
@@ -368,6 +377,19 @@ async function submit() {
             <el-button size="small" @click="restoreExclusion(item)">恢复显示</el-button>
           </div>
         </div>
+      </el-dialog>
+
+      <el-dialog v-model="explanationDialogOpen" title="AI 解释" width="560px">
+        <template v-if="explanationItem">
+          <h3 class="explanation-dialog-title">{{ explanationItem.name }}</h3>
+          <p class="explanation-dialog-copy">{{ plainSummaryFor(explanationItem) }}</p>
+          <div class="explanation-dialog-path">{{ explanationItem.path }}</div>
+          <details v-if="explanationItem.ruleLabel || explanationItem.explanationEvidence?.length" class="explanation-dialog-evidence">
+            <summary>查看判断依据</summary>
+            <p v-if="explanationItem.ruleLabel">{{ explanationItem.ruleLabel }} · {{ explanationItem.ruleSource }}</p>
+            <p v-if="explanationItem.explanationEvidence?.length">{{ explanationItem.explanationEvidence.join('、') }}</p>
+          </details>
+        </template>
       </el-dialog>
 
       <GuideCallout
@@ -467,7 +489,13 @@ async function submit() {
 
           <div v-if="group.key !== 'caution' || cautionOpen" class="zone-items">
             <el-checkbox-group v-model="selected">
-              <div v-for="item in group.items" :key="item.id" class="cleanup-item">
+              <div
+                v-for="item in group.items"
+                :key="item.id"
+                class="cleanup-item"
+                :class="`risk-${item.risk || group.key}`"
+              >
+                <span class="risk-dot" aria-hidden="true"></span>
                 <el-checkbox v-if="group.key !== 'forbidden'" :value="item.id" class="item-check" />
                 <span v-else class="lock-icon"><el-icon><Lock /></el-icon></span>
                 <div class="item-main">
@@ -481,6 +509,7 @@ async function submit() {
                     >
                       查找位置
                     </button>
+                    <button type="button" class="item-location" @click.stop="openExplanation(item)">AI 解释</button>
                     <button
                       v-if="group.key !== 'forbidden' && desktopExclusionsAvailable"
                       type="button"
@@ -489,45 +518,6 @@ async function submit() {
                     >
                       以后忽略
                     </button>
-                  </div>
-                  <p class="item-summary">{{ plainSummaryFor(item) }}</p>
-                  <div v-if="item.explanationSource" class="explanation-meta">
-                    <span class="explanation-source" :class="`source-${item.explanationSource}`">
-                      {{ explanationSourceLabel(item) }} · 可信度 {{ confidencePercent(item) }}%
-                    </span>
-                    <span v-if="item.explanationEvidence?.length" class="explanation-evidence">
-                      推理依据：{{ item.explanationEvidence.join('、') }}
-                    </span>
-                    <span v-if="item.ruleSource" class="explanation-evidence">
-                      判断依据：{{ item.ruleLabel }} · {{ item.ruleSource }}
-                    </span>
-                    <span v-if="item.ruleRevision && item.ruleReviewedAt" class="explanation-evidence">
-                      规则 v{{ item.ruleRevision }} · {{ item.ruleReviewedAt }} 审核
-                    </span>
-                    <span v-if="item.ruleTestedProduct && item.ruleVersionRange" class="explanation-evidence">
-                      适用范围：{{ item.ruleTestedProduct }} · {{ item.ruleVersionRange }}
-                    </span>
-                    <span v-if="item.ruleTestMethod" class="explanation-evidence">
-                      测试方式：{{ item.ruleTestMethod }}
-                    </span>
-                    <span v-if="item.ruleMinAgeHours" class="explanation-evidence">
-                      只列出至少 {{ item.ruleMinAgeHours }} 小时前生成的文件
-                    </span>
-                    <span v-if="item.ruleCompatibilityStatus === 'supported'" class="explanation-evidence">
-                      已验证当前版本{{ item.ruleDetectedVersion ? ` ${item.ruleDetectedVersion}` : '' }}
-                    </span>
-                    <span v-else-if="item.ruleDeclaredRisk === 'safe' && item.ruleCompatibilityStatus === 'unknown'" class="explanation-evidence">
-                      未识别当前软件版本，已自动降为需确认
-                    </span>
-                    <span v-else-if="item.ruleDeclaredRisk === 'safe' && item.ruleCompatibilityStatus === 'out-of-range'" class="explanation-evidence">
-                      当前版本 {{ item.ruleDetectedVersion }} 超出验证范围，已自动降为需确认
-                    </span>
-                    <span v-if="item.requiresSoftwareClosed" class="explanation-evidence">
-                      清理前请关闭相关软件
-                    </span>
-                    <span v-if="item.requiresServicesStopped" class="explanation-evidence">
-                      清理前会复查 Windows 更新相关服务
-                    </span>
                   </div>
                 </div>
               </div>
@@ -580,14 +570,89 @@ async function submit() {
   margin: 0;
 }
 
+.risk-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.risk-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.risk-legend i,
+.risk-dot {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.risk-legend .safe i,
+.risk-safe .risk-dot { background: var(--green); }
+.risk-legend .caution i,
+.risk-caution .risk-dot { background: var(--amber); }
+.risk-legend .forbidden i,
+.risk-forbidden .risk-dot { background: var(--red); }
+
+.risk-legend small {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.explanation-dialog-title {
+  margin: 0 0 10px;
+}
+
+.explanation-dialog-copy {
+  color: var(--text);
+  line-height: 1.7;
+}
+
+.explanation-dialog-path {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f1f5fa;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.explanation-dialog-evidence {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.explanation-dialog-evidence summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+
 .quick-confirm {
   display: grid;
-  grid-template-columns: minmax(180px, 0.65fr) minmax(320px, 1.35fr);
+  grid-template-columns: 150px minmax(150px, 0.55fr) minmax(300px, 1.2fr);
   gap: 18px 28px;
   margin-top: 18px;
   padding: 20px 22px;
   border-color: rgba(69, 240, 168, 0.4);
-  background: linear-gradient(120deg, rgba(69, 240, 168, 0.1), rgba(9, 21, 43, 0.86));
+  background: linear-gradient(120deg, rgba(46, 214, 161, 0.1), #ffffff 68%);
+}
+
+.quick-confirm-mascot {
+  display: grid;
+  place-items: center;
+  grid-row: 1 / span 2;
 }
 
 .quick-confirm-count {
@@ -630,7 +695,7 @@ async function submit() {
 }
 
 .quick-detail-toggle {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   justify-self: start;
   padding: 0;
   border: 0;
@@ -687,7 +752,7 @@ async function submit() {
   padding: 9px 10px;
   border: 1px solid rgba(255, 194, 75, 0.2);
   border-radius: 8px;
-  background: rgba(6, 13, 29, 0.42);
+  background: #f7f9fc;
   font-size: 12px;
 }
 
@@ -843,7 +908,7 @@ async function submit() {
   padding: 7px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(12, 24, 48, 0.9);
+  background: #ffffff;
   color: var(--green-soft);
   cursor: pointer;
 }
@@ -865,8 +930,12 @@ async function submit() {
   align-items: flex-start;
   gap: 12px;
   padding: 13px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid #e7edf4;
   line-height: 1.5;
+}
+
+.cleanup-item .risk-dot {
+  margin-top: 9px;
 }
 
 .cleanup-item:first-child {
@@ -920,7 +989,7 @@ async function submit() {
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  background: rgba(12, 24, 48, 0.9);
+  background: #ffffff;
   color: var(--green-soft);
   font: inherit;
   font-size: 12px;
@@ -983,7 +1052,7 @@ async function submit() {
   justify-content: space-between;
   gap: 20px;
   padding: 14px 28px;
-  background: rgba(6, 13, 29, 0.94);
+  background: rgba(255, 255, 255, 0.96);
   border-top: 1px solid var(--line);
   backdrop-filter: blur(10px);
 }
@@ -1037,7 +1106,7 @@ async function submit() {
   border: 0;
   border-radius: 10px;
   background: var(--green);
-  color: #06131d;
+  color: #0b3b35;
   font: inherit;
   font-weight: 800;
   cursor: pointer;
@@ -1054,7 +1123,7 @@ async function submit() {
   padding: 7px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(12, 24, 48, 0.9);
+  background: #ffffff;
   color: var(--green-soft);
   cursor: pointer;
 }
@@ -1068,6 +1137,10 @@ async function submit() {
 @media (max-width: 760px) {
   .quick-confirm {
     grid-template-columns: 1fr;
+  }
+
+  .quick-confirm-mascot {
+    grid-row: auto;
   }
 
   .quick-detail-toggle {

@@ -1,10 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import WelcomeView from './views/WelcomeView.vue'
-import GuideView from './views/GuideView.vue'
-import ScanView from './views/ScanView.vue'
-import OverviewView from './views/OverviewView.vue'
-import CategoryDetailView from './views/CategoryDetailView.vue'
+import DashboardView from './views/DashboardView.vue'
 import CleanupView from './views/CleanupView.vue'
 import ResultView from './views/ResultView.vue'
 import AdvancedView from './views/AdvancedView.vue'
@@ -12,12 +8,11 @@ import { drives as mockDrives, categories as mockCategories, cleanupGroups as mo
 
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 const previewMode = !isElectronRuntime
-const view = ref('welcome')
+const view = ref('dashboard')
 const drives = ref(previewMode ? mockDrives : [])
 const categories = ref(previewMode ? mockCategories : [])
 const cleanupGroups = ref(previewMode ? mockCleanupGroups : [])
 const currentDrive = ref('C:')
-const currentCategory = ref(null)
 const freedBytes = ref(0)
 const eatenCount = ref(0)
 const failedCount = ref(0)
@@ -27,13 +22,10 @@ const cleanupScanTruncations = ref([])
 const cleanupRuleAudit = ref(null)
 const cleanupRuleError = ref(null)
 const scanToken = ref(null)
-const scanCached = ref(false)
-const scanCachedAt = ref(null)
 const scanStale = ref(false)
-const advancedReturnView = ref('welcome')
-const guideActive = ref(false)
-const guideStep = ref('drive')
 const quickFlow = ref(false)
+const scanReady = ref(false)
+const selectedFeature = ref('duplicates')
 
 onMounted(async () => {
   if (!window.trashVoidAPI?.listDrives) return
@@ -56,46 +48,6 @@ onMounted(async () => {
   }
 })
 
-function goScan() {
-  quickFlow.value = false
-  view.value = 'scan'
-}
-
-function startQuickScan() {
-  quickFlow.value = true
-  view.value = 'scan'
-}
-
-function startGuidedScan() {
-  quickFlow.value = false
-  guideActive.value = true
-  guideStep.value = 'drive'
-  view.value = 'scan'
-}
-
-function advanceGuide(step) {
-  guideStep.value = step
-}
-
-function finishGuide() {
-  guideActive.value = false
-  guideStep.value = 'drive'
-}
-
-function goAdvanced() {
-  advancedReturnView.value = view.value
-  view.value = 'advanced'
-}
-
-function goBackFromAdvanced() {
-  view.value = advancedReturnView.value || 'welcome'
-}
-
-function openCategory(key) {
-  currentCategory.value = categories.value.find((c) => c.key === key)
-  view.value = 'category'
-}
-
 function handleScanDone(result) {
   if (result?.drive) currentDrive.value = result.drive.letter
   if (result?.categories?.length) categories.value = result.categories
@@ -107,40 +59,50 @@ function handleScanDone(result) {
     : []
   cleanupRuleAudit.value = result?.cleanupRuleAudit || null
   cleanupRuleError.value = result?.cleanupRuleError || null
-  scanCached.value = result?.cached === true
-  scanCachedAt.value = result?.cachedAt || result?.scannedAt || null
   const liveDrive = drives.value.find((drive) => drive.letter === result?.drive?.letter)
   scanStale.value = Boolean(
     result?.cached &&
     liveDrive &&
     Math.abs(Number(liveDrive.usedGb) - Number(result.drive.usedGb)) >= 0.01
   )
-  if (guideActive.value) guideStep.value = 'overview'
-  view.value = quickFlow.value ? 'cleanup' : 'overview'
+  scanReady.value = true
+  view.value = 'dashboard'
 }
 
-function openFullCleanup() {
-  quickFlow.value = false
+function openCleanup(mode = 'quick') {
+  quickFlow.value = mode === 'quick'
   view.value = 'cleanup'
 }
 
-function openQuickCleanup() {
-  quickFlow.value = true
-  view.value = 'cleanup'
-}
-
-function backToOverview() {
-  quickFlow.value = false
-  view.value = 'overview'
+function openFeature(feature) {
+  selectedFeature.value = {
+    space: 'duplicates',
+    software: 'apps',
+    recycle: 'recycle',
+    memory: 'memory',
+    settings: 'schedule'
+  }[feature] || feature
+  view.value = 'advanced'
 }
 
 function handleCleanupDone({ bytes, count, failed = 0, results = [] }) {
-  finishGuide()
   freedBytes.value = bytes
   eatenCount.value = count
   failedCount.value = failed
   cleanupResults.value = results
+  scanReady.value = false
+  scanToken.value = null
   view.value = 'result'
+}
+
+function changeDrive(drive) {
+  if (!drive || drive === currentDrive.value) return
+  currentDrive.value = drive
+  scanReady.value = false
+  scanToken.value = null
+  scanStale.value = false
+  categories.value = []
+  cleanupGroups.value = []
 }
 
 function handleCleanupExcluded(itemId) {
@@ -151,62 +113,28 @@ function handleCleanupExcluded(itemId) {
 }
 
 function goHome() {
-  finishGuide()
   quickFlow.value = false
-  view.value = 'welcome'
+  view.value = 'dashboard'
 }
 </script>
 
 <template>
   <div class="app-shell">
-    <WelcomeView
-      v-if="view === 'welcome'"
-      @start="goScan"
-      @quick="startQuickScan"
-      @guide="view = 'guide'"
-      @advanced="goAdvanced"
-    />
-    <GuideView v-else-if="view === 'guide'" @start="startGuidedScan" @back="goHome" />
-    <ScanView
-      v-else-if="view === 'scan'"
+    <DashboardView
+      v-if="view === 'dashboard'"
       :drives="drives"
-      :drive="currentDrive"
-      :guide-active="guideActive"
-      :guide-step="guideStep"
-      :quick-mode="quickFlow"
-      @update:drive="currentDrive = $event"
-      @done="handleScanDone"
-      @guide-next="advanceGuide"
-      @guide-exit="finishGuide"
-      @advanced="goAdvanced"
-      @home="goHome"
-    />
-    <OverviewView
-      v-else-if="view === 'overview'"
       :drive="currentDrive"
       :categories="categories"
       :groups="cleanupGroups"
-      :partial="scanPartial"
-      :quick-available="Boolean(scanToken) && !scanStale"
-      @select="openCategory"
-      @next="openFullCleanup"
-      @quick="openQuickCleanup"
-      :cached="scanCached"
-      :cached-at="scanCachedAt"
+      :scan-ready="scanReady"
       :stale="scanStale"
-      :guide-active="guideActive"
-      :guide-step="guideStep"
-      @rescan="goScan"
-      @guide-next="advanceGuide"
-      @guide-exit="finishGuide"
-      @advanced="goAdvanced"
-      @home="goHome"
-    />
-    <CategoryDetailView
-      v-else-if="view === 'category'"
-      :category="currentCategory"
-      @back="view = 'overview'"
-      @home="goHome"
+      :partial="scanPartial"
+      :rule-error="cleanupRuleError"
+      @update:drive="changeDrive"
+      @scan-done="handleScanDone"
+      @cleanup="openCleanup"
+      @feature="openFeature"
+      @settings="openFeature('settings')"
     />
     <CleanupView
       v-else-if="view === 'cleanup'"
@@ -216,14 +144,9 @@ function goHome() {
       :rule-error="cleanupRuleError"
       :scan-token="scanToken"
       :quick-mode="quickFlow"
-      :guide-active="guideActive"
-      :guide-step="guideStep"
       @done="handleCleanupDone"
       @exclude="handleCleanupExcluded"
-      @back="backToOverview"
-      @home="goHome"
-      @guide-next="advanceGuide"
-      @guide-exit="finishGuide"
+      @back="goHome"
     />
     <ResultView
       v-else-if="view === 'result'"
@@ -231,15 +154,15 @@ function goHome() {
       :count="eatenCount"
       :failed="failedCount"
       :results="cleanupResults"
-      @again="goScan"
-      @advanced="goAdvanced"
+      @again="goHome"
+      @advanced="openFeature('space')"
       @home="goHome"
     />
     <AdvancedView
       v-else-if="view === 'advanced'"
       :drive="currentDrive"
-      @back="goBackFromAdvanced"
-      @home="goHome"
+      :initial-feature="selectedFeature"
+      @back="goHome"
     />
   </div>
 </template>
