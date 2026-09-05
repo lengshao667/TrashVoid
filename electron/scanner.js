@@ -176,7 +176,7 @@ async function measureCandidates(candidates, signal, onProgress) {
       if (!fs.existsSync(candidate.root)) continue
 
       const stat = await fsp.stat(candidate.root)
-      const measured = stat.isDirectory()
+      const measured = candidate.measurementOverride || (stat.isDirectory()
         ? await measureDirectory(candidate.root, state)
         : {
             bytes: stat.size,
@@ -184,7 +184,7 @@ async function measureCandidates(candidates, signal, onProgress) {
             folderCount: 0,
             unreadableCount: 0,
             partial: false
-          }
+          })
       results.push({
         ...candidate,
         ...measured,
@@ -470,7 +470,18 @@ async function createCandidates(driveLetter) {
       softwareSource: item.source,
       softwareSourceLabel: item.sourceLabel,
       shortcutPath: item.shortcutPath,
+      sizePath: item.sizePath,
+      sizeScope: item.sizeScope,
       sizeUnknown: item.bytes == null,
+      measurementOverride: {
+        bytes: Number.isFinite(item.bytes) ? item.bytes : 0,
+        fileCount: Number.isInteger(item.sizeFileCount)
+          ? item.sizeFileCount
+          : (item.bytes == null ? 0 : 1),
+        folderCount: 0,
+        unreadableCount: 0,
+        partial: item.sizePartial === true
+      },
       cleanupCandidate: false
     })
   }
@@ -515,7 +526,9 @@ function getRiskRoots(driveLetter) {
 function makeCategory(key, name, tone, note, measurements) {
   const categoryMeasurements = measurements.filter((measurement) => measurement.category === key)
   const bytes = categoryMeasurements.reduce((sum, item) => sum + item.bytes, 0)
-  const count = categoryMeasurements.reduce((sum, item) => sum + item.fileCount, 0)
+  const count = key === 'apps'
+    ? categoryMeasurements.length
+    : categoryMeasurements.reduce((sum, item) => sum + item.fileCount, 0)
 
   return {
     key,
@@ -566,6 +579,9 @@ function makeCategory(key, name, tone, note, measurements) {
       softwareSource: item.softwareSource,
       softwareSourceLabel: item.softwareSourceLabel,
       shortcutPath: item.shortcutPath,
+      sizePath: item.sizePath,
+      sizeScope: item.sizeScope,
+      sizePartial: item.partial === true,
       sizeUnknown: item.sizeUnknown === true
     }))
   }
@@ -659,6 +675,8 @@ module.exports = {
   listDrives,
   scanDrive,
   normalizeDriveLetter,
+  measureCandidates,
+  makeCategory,
   removeSoftwareOverlap,
   matchesFilePattern,
   ruleAllowsFile,

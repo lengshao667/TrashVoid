@@ -9,7 +9,7 @@ const {
   softwareDirectoryForShortcut,
   measureSoftwareDirectory
 } = require('./software-catalog')
-const { removeSoftwareOverlap } = require('./scanner')
+const { makeCategory, measureCandidates, removeSoftwareOverlap } = require('./scanner')
 
 test('Software executable names exclude installers and background helpers', () => {
   assert.equal(isLikelySoftwareExecutableName('TrashVoid.exe'), true)
@@ -51,6 +51,38 @@ test('Shortcut software size includes every regular file below its directory', a
   assert.equal(result.bytes, 40)
   assert.equal(result.fileCount, 2)
   assert.equal(result.partial, false)
+})
+
+test('Disk scan uses the measured shortcut directory size instead of executable size', async (context) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-software-scan-'))
+  context.after(() => fs.rm(root, { recursive: true, force: true }))
+  const executablePath = path.join(root, 'App.exe')
+  await fs.writeFile(executablePath, Buffer.alloc(11))
+
+  const [result] = await measureCandidates([{
+    id: 'app',
+    category: 'apps',
+    root: executablePath,
+    measurementOverride: {
+      bytes: 40,
+      fileCount: 2,
+      folderCount: 0,
+      unreadableCount: 0,
+      partial: false
+    }
+  }])
+
+  assert.equal(result.bytes, 40)
+  assert.equal(result.fileCount, 2)
+})
+
+test('Software category count represents software entries rather than contained files', () => {
+  const category = makeCategory('apps', '软件', 'caution', '', [
+    { id: 'one', category: 'apps', root: 'D:\\One.exe', bytes: 40, fileCount: 2 },
+    { id: 'two', category: 'apps', root: 'D:\\Two.exe', bytes: 900, fileCount: 80 }
+  ])
+
+  assert.equal(category.count, 2)
 })
 
 test('Software bytes are not counted again inside the containing folder', () => {

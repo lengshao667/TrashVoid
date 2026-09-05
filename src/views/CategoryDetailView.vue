@@ -35,10 +35,12 @@ function sizeLabel(file) {
   const bytes = file.bytes != null
     ? Math.max(0, Number(file.bytes) || 0)
     : Math.max(0, Number(file.sizeGb) || 0) * 1024 ** 3
-  if (bytes >= 1024 ** 3) return `${Number(file.sizeGb).toFixed(2)} GB`
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${Math.round(bytes)} B`
+  const prefix = file.sizePartial ? '约 ' : ''
+  const suffix = file.sizeScope === 'shortcut-directory' ? '（软件文件夹）' : ''
+  if (bytes >= 1024 ** 3) return `${prefix}${Number(file.sizeGb).toFixed(2)} GB${suffix}`
+  if (bytes >= 1024 ** 2) return `${prefix}${(bytes / 1024 ** 2).toFixed(1)} MB${suffix}`
+  if (bytes >= 1024) return `${prefix}${(bytes / 1024).toFixed(1)} KB${suffix}`
+  return `${prefix}${Math.round(bytes)} B${suffix}`
 }
 
 function plainSummaryFor(file) {
