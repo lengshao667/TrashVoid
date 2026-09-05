@@ -51,46 +51,20 @@ function New-IconBitmap {
     $tileInset = [Math]::Max(1, [int][Math]::Round($Size * 0.035))
     $tileRect = [Drawing.RectangleF]::new($tileInset, $tileInset, $Size - 2 * $tileInset, $Size - 2 * $tileInset)
     $tilePath = New-RoundedPath -Rectangle $tileRect -Radius ([single]($Size * 0.19))
-    $tileBrush = [Drawing.Drawing2D.LinearGradientBrush]::new(
-      $tileRect,
-      [Drawing.Color]::FromArgb(255, 11, 23, 51),
-      [Drawing.Color]::FromArgb(255, 57, 120, 246),
-      42
-    )
-    $glowBrush = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(82, 34, 211, 238))
-    $tilePen = [Drawing.Pen]::new([Drawing.Color]::FromArgb(220, 88, 226, 255), [Math]::Max(1, $Size * 0.018))
+    $tileBrush = [Drawing.SolidBrush]::new([Drawing.Color]::White)
+    $tilePen = [Drawing.Pen]::new([Drawing.Color]::FromArgb(210, 41, 190, 229), [Math]::Max(1, $Size * 0.012))
+    $subjectInset = [Math]::Max(1, [int][Math]::Round($Size * 0.055))
+    $subjectRect = [Drawing.Rectangle]::new($subjectInset, $subjectInset, $Size - 2 * $subjectInset, $Size - 2 * $subjectInset)
     try {
       $graphics.FillPath($tileBrush, $tilePath)
       $graphics.SetClip($tilePath)
-      $graphics.FillEllipse($glowBrush, $Size * 0.34, -$Size * 0.1, $Size * 0.82, $Size * 0.82)
+      $graphics.DrawImage($Image, $subjectRect)
       $graphics.ResetClip()
       $graphics.DrawPath($tilePen, $tilePath)
     } finally {
       $tilePen.Dispose()
-      $glowBrush.Dispose()
       $tileBrush.Dispose()
       $tilePath.Dispose()
-    }
-
-    $plateInset = [Math]::Max(2, [int][Math]::Round($Size * 0.105))
-    $plateSize = $Size - 2 * $plateInset
-    $plateRect = [Drawing.Rectangle]::new($plateInset, $plateInset, $plateSize, $plateSize)
-    $shadowOffset = [Math]::Max(1, [int][Math]::Round($Size * 0.018))
-    $shadowRect = [Drawing.Rectangle]::new($plateRect.X, $plateRect.Y + $shadowOffset, $plateRect.Width, $plateRect.Height)
-    $shadowBrush = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(48, 3, 13, 35))
-    $platePath = [Drawing.Drawing2D.GraphicsPath]::new()
-    $platePen = [Drawing.Pen]::new([Drawing.Color]::FromArgb(235, 89, 222, 252), [Math]::Max(1, $Size * 0.014))
-    try {
-      $graphics.FillEllipse($shadowBrush, $shadowRect)
-      $platePath.AddEllipse($plateRect)
-      $graphics.SetClip($platePath)
-      $graphics.DrawImage($Image, $plateRect)
-      $graphics.ResetClip()
-      $graphics.DrawEllipse($platePen, $plateRect)
-    } finally {
-      $platePen.Dispose()
-      $platePath.Dispose()
-      $shadowBrush.Dispose()
     }
 
     return $canvas
