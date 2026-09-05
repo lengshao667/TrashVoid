@@ -1,13 +1,13 @@
 !macro customInstall
   ${If} ${FileExists} "$newDesktopLink"
     Delete "$newDesktopLink"
-    CreateShortCut "$newDesktopLink" "$appExe" "" "$INSTDIR\resources\trashvoid-white.ico" 0 "" "" "${APP_DESCRIPTION}"
+    CreateShortCut "$newDesktopLink" "$appExe" "" "$INSTDIR\resources\trashvoid-pearl-white.ico" 0 "" "" "${APP_DESCRIPTION}"
     WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
   ${EndIf}
 
   ${If} ${FileExists} "$newStartMenuLink"
     Delete "$newStartMenuLink"
-    CreateShortCut "$newStartMenuLink" "$appExe" "" "$INSTDIR\resources\trashvoid-white.ico" 0 "" "" "${APP_DESCRIPTION}"
+    CreateShortCut "$newStartMenuLink" "$appExe" "" "$INSTDIR\resources\trashvoid-pearl-white.ico" 0 "" "" "${APP_DESCRIPTION}"
     WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
   ${EndIf}
 

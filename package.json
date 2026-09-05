@@ -50,7 +50,7 @@
     "extraResources": [
       {
         "from": "build/trashvoid.ico",
-        "to": "trashvoid-white.ico"
+        "to": "trashvoid-pearl-white.ico"
       }
     ],
     "nsis": {
