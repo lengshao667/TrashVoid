@@ -5,6 +5,8 @@ import GuideCallout from '../components/GuideCallout.vue'
 const props = defineProps({
   drive: { type: String, default: 'C:' },
   categories: { type: Array, required: true },
+  groups: { type: Array, default: () => [] },
+  quickAvailable: { type: Boolean, default: false },
   partial: { type: Boolean, default: false },
   cached: { type: Boolean, default: false },
   cachedAt: { type: String, default: null },
@@ -13,9 +15,23 @@ const props = defineProps({
   guideStep: { type: String, default: 'overview' }
 })
 
-const emit = defineEmits(['select', 'next', 'advanced', 'home', 'rescan', 'guide-next', 'guide-exit'])
+const emit = defineEmits(['select', 'next', 'quick', 'advanced', 'home', 'rescan', 'guide-next', 'guide-exit'])
 
-const totalGb = computed(() => props.categories.reduce((sum, c) => sum + c.sizeGb, 0))
+function statsFor(key) {
+  const group = props.groups.find((entry) => entry.key === key)
+  const items = group?.items || []
+  return {
+    count: Number(group?.totalItems ?? items.length),
+    bytes: items.reduce((sum, item) => sum + (Number(item.bytes) || Number(item.sizeGb || 0) * 1024 ** 3), 0)
+  }
+}
+
+const safeStats = computed(() => statsFor('safe'))
+const riskCards = computed(() => [
+  { key: 'safe', title: '可放心清理', note: '成熟规则确认的缓存', ...safeStats.value },
+  { key: 'caution', title: '需要你确认', note: '不会被一键清理', ...statsFor('caution') },
+  { key: 'forbidden', title: '已保护', note: '系统和个人内容不动', ...statsFor('forbidden') }
+])
 
 const categoryMeta = {
   system: {
@@ -53,6 +69,14 @@ function formatGb(value) {
   return Number(value || 0).toFixed(2)
 }
 
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GB`
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${value} B`
+}
+
 function formatSavedAt(value) {
   if (!value) return '本次结果已保存，下次打开可直接查看。'
   const date = new Date(value)
@@ -84,17 +108,12 @@ onMounted(() => {
       <div class="overview-head">
         <div>
           <span class="page-kicker">扫描结果</span>
-          <h1>{{ drive }} 磁盘空间分类</h1>
-          <p class="muted">先分清系统、软件、文件夹和临时文件，再决定清理什么。</p>
-        </div>
-        <div class="total-card">
-          <span>本次已统计</span>
-          <strong>{{ totalGb.toFixed(1) }} <small>GB</small></strong>
-          <em>共 4 类磁盘内容</em>
+          <h1>{{ drive }} 盘检查完成</h1>
+          <p class="muted">先看能放心清理多少，再决定是否查看完整空间分类。</p>
         </div>
       </div>
 
-      <div class="scan-cache-banner" :class="{ stale }">
+      <div v-if="cached || stale" class="scan-cache-banner" :class="{ stale }">
         <div>
           <strong>{{ stale ? '磁盘空间可能已变化' : cached ? '已加载上次扫描结果' : '本次扫描结果已保存' }}</strong>
           <span>{{ formatSavedAt(cachedAt) }}{{ stale ? '，建议重新扫描后再清理。' : '' }}</span>
@@ -116,12 +135,38 @@ onMounted(() => {
         当前为安全范围内的统计结果，少数受保护或超时目录可能未计入。
       </p>
 
+      <div class="risk-grid">
+        <article v-for="card in riskCards" :key="card.key" class="risk-card" :class="card.key">
+          <span>{{ card.title }}</span>
+          <strong>{{ formatBytes(card.bytes) }}</strong>
+          <small>{{ card.count.toLocaleString() }} 项 · {{ card.note }}</small>
+        </article>
+      </div>
+
+      <div class="quick-clean panel">
+        <div>
+          <span class="quick-label">推荐操作</span>
+          <h2>一键清理安全项</h2>
+          <p>只处理上方“可放心清理”的低风险缓存，全部进入回收站；需确认项、个人文件和系统内容都不动。</p>
+        </div>
+        <div class="quick-actions">
+          <el-button
+            type="primary"
+            size="large"
+            :disabled="!quickAvailable || safeStats.count === 0"
+            @click="$emit('quick')"
+          >
+            {{ safeStats.count ? `清理 ${formatBytes(safeStats.bytes)}` : '没有安全项' }}
+          </el-button>
+          <el-button text @click="goToCleanup">查看全部清理项</el-button>
+        </div>
+      </div>
+
       <div class="category-heading">
         <div>
-          <h2>空间分类</h2>
-          <p>点击任一分类，查看其中的文件大小与所在位置。</p>
+          <h2>想进一步看看？</h2>
+          <p>按系统、软件、文件夹和临时文件查看空间去向。</p>
         </div>
-        <span class="category-guide"><i></i> 颜色代表不同内容类型</span>
       </div>
 
       <div class="category-grid">
@@ -140,14 +185,12 @@ onMounted(() => {
             <span class="category-icon"><el-icon><component :is="c.icon" /></el-icon></span>
             <div class="category-title">
               <span class="category-name">{{ c.name }}</span>
-              <span class="category-eyebrow">{{ c.eyebrow }}</span>
             </div>
             <span class="category-arrow"><el-icon><ArrowRight /></el-icon></span>
           </div>
 
           <div class="category-main">
             <div class="category-size">{{ formatGb(c.sizeGb) }} <small>GB</small></div>
-            <span class="category-badge">{{ c.badge }}</span>
           </div>
 
           <div class="category-bottom">
@@ -157,16 +200,6 @@ onMounted(() => {
         </article>
       </div>
 
-      <div class="overview-actions">
-        <div>
-          <strong>准备好开始清理了吗？</strong>
-          <span>下一步只会列出可处理内容，不会自动删除。</span>
-        </div>
-        <el-button type="primary" size="large" @click="goToCleanup">
-          查看可清理内容
-          <el-icon class="el-icon--right"><ArrowRight /></el-icon>
-        </el-button>
-      </div>
     </section>
   </main>
 </template>
@@ -256,6 +289,91 @@ onMounted(() => {
   font-size: 13px;
 }
 
+.risk-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.risk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(10, 23, 46, 0.86);
+}
+
+.risk-card span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.risk-card strong {
+  font-size: 25px;
+}
+
+.risk-card small {
+  color: var(--muted);
+}
+
+.risk-card.safe {
+  border-color: rgba(69, 240, 168, 0.4);
+}
+
+.risk-card.safe strong {
+  color: var(--green-soft);
+}
+
+.risk-card.caution strong {
+  color: var(--amber);
+}
+
+.risk-card.forbidden strong {
+  color: var(--red);
+}
+
+.quick-clean {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  margin-top: 14px;
+  padding: 18px 20px;
+  border-color: rgba(69, 240, 168, 0.38);
+  background: linear-gradient(120deg, rgba(69, 240, 168, 0.1), rgba(9, 21, 43, 0.82));
+}
+
+.quick-clean h2 {
+  margin: 3px 0 5px;
+  font-size: 21px;
+}
+
+.quick-clean p {
+  max-width: 650px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.quick-label {
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.quick-actions {
+  display: flex;
+  min-width: 190px;
+  flex-direction: column;
+  gap: 3px;
+}
+
 .scan-cache-banner {
   display: flex;
   align-items: center;
@@ -337,8 +455,8 @@ onMounted(() => {
 .category-card {
   --category-accent: var(--green);
   position: relative;
-  min-height: 166px;
-  padding: 18px 20px 15px;
+  min-height: 128px;
+  padding: 15px 17px 13px;
   overflow: hidden;
   background:
     radial-gradient(circle at 100% 0, color-mix(in srgb, var(--category-accent) 13%, transparent), transparent 42%),
@@ -433,12 +551,12 @@ onMounted(() => {
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 18px;
+  margin-top: 14px;
 }
 
 .category-size {
   color: color-mix(in srgb, var(--category-accent) 74%, white);
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 800;
   line-height: 1;
 }
@@ -461,8 +579,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 14px;
-  padding-top: 11px;
+  margin-top: 11px;
+  padding-top: 9px;
   border-top: 1px solid rgba(143, 167, 198, 0.13);
   color: var(--muted);
   font-size: 12px;
@@ -503,7 +621,7 @@ onMounted(() => {
 
 @media (max-width: 760px) {
   .overview-head,
-  .overview-actions {
+  .quick-clean {
     align-items: stretch;
     flex-direction: column;
   }
@@ -513,6 +631,10 @@ onMounted(() => {
   }
 
   .category-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .risk-grid {
     grid-template-columns: 1fr;
   }
 }

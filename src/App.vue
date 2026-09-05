@@ -33,6 +33,7 @@ const scanStale = ref(false)
 const advancedReturnView = ref('welcome')
 const guideActive = ref(false)
 const guideStep = ref('drive')
+const quickFlow = ref(false)
 
 onMounted(async () => {
   if (!window.trashVoidAPI?.listDrives) return
@@ -56,10 +57,17 @@ onMounted(async () => {
 })
 
 function goScan() {
+  quickFlow.value = false
+  view.value = 'scan'
+}
+
+function startQuickScan() {
+  quickFlow.value = true
   view.value = 'scan'
 }
 
 function startGuidedScan() {
+  quickFlow.value = false
   guideActive.value = true
   guideStep.value = 'drive'
   view.value = 'scan'
@@ -108,6 +116,21 @@ function handleScanDone(result) {
     Math.abs(Number(liveDrive.usedGb) - Number(result.drive.usedGb)) >= 0.01
   )
   if (guideActive.value) guideStep.value = 'overview'
+  view.value = quickFlow.value ? 'cleanup' : 'overview'
+}
+
+function openFullCleanup() {
+  quickFlow.value = false
+  view.value = 'cleanup'
+}
+
+function openQuickCleanup() {
+  quickFlow.value = true
+  view.value = 'cleanup'
+}
+
+function backToOverview() {
+  quickFlow.value = false
   view.value = 'overview'
 }
 
@@ -129,6 +152,7 @@ function handleCleanupExcluded(itemId) {
 
 function goHome() {
   finishGuide()
+  quickFlow.value = false
   view.value = 'welcome'
 }
 </script>
@@ -138,6 +162,7 @@ function goHome() {
     <WelcomeView
       v-if="view === 'welcome'"
       @start="goScan"
+      @quick="startQuickScan"
       @guide="view = 'guide'"
       @advanced="goAdvanced"
     />
@@ -148,6 +173,7 @@ function goHome() {
       :drive="currentDrive"
       :guide-active="guideActive"
       :guide-step="guideStep"
+      :quick-mode="quickFlow"
       @update:drive="currentDrive = $event"
       @done="handleScanDone"
       @guide-next="advanceGuide"
@@ -159,9 +185,12 @@ function goHome() {
       v-else-if="view === 'overview'"
       :drive="currentDrive"
       :categories="categories"
+      :groups="cleanupGroups"
       :partial="scanPartial"
+      :quick-available="Boolean(scanToken) && !scanStale"
       @select="openCategory"
-      @next="view = 'cleanup'"
+      @next="openFullCleanup"
+      @quick="openQuickCleanup"
       :cached="scanCached"
       :cached-at="scanCachedAt"
       :stale="scanStale"
@@ -186,11 +215,12 @@ function goHome() {
       :rule-audit="cleanupRuleAudit"
       :rule-error="cleanupRuleError"
       :scan-token="scanToken"
+      :quick-mode="quickFlow"
       :guide-active="guideActive"
       :guide-step="guideStep"
       @done="handleCleanupDone"
       @exclude="handleCleanupExcluded"
-      @back="view = 'overview'"
+      @back="backToOverview"
       @home="goHome"
       @guide-next="advanceGuide"
       @guide-exit="finishGuide"

@@ -1,7 +1,7 @@
 <script setup>
 import TrashVoidMascot from '../components/TrashVoidMascot.vue'
 
-defineEmits(['start', 'guide', 'advanced'])
+defineEmits(['start', 'quick', 'guide', 'advanced'])
 </script>
 
 <template>
@@ -13,21 +13,30 @@ defineEmits(['start', 'guide', 'advanced'])
 
     <section class="welcome-hero">
       <div class="welcome-stage">
-        <TrashVoidMascot :size="360" />
+        <TrashVoidMascot :size="320" />
       </div>
-      <h1>把垃圾交给虚空</h1>
-      <p class="welcome-sub">垃圾归零，电脑轻一点。</p>
+      <h1>看懂空间，再放心清理</h1>
+      <p class="welcome-sub">少删一点，删对一点。</p>
+
+      <div class="welcome-actions">
+        <el-button type="primary" size="large" class="cta-btn" @click="$emit('quick')">
+          一键安全清理
+        </el-button>
+        <el-button size="large" class="scan-btn" @click="$emit('start')">查看空间原因</el-button>
+      </div>
+
+      <p class="quick-note">
+        只清理成熟规则确认的低风险缓存，个人文件、聊天记录和需确认项都不会动；清理内容会进入回收站。
+      </p>
 
       <button class="guide-entry" @click="$emit('guide')">
         <span class="guide-icon"><el-icon><Reading /></el-icon></span>
         <span class="guide-text">
           <strong>新手引导</strong>
-          <span>先认识清理项，再动手，删了还能反悔</span>
+          <span>第一次使用？花一分钟了解清理规则</span>
         </span>
         <el-icon class="guide-arrow"><ArrowRight /></el-icon>
       </button>
-
-      <el-button type="primary" size="large" class="cta-btn" @click="$emit('start')">开始体检</el-button>
     </section>
   </main>
 </template>
@@ -46,7 +55,7 @@ defineEmits(['start', 'guide', 'advanced'])
   justify-content: center;
   flex: 1;
   text-align: center;
-  padding-bottom: 48px;
+  padding-bottom: 24px;
 }
 
 .welcome-stage {
@@ -54,7 +63,7 @@ defineEmits(['start', 'guide', 'advanced'])
   display: grid;
   place-items: center;
   width: min(500px, 82vw);
-  height: 370px;
+  height: 315px;
 }
 
 .welcome-stage .trashvoid-mascot {
@@ -63,7 +72,7 @@ defineEmits(['start', 'guide', 'advanced'])
 
 .welcome-hero h1 {
   margin: 8px 0 8px;
-  font-size: 44px;
+  font-size: 40px;
   letter-spacing: 0;
   color: var(--green-soft);
 }
@@ -74,13 +83,29 @@ defineEmits(['start', 'guide', 'advanced'])
   color: var(--muted);
 }
 
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.quick-note {
+  max-width: 610px;
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 .guide-entry {
   display: flex;
   align-items: center;
   gap: 14px;
-  width: min(460px, 100%);
-  margin-top: 28px;
-  padding: 14px 18px;
+  width: min(430px, 100%);
+  margin-top: 20px;
+  padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: rgba(12, 24, 48, 0.82);
@@ -98,14 +123,14 @@ defineEmits(['start', 'guide', 'advanced'])
 .guide-icon {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
   border-radius: 8px;
   background: rgba(69, 240, 168, 0.12);
   border: 1px solid rgba(69, 240, 168, 0.35);
   color: var(--green);
-  font-size: 20px;
+  font-size: 17px;
 }
 
 .guide-text {
@@ -117,7 +142,7 @@ defineEmits(['start', 'guide', 'advanced'])
 }
 
 .guide-text strong {
-  font-size: 16px;
+  font-size: 14px;
   color: var(--green-soft);
 }
 
@@ -133,13 +158,32 @@ defineEmits(['start', 'guide', 'advanced'])
 }
 
 .cta-btn {
-  margin-top: 24px;
   min-width: 230px;
   height: 58px;
   font-size: 19px;
   letter-spacing: 1px;
   box-shadow: 0 0 0 1px rgba(183, 247, 220, 0.3), 0 10px 28px rgba(69, 240, 168, 0.24);
   transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.scan-btn {
+  min-width: 160px;
+  height: 58px;
+  border-color: var(--line);
+  background: rgba(12, 24, 48, 0.82);
+  color: var(--green-soft);
+}
+
+@media (max-width: 620px) {
+  .welcome-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .cta-btn,
+  .scan-btn {
+    width: min(360px, 100%);
+  }
 }
 
 .cta-btn:hover {

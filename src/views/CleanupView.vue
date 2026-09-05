@@ -9,6 +9,7 @@ const props = defineProps({
   ruleAudit: { type: Object, default: null },
   ruleError: { type: String, default: null },
   scanToken: { type: String, default: null },
+  quickMode: { type: Boolean, default: false },
   guideActive: { type: Boolean, default: false },
   guideStep: { type: String, default: 'cleanup' }
 })
@@ -16,6 +17,7 @@ const props = defineProps({
 const emit = defineEmits(['done', 'exclude', 'back', 'home', 'guide-next', 'guide-exit'])
 
 const selected = ref([])
+const quickDetails = ref(false)
 const cautionOpen = ref(false)
 const deleting = ref(false)
 const errorMessage = ref('')
@@ -28,6 +30,7 @@ const exclusionDialogOpen = ref(false)
 const exclusions = ref([])
 const exclusionsLoading = ref(false)
 const desktopExclusionsAvailable = Boolean(window.trashVoidAPI?.addCleanupExclusion)
+const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 let stopCleanupProgress = null
 
 const riskOptions = [
@@ -43,7 +46,10 @@ const selectedItems = computed(() => {
     .filter((item) => selected.value.includes(item.id))
 })
 
-const selectedSizeGb = computed(() => selectedItems.value.reduce((sum, item) => sum + item.sizeGb, 0))
+const selectedSizeGb = computed(() => selectedItems.value.reduce((sum, item) => sum + Number(item.sizeGb || 0), 0))
+const safeItems = computed(() => props.groups
+  .filter((group) => group.key === 'safe')
+  .flatMap((group) => group.items))
 const cleanupPercent = computed(() => {
   if (cleanupProgress.value.total <= 0) return 0
   return Math.min(100, Math.round((cleanupProgress.value.completed / cleanupProgress.value.total) * 100))
@@ -95,6 +101,7 @@ function openTaskManager() {
 }
 
 onMounted(() => {
+  if (props.quickMode) selectSafe()
   loadMemory()
   stopCleanupProgress = window.trashVoidAPI?.onCleanupProgress?.((progress) => {
     if (!deleting.value) return
@@ -110,6 +117,7 @@ onBeforeUnmount(() => stopCleanupProgress?.())
 
 const visibleGroups = computed(() => {
   return props.groups
+    .filter((group) => !props.quickMode || group.key === 'safe')
     .map((group) => {
       const filteredItems = riskFilter.value === 'all'
         ? group.items
@@ -225,6 +233,10 @@ async function submit() {
   }
 
   if (!window.trashVoidAPI?.cleanup || !props.scanToken) {
+    if (isElectronRuntime) {
+      errorMessage.value = '桌面清理接口或扫描凭证不可用，请返回后重新扫描。'
+      return
+    }
     emit('done', {
       bytes: Math.round(selectedSizeGb.value * 1024 * 1024 * 1024),
       count: selectedItems.value.length,
@@ -276,7 +288,7 @@ async function submit() {
     <header class="topbar">
       <div class="brand"><span class="brand-mark">TV</span> TrashVoid</div>
       <div class="topbar-actions">
-        <el-button text @click="$emit('back')">回到总览</el-button>
+        <el-button text @click="$emit('back')">{{ quickMode ? '查看完整结果' : '回到总览' }}</el-button>
         <el-button text @click="$emit('home')">返回主页</el-button>
       </div>
     </header>
@@ -284,10 +296,12 @@ async function submit() {
     <section class="cleanup-body">
       <div class="cleanup-head">
         <div>
-          <h1>清理清单</h1>
-          <p class="muted">每一项都先告诉你这是什么、删了会怎样，再决定勾不勾。</p>
+          <h1>{{ quickMode ? '一键安全清理' : '清理清单' }}</h1>
+          <p class="muted">
+            {{ quickMode ? '已经替你选好成熟规则确认的低风险缓存，确认后统一放入回收站。' : '每一项都先告诉你这是什么、删了会怎样，再决定勾不勾。' }}
+          </p>
         </div>
-        <div class="cleanup-head-actions">
+        <div v-if="!quickMode" class="cleanup-head-actions">
           <el-button v-if="desktopExclusionsAvailable" @click="openExclusionManager">管理忽略项</el-button>
           <el-select v-model="riskFilter" class="risk-filter" aria-label="按危险程度筛选" placeholder="筛选风险等级">
             <el-option v-for="option in riskOptions" :key="option.value" :label="option.label" :value="option.value" />
@@ -329,6 +343,21 @@ async function submit() {
         已自动合并 {{ ruleAudit.duplicateTargetCount }} 个指向同一位置的规则，文件不会重复统计或重复清理。
       </p>
 
+      <section v-if="quickMode" class="quick-confirm panel">
+        <div class="quick-confirm-count">
+          <span>准备清理</span>
+          <strong>{{ selected.length }} 项 · {{ selectedSizeGb.toFixed(2) }} GB</strong>
+        </div>
+        <ul>
+          <li><el-icon><CircleCheck /></el-icon> 只清理规则明确的缓存、日志和临时文件</li>
+          <li><el-icon><Lock /></el-icon> 不碰个人文件、聊天记录、登录状态和系统核心内容</li>
+          <li><el-icon><RefreshLeft /></el-icon> 全部进入回收站，误删时仍可恢复</li>
+        </ul>
+        <button type="button" class="quick-detail-toggle" @click="quickDetails = !quickDetails">
+          {{ quickDetails ? '收起清理明细' : `查看 ${safeItems.length} 项清理解释和位置` }}
+        </button>
+      </section>
+
       <el-dialog v-model="exclusionDialogOpen" title="忽略清单" width="620px">
         <p class="muted">这些项目不会出现在后续清理清单中。恢复后需要重新扫描。</p>
         <el-skeleton v-if="exclusionsLoading" :rows="3" animated />
@@ -342,7 +371,7 @@ async function submit() {
       </el-dialog>
 
       <GuideCallout
-        v-if="guideActive && guideStep === 'cleanup'"
+        v-if="!quickMode && guideActive && guideStep === 'cleanup'"
         :step="4"
         title="先一键选择低风险项目"
         description="这里只会勾选明确的缓存、日志和临时文件，不会删除。你仍可以逐项查看大小、位置和删除影响。"
@@ -351,7 +380,7 @@ async function submit() {
         @exit="$emit('guide-exit')"
       />
       <GuideCallout
-        v-else-if="guideActive && guideStep === 'finish'"
+        v-else-if="!quickMode && guideActive && guideStep === 'finish'"
         :step="4"
         title="新手演练完成"
         description="低风险项目已经选中。请先核对清单；只有你亲自点击底部“放入回收站”后，文件才会移动。"
@@ -360,7 +389,7 @@ async function submit() {
         @exit="$emit('guide-exit')"
       />
 
-      <div class="cleanup-tools">
+      <div v-if="!quickMode" class="cleanup-tools">
         <div class="batch-tools panel">
           <div class="batch-title">
             <strong>批量选择</strong>
@@ -415,11 +444,11 @@ async function submit() {
           :disabled="selected.length === 0 || deleting"
           @click.stop="submit"
         >
-          {{ deleting ? '正在放入回收站…' : '放入回收站' }}
+          {{ deleting ? '正在放入回收站…' : quickMode ? '一键放入回收站' : '放入回收站' }}
         </button>
       </footer>
 
-      <div class="zone-list">
+      <div v-if="!quickMode || quickDetails" class="zone-list">
         <section v-for="group in visibleGroups" :key="group.key" class="zone panel" :class="group.key">
           <div class="zone-head">
             <div>
@@ -549,6 +578,67 @@ async function submit() {
 
 .cleanup-head p {
   margin: 0;
+}
+
+.quick-confirm {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.65fr) minmax(320px, 1.35fr);
+  gap: 18px 28px;
+  margin-top: 18px;
+  padding: 20px 22px;
+  border-color: rgba(69, 240, 168, 0.4);
+  background: linear-gradient(120deg, rgba(69, 240, 168, 0.1), rgba(9, 21, 43, 0.86));
+}
+
+.quick-confirm-count {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+}
+
+.quick-confirm-count span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.quick-confirm-count strong {
+  color: var(--green-soft);
+  font-size: 24px;
+}
+
+.quick-confirm ul {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.quick-confirm li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quick-confirm li .el-icon {
+  flex-shrink: 0;
+  color: var(--green);
+}
+
+.quick-detail-toggle {
+  grid-column: 1 / -1;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--green-soft);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .scan-limit-alert {
@@ -976,6 +1066,14 @@ async function submit() {
 }
 
 @media (max-width: 760px) {
+  .quick-confirm {
+    grid-template-columns: 1fr;
+  }
+
+  .quick-detail-toggle {
+    grid-column: 1;
+  }
+
   .cleanup-tools {
     grid-template-columns: 1fr;
   }

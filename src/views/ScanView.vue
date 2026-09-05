@@ -1,11 +1,12 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import TrashVoidMascot from '../components/TrashVoidMascot.vue'
 import GuideCallout from '../components/GuideCallout.vue'
 
 const props = defineProps({
   drives: { type: Array, required: true },
   drive: { type: String, default: 'C:' },
+  quickMode: { type: Boolean, default: false },
   guideActive: { type: Boolean, default: false },
   guideStep: { type: String, default: 'drive' }
 })
@@ -20,6 +21,7 @@ const indeterminate = ref(false)
 const errorMessage = ref('')
 const activeScanId = ref(null)
 const cancelling = ref(false)
+const quickScanStarted = ref(false)
 const phases = [
   '正在扫描系统目录',
   '正在识别软件占用',
@@ -117,12 +119,21 @@ const scanUnavailable = computed(() => (
   isElectronRuntime && (!window.trashVoidAPI?.scanDrive || !selectedDrive.value)
 ))
 
+function startQuickScanWhenReady() {
+  if (!props.quickMode || quickScanStarted.value || scanning.value || scanUnavailable.value || !selectedDrive.value) return
+  quickScanStarted.value = true
+  startScan()
+}
+
+watch([selectedDrive, () => props.quickMode], startQuickScanWhenReady)
+
 onMounted(() => {
   stopScanProgress = window.trashVoidAPI?.onScanProgress?.((scanProgress) => {
     if (!scanning.value || scanProgress?.scanId !== activeScanId.value) return
     progress.value = Math.max(progress.value, Number(scanProgress.progress) || 0)
     if (scanProgress.phase) phase.value = scanProgress.phase
   })
+  startQuickScanWhenReady()
 })
 
 onBeforeUnmount(() => {
@@ -167,8 +178,10 @@ onBeforeUnmount(() => {
       />
 
       <template v-if="!scanning">
-        <h1>先选一个要检查的盘</h1>
-        <p class="muted">不选的话，就默认看 C 盘。</p>
+        <h1>{{ quickMode ? '正在准备安全清理' : '先选一个要检查的盘' }}</h1>
+        <p class="muted">
+          {{ quickMode ? '只扫描规则确认的低风险缓存，不会清理个人文件或需确认内容。' : '不选的话，就默认看 C 盘。' }}
+        </p>
 
         <div class="drive-grid">
           <button
@@ -192,7 +205,7 @@ onBeforeUnmount(() => {
             :class="{ 'guide-target': guideActive && guideStep === 'scan' }"
             @click="startScan"
           >
-            开始扫描
+            {{ quickMode ? '开始安全扫描' : '开始扫描' }}
           </el-button>
           <span class="selected-hint">当前选择：{{ selectedDrive?.letter }} {{ selectedDrive?.label }}</span>
         </div>
@@ -210,7 +223,9 @@ onBeforeUnmount(() => {
       :show-text="!indeterminate"
     />
     <div class="scan-progress-value">{{ Math.round(progress) }}%</div>
-    <p class="muted">正在扫描 {{ drive }}，进度按已完成的目录和清理清单实时更新。</p>
+    <p class="muted">
+      {{ quickMode ? `正在整理 ${drive} 中可放心清理的低风险缓存。` : `正在扫描 ${drive}，进度按已完成的目录和清理清单实时更新。` }}
+    </p>
           <el-button @click="cancelScan">取消</el-button>
         </div>
       </template>
