@@ -149,6 +149,9 @@ function formatMb(value) {
 }
 
 function appSummary(app) {
+  if (app.sizeScope === 'shortcut-directory') {
+    return '这是桌面快捷方式对应的软件；显示大小按启动程序所在文件夹的全部文件统计，需要移除时优先使用系统卸载设置。'
+  }
   if (app.source === 'downloaded-portable') {
     return '这是下载目录中需要手动打开的图形界面程序；确认不用后可以移除，但先检查同目录是否有配置或数据。'
   }
@@ -643,7 +646,7 @@ async function exportReport(format) {
 
         <template v-else-if="active === 'apps'">
           <div class="panel-title">全部软件</div>
-          <p class="panel-note">已安装软件、桌面快捷方式软件、便携软件和高置信度卸载残留统一按软件排列；安装包、后台组件和普通文件夹不计入。</p>
+          <p class="panel-note">优先列出能识别的软件；快捷方式软件的大小按启动程序所在文件夹统计。安装包、后台组件和普通文件夹不计入。</p>
           <el-skeleton v-if="loading" :rows="4" animated />
           <div v-else-if="softwareItems.length === 0" class="muted">没有找到符合当前定义的软件。</div>
           <div v-for="a in softwareItems" v-else :key="`${a.itemKind}-${a.id || a.name}`" class="row-item">
@@ -657,7 +660,9 @@ async function exportReport(format) {
             <span class="software-source-tag" :class="{ portable: a.source === 'downloaded-portable' || a.itemKind === 'leftover' }">
               {{ a.itemKind === 'leftover' ? '卸载残留' : (a.sourceLabel || '已识别软件') }}
             </span>
-            <span class="muted">{{ a.bytes != null ? formatBytes(a.bytes) : a.sizeMb != null ? formatMb(a.sizeMb) : '大小未知' }}</span>
+            <span class="muted">
+              {{ a.bytes != null ? `${a.sizePartial ? '约 ' : ''}${formatBytes(a.bytes)}${a.sizeScope === 'shortcut-directory' ? '（软件文件夹）' : ''}` : a.sizeMb != null ? formatMb(a.sizeMb) : '大小未知' }}
+            </span>
             <el-button size="small" :disabled="!(a.location || a.path)" @click="showItemLocation(a.location || a.path)">查看位置</el-button>
             <el-button v-if="a.itemKind === 'software' && a.uninstallAvailable" size="small" @click="openUninstallSettings">打开卸载设置</el-button>
             <el-button v-else-if="a.itemKind === 'leftover'" size="small" @click="removeLeftover(a)">移入回收站</el-button>

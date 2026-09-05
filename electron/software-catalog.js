@@ -31,6 +31,50 @@ function normalizeTarget(targetPath) {
   return path.win32.normalize(targetPath).toLowerCase()
 }
 
+function softwareDirectoryForShortcut(targetPath) {
+  const normalized = path.normalize(String(targetPath || ''))
+  if (!path.isAbsolute(normalized) || path.extname(normalized).toLowerCase() !== '.exe') return ''
+  return path.dirname(normalized)
+}
+
+async function measureSoftwareDirectory(root) {
+  const stack = [root]
+  let bytes = 0
+  let fileCount = 0
+  let unreadableCount = 0
+
+  while (stack.length > 0) {
+    const directory = stack.pop()
+    let entries
+    try {
+      entries = await fsp.readdir(directory, { withFileTypes: true })
+    } catch {
+      unreadableCount += 1
+      continue
+    }
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const entryPath = path.join(directory, entry.name)
+      try {
+        if (entry.isDirectory()) stack.push(entryPath)
+        else if (entry.isFile()) {
+          bytes += (await fsp.stat(entryPath)).size
+          fileCount += 1
+        }
+      } catch {
+        unreadableCount += 1
+      }
+
+      if (fileCount > 0 && fileCount % 500 === 0) {
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+    }
+  }
+
+  return { bytes, fileCount, partial: unreadableCount > 0, unreadableCount }
+}
+
 function isLikelySoftwareExecutableName(filename) {
   const name = path.basename(filename, path.extname(filename)).toLowerCase()
   if (!name || path.extname(filename).toLowerCase() !== '.exe') return false
@@ -122,6 +166,7 @@ async function listDesktopShortcutEntries() {
 async function buildDesktopSoftware() {
   const shortcuts = await listDesktopShortcutEntries()
   const software = []
+  const directoryMeasurements = new Map()
 
   for (const shortcut of shortcuts) {
     const targetPath = String(shortcut.targetPath || '')
@@ -133,9 +178,20 @@ async function buildDesktopSoftware() {
     if (!isExecutableShortcut && !isApplicationUrl && !isShellApplicationShortcut) continue
 
     let bytes = null
+    let sizePath = ''
+    let sizeFileCount = null
+    let sizePartial = false
     if (targetExists) {
       try {
-        bytes = (await fsp.stat(targetPath)).size
+        sizePath = softwareDirectoryForShortcut(targetPath)
+        const measurementKey = normalizeTarget(sizePath)
+        if (!directoryMeasurements.has(measurementKey)) {
+          directoryMeasurements.set(measurementKey, await measureSoftwareDirectory(sizePath))
+        }
+        const measurement = directoryMeasurements.get(measurementKey)
+        bytes = measurement.bytes
+        sizeFileCount = measurement.fileCount
+        sizePartial = measurement.partial
       } catch {
         continue
       }
@@ -153,6 +209,10 @@ async function buildDesktopSoftware() {
       launchTarget,
       bytes,
       sizeGb: bytes == null ? null : toGb(bytes),
+      sizePath,
+      sizeFileCount,
+      sizePartial,
+      sizeScope: targetExists ? 'shortcut-directory' : 'unknown',
       source: 'desktop-shortcut',
       sourceLabel: '桌面快捷方式',
       type: 'app',
@@ -284,5 +344,7 @@ module.exports = {
   listUserSoftware,
   isLikelySoftwareExecutableName,
   readWindowsSubsystem,
-  mergeSoftwareEntries
+  mergeSoftwareEntries,
+  softwareDirectoryForShortcut,
+  measureSoftwareDirectory
 }

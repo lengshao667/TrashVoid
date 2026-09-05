@@ -1,8 +1,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
 const {
   isLikelySoftwareExecutableName,
-  mergeSoftwareEntries
+  mergeSoftwareEntries,
+  softwareDirectoryForShortcut,
+  measureSoftwareDirectory
 } = require('./software-catalog')
 const { removeSoftwareOverlap } = require('./scanner')
 
@@ -24,6 +29,28 @@ test('Desktop shortcut definition wins when the same program is also in Download
 
   assert.equal(merged.length, 1)
   assert.equal(merged[0].source, 'desktop-shortcut')
+})
+
+test('Shortcut software size root is the executable containing directory', () => {
+  assert.equal(
+    softwareDirectoryForShortcut('D:\\Apps\\TrashVoid\\TrashVoid.exe'),
+    path.normalize('D:\\Apps\\TrashVoid')
+  )
+  assert.equal(softwareDirectoryForShortcut('D:\\Apps\\TrashVoid\\readme.txt'), '')
+})
+
+test('Shortcut software size includes every regular file below its directory', async (context) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-software-size-'))
+  context.after(() => fs.rm(root, { recursive: true, force: true }))
+  await fs.mkdir(path.join(root, 'resources'))
+  await fs.writeFile(path.join(root, 'App.exe'), Buffer.alloc(11))
+  await fs.writeFile(path.join(root, 'resources', 'app.asar'), Buffer.alloc(29))
+
+  const result = await measureSoftwareDirectory(root)
+
+  assert.equal(result.bytes, 40)
+  assert.equal(result.fileCount, 2)
+  assert.equal(result.partial, false)
 })
 
 test('Software bytes are not counted again inside the containing folder', () => {
