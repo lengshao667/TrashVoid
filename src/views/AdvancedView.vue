@@ -21,7 +21,7 @@ const features = [
   { key: 'reports', name: '报告导出', icon: 'Document', desc: '把分析结果导出成 HTML 或 CSV。' },
   { key: 'schedule', name: '定期清理', icon: 'Clock', desc: '到点自动清理，用户可选开启。' },
   { key: 'rules', name: '规则更新', icon: 'Refresh', desc: '验签、预览并回滚清理规则。' },
-  { key: 'ai', name: 'AI 解释设置', icon: 'MagicStick', desc: '让解释更懂你，也可完全离线。' }
+  { key: 'ai', name: '智能解释', icon: 'MagicStick', desc: '查看解释依据和本地隐私边界。' }
 ]
 
 const mockDuplicates = [
@@ -829,16 +829,16 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'ai'">
-          <div class="panel-title">AI 解释设置</div>
+          <div class="panel-title">智能解释与隐私</div>
           <div class="row-item">
-            <span>本地名称与路径推理</span>
+            <span>文件名、扩展名与路径识别</span>
             <el-tag type="success" effect="dark">已启用</el-tag>
           </div>
           <div class="row-item">
-            <span>联网 AI 疑难项补充</span>
-            <el-tag type="info">待配置模型</el-tag>
+            <span>清理规则来源与风险门禁</span>
+            <el-tag type="success" effect="dark">已启用</el-tag>
           </div>
-          <p class="muted">当前完全离线运行；联网 AI 只会用于本地规则无法识别的项目。</p>
+          <p class="muted">解释完全在本机生成，不会上传文件名、路径或扫描结果；无法可靠识别的内容会明确提示先查看位置，不会自动降为低风险。</p>
         </template>
       </div>
     </section>
