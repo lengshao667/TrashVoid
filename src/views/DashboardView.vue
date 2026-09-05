@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="clean-copy" aria-live="polite">
-          <h1>{{ heroTitle }}</h1>
+          <h1 :title="heroTitle">{{ heroTitle }}</h1>
           <p>{{ heroDescription }}</p>
         </div>
 
@@ -466,21 +466,38 @@ onBeforeUnmount(() => {
   opacity: 0.9;
 }
 
+.clean-copy {
+  display: flex;
+  width: 100%;
+  height: 96px;
+  min-width: 0;
+  flex: 0 0 96px;
+  flex-direction: column;
+  align-items: center;
+}
+
 .clean-copy h1 {
+  width: 100%;
   margin: 3px 0 8px;
+  overflow: hidden;
   color: #17243a;
   font-size: clamp(25px, 2.5vw, 34px);
   line-height: 1.16;
   letter-spacing: -1px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .clean-copy p {
+  display: -webkit-box;
   max-width: 520px;
-  min-height: 42px;
   margin: 0;
+  overflow: hidden;
   color: #708196;
   font-size: 13px;
   line-height: 1.65;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .compact-progress {

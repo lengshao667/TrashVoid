@@ -47,6 +47,13 @@ const propAsset = computed(() => {
         :alt="propAsset.alt"
       />
     </Transition>
+    <img
+      v-if="propAsset"
+      class="grip-hand"
+      :src="mascotImage"
+      alt=""
+      aria-hidden="true"
+    />
   </div>
 </template>
 
@@ -70,7 +77,8 @@ const propAsset = computed(() => {
 
 .trash-items-image,
 .mascot-image,
-.state-prop {
+.state-prop,
+.grip-hand {
   position: absolute;
   object-fit: contain;
   pointer-events: none;
@@ -78,11 +86,11 @@ const propAsset = computed(() => {
 }
 
 .trash-items-image {
-  inset: 0;
+  inset: -14%;
   z-index: 1;
-  width: 100%;
-  height: 100%;
-  opacity: 0.88;
+  width: 128%;
+  height: 128%;
+  opacity: 0.78;
 }
 
 .mascot-image {
@@ -91,7 +99,6 @@ const propAsset = computed(() => {
   width: 86%;
   height: 86%;
   border-radius: 42%;
-  mix-blend-mode: multiply;
   filter: drop-shadow(0 18px 28px rgba(65, 123, 180, 0.16));
 }
 
@@ -115,18 +122,30 @@ const propAsset = computed(() => {
 }
 
 .prop-bag {
-  right: 2%;
-  bottom: 3%;
-  width: 36%;
-  height: 36%;
-  transform: rotate(4deg);
+  top: 39%;
+  right: 4%;
+  width: 39%;
+  height: 39%;
+  transform: rotate(-8deg);
+  transform-origin: 50% 14%;
 }
 
 .prop-shield {
-  right: 1%;
-  bottom: 7%;
-  width: 38%;
-  height: 38%;
+  top: 34%;
+  right: -18%;
+  width: 42%;
+  height: 42%;
+  transform: rotate(-7deg);
+  transform-origin: 30% 25%;
+}
+
+.grip-hand {
+  inset: 7%;
+  z-index: 4;
+  width: 86%;
+  height: 86%;
+  border-radius: 42%;
+  clip-path: ellipse(14% 16% at 82% 38%);
 }
 
 .prop-swap-enter-active,
