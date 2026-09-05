@@ -124,6 +124,7 @@ const propAsset = computed(() => {
 .prop-bag {
   top: 39%;
   right: 4%;
+  z-index: 5;
   width: 39%;
   height: 39%;
   transform: rotate(-8deg);
