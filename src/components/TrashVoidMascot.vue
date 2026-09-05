@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import mascotImage from '../assets/trashvoid-mascot-pearl.jpg'
 import bagImage from '../assets/trashvoid-bag-state.jpg'
 import shieldImage from '../assets/trashvoid-shield-state.jpg'
@@ -12,14 +12,87 @@ const props = defineProps({
 })
 
 const visualState = computed(() => (props.eating ? 'cleaning' : props.state))
+const bagSrc = ref(bagImage)
 const propAsset = computed(() => {
   if (visualState.value === 'ready' || visualState.value === 'success') {
-    return { key: 'bag', src: bagImage, alt: '装好垃圾的袋子' }
+    return { key: 'bag', src: bagSrc.value, alt: '装好垃圾的袋子' }
   }
   if (visualState.value === 'protected') {
     return { key: 'shield', src: shieldImage, alt: '安全保护盾牌' }
   }
   return null
+})
+
+function isWhiteBackgroundPixel(data, index) {
+  const red = data[index]
+  const green = data[index + 1]
+  const blue = data[index + 2]
+  return red >= 245 && green >= 245 && blue >= 245
+    && Math.max(red, green, blue) - Math.min(red, green, blue) <= 12
+}
+
+function removeWhiteBackground(source) {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = image.naturalWidth
+      canvas.height = image.naturalHeight
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      if (!context) {
+        reject(new Error('Canvas is unavailable'))
+        return
+      }
+
+      context.drawImage(image, 0, 0)
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height)
+      const { data, width, height } = pixels
+      const visited = new Uint8Array(width * height)
+      const queue = []
+
+      const enqueue = (x, y) => {
+        const position = y * width + x
+        if (visited[position]) return
+        const pixelIndex = position * 4
+        if (!isWhiteBackgroundPixel(data, pixelIndex)) return
+        visited[position] = 1
+        queue.push(position)
+      }
+
+      for (let x = 0; x < width; x += 1) {
+        enqueue(x, 0)
+        enqueue(x, height - 1)
+      }
+      for (let y = 1; y < height - 1; y += 1) {
+        enqueue(0, y)
+        enqueue(width - 1, y)
+      }
+
+      for (let index = 0; index < queue.length; index += 1) {
+        const position = queue[index]
+        const x = position % width
+        const y = Math.floor(position / width)
+        data[position * 4 + 3] = 0
+        if (x > 0) enqueue(x - 1, y)
+        if (x < width - 1) enqueue(x + 1, y)
+        if (y > 0) enqueue(x, y - 1)
+        if (y < height - 1) enqueue(x, y + 1)
+      }
+
+      context.putImageData(pixels, 0, 0)
+      resolve(canvas.toDataURL('image/png'))
+    }
+    image.onerror = reject
+    image.src = source
+  })
+}
+
+onMounted(async () => {
+  try {
+    bagSrc.value = await removeWhiteBackground(bagImage)
+  } catch {
+    // Keep the bundled image as a safe fallback if canvas processing is unavailable.
+  }
 })
 </script>
 
@@ -117,7 +190,7 @@ const propAsset = computed(() => {
 .state-prop {
   z-index: 3;
   border-radius: 34%;
-  mix-blend-mode: multiply;
+  mix-blend-mode: normal;
   filter: drop-shadow(0 12px 20px rgba(67, 131, 190, 0.18));
 }
 
@@ -142,7 +215,7 @@ const propAsset = computed(() => {
 
 .grip-hand {
   inset: 7%;
-  z-index: 4;
+  z-index: 6;
   width: 86%;
   height: 86%;
   border-radius: 42%;
