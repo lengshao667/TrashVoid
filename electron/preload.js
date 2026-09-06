@@ -2,6 +2,12 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('trashVoidAPI', {
   platform: process.platform,
+  aiSettings: () => ipcRenderer.invoke('trashvoid:ai-settings'),
+  aiSave: input => ipcRenderer.invoke('trashvoid:ai-save', input),
+  aiPreview: target => ipcRenderer.invoke('trashvoid:ai-preview', target),
+  aiAnalyze: target => ipcRenderer.invoke('trashvoid:ai-analyze', target),
+  aiTest: () => ipcRenderer.invoke('trashvoid:ai-test'),
+  openAiSource: target => ipcRenderer.invoke('trashvoid:open-ai-source', target),
   searchLocal: (query, drive) => ipcRenderer.invoke('trashvoid:search-local', { query, drive }),
   cancelSearch: () => ipcRenderer.invoke('trashvoid:cancel-search'),
   trashSearch: id => ipcRenderer.invoke('trashvoid:trash-search', id),

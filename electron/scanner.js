@@ -14,6 +14,8 @@ const MAX_CLEANUP_ENTRIES_PER_ROOT = 500
 const MAX_CLEANUP_SCAN_MS_PER_ROOT = 3000
 const MAX_DATA_ROOT_CANDIDATES = 24
 const CAUTION_EXPLANATION_KINDS = new Set([
+  'account-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
+  'database', 'program-resource', 'virtual-disk', 'design-project',
   'partial-download',
   'installer',
   'backup-file',

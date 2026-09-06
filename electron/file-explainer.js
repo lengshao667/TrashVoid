@@ -275,6 +275,7 @@ function summaryLead(explanation) {
 function buildPlainSummary(explanation = {}, risk = 'caution') {
   const lead = summaryLead(explanation)
   const kind = explanation.kind || 'unknown'
+  if (explanation.source === 'context-rule') return `${lead}，${explanation.result}`
 
   if (risk === 'forbidden') {
     return `${lead}，不建议删除，否则可能影响系统或软件正常运行。`
@@ -352,4 +353,5 @@ function buildPlainSummary(explanation = {}, risk = 'caution') {
   return `${lead}，不建议直接删除，先确认它是否还需要。`
 }
 
-module.exports = { explainFile, buildPlainSummary }
+const { enrichExplanation } = require('./file-context')
+module.exports = { explainFile: input => enrichExplanation(input, explainFile(input)), buildPlainSummary }

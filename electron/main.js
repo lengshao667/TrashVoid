@@ -35,6 +35,22 @@ const {
 } = require('./exclusion-manager')
 
 const activeScans = new Map()
+const { createAiService } = require('./ai-explainer')
+const { publicFeatures } = require('./file-context')
+let aiService
+function getAiService() {
+  return aiService ||= createAiService({ directory: app.getPath('userData'), encryption: require('electron').safeStorage })
+}
+ipcMain.handle('trashvoid:ai-settings', () => getAiService().settings())
+ipcMain.handle('trashvoid:ai-save', (_event, input) => getAiService().save(input))
+ipcMain.handle('trashvoid:ai-preview', (_event, target) => publicFeatures(String(target || '')))
+ipcMain.handle('trashvoid:ai-analyze', (_event, target) => getAiService().analyze(String(target || '')))
+ipcMain.handle('trashvoid:ai-test', () => getAiService().analyze('', true))
+ipcMain.handle('trashvoid:open-ai-source', (_event, target) => {
+  const url = new URL(target)
+  if (url.protocol !== 'https:') throw new Error('无效的来源链接')
+  return shell.openExternal(url.href)
+})
 const { searchLocal, validateSearchDeletion } = require('./local-search')
 const searches = new Map()
 ipcMain.handle('trashvoid:search-local', async (event, { query, drive }) => {

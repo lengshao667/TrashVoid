@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import AiExplainButton from '../components/AiExplainButton.vue'
 defineProps({ drives: { type: Array, default: () => [] } })
 defineEmits(['back'])
 const api = window.trashVoidAPI
@@ -65,6 +66,7 @@ async function locate(item) {
     <p v-if="result?.partial" class="notice">仅展示部分结果：搜索已停止、达到 2 分钟 / 2000 项上限，或有 {{ result.unreadable }} 个位置无法读取。可缩小磁盘范围或输入更具体的名称。</p>
     <div class="filters"><el-select v-model="kind" @change="page = 1" aria-label="结果类型"><el-option label="全部结果" value=""/><el-option label="软件" value="software"/><el-option label="文件" value="file"/></el-select><el-button @click="ascending = !ascending; page = 1">大小：{{ ascending ? '从小到大' : '从大到小' }}</el-button></div>
     <article v-for="item in visible" :key="item.id">
+      <AiExplainButton :path="item.path" />
       <div class="details"><strong>{{ item.name }}</strong><span class="size">{{ item.sizePartial ? '约 ' : '' }}{{ size(item.bytes) }} · {{ item.kind === 'software' ? '软件' : '文件' }}</span><div class="path">{{ item.path }}</div><p>{{ item.plainSummary || item.what || '暂时无法确认用途，建议先打开位置查看。' }}</p></div>
       <div class="actions"><el-button @click="locate(item)">打开位置</el-button><el-button v-if="item.kind === 'software'" @click="api.openUninstallSettings()">卸载软件</el-button><el-button v-else type="danger" plain :disabled="!item.canDelete || !!deleting" :loading="deleting === item.id" @click="remove(item)">{{ item.canDelete ? '移入回收站' : '已保护' }}</el-button></div>
     </article>

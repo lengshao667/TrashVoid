@@ -1,4 +1,5 @@
 <script setup>
+import AiExplainButton from '../components/AiExplainButton.vue'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import GuideCallout from '../components/GuideCallout.vue'
@@ -383,6 +384,7 @@ async function submit() {
         <template v-if="explanationItem">
           <h3 class="explanation-dialog-title">{{ explanationItem.name }}</h3>
           <p class="explanation-dialog-copy">{{ plainSummaryFor(explanationItem) }}</p>
+          <AiExplainButton :path="explanationItem.path" />
           <div class="explanation-dialog-path">{{ explanationItem.path }}</div>
           <details v-if="explanationItem.ruleLabel || explanationItem.explanationEvidence?.length" class="explanation-dialog-evidence">
             <summary>查看判断依据</summary>

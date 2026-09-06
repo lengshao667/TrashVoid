@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import AiSettings from '../components/AiSettings.vue'
+import AiExplainButton from '../components/AiExplainButton.vue'
 
 defineEmits(['back'])
 
@@ -625,6 +627,7 @@ async function exportReport(format) {
               </el-button>
             </div>
             <p class="advanced-summary">{{ d.plainSummary }}</p>
+            <AiExplainButton :path="d.files?.[0] || d.path" />
             <el-radio-group
               v-if="expandedDuplicateIds.includes(d.id)"
               v-model="duplicateKeepPaths[d.id]"
@@ -700,6 +703,7 @@ async function exportReport(format) {
                 <strong>{{ f.name }}</strong>
                 <span class="item-path">{{ f.path }}</span>
                 <p class="advanced-summary">{{ f.plainSummary }}</p>
+                <AiExplainButton :path="f.path" />
               </div>
               <span class="tone-caution">{{ formatBytes(f.bytes) }}</span>
               <el-button size="small" @click="showItemLocation(f.path)">查找位置</el-button>
@@ -891,6 +895,7 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'ai'">
+          <AiSettings />
           <div class="panel-title">智能解释与隐私</div>
           <div class="row-item">
             <span>文件名、扩展名与路径识别</span>
@@ -900,7 +905,7 @@ async function exportReport(format) {
             <span>清理规则来源与风险门禁</span>
             <el-tag type="success" effect="dark">已启用</el-tag>
           </div>
-          <p class="muted">解释完全在本机生成，不会上传文件名、路径或扫描结果；无法可靠识别的内容会明确提示先查看位置，不会自动降为低风险。</p>
+          <p class="muted">默认解释在本机生成；可按需点击 AI 进一步识别，发送前会展示脱敏特征。</p>
         </template>
       </div>
     </section>
