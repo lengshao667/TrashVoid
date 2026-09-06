@@ -163,13 +163,14 @@ async function listDesktopShortcutEntries() {
   }
 }
 
-async function buildDesktopSoftware() {
+async function buildDesktopSoftware(drive) {
   const shortcuts = await listDesktopShortcutEntries()
   const software = []
   const directoryMeasurements = new Map()
 
   for (const shortcut of shortcuts) {
     const targetPath = String(shortcut.targetPath || '')
+    if (drive && String(targetPath || shortcut.shortcutPath || '').slice(0, 2).toUpperCase() !== String(drive).slice(0, 2).toUpperCase()) continue
     const launchTarget = String(shortcut.launchTarget || '')
     const isExecutableShortcut = path.extname(targetPath).toLowerCase() === '.exe'
     const targetExists = isExecutableShortcut && fs.existsSync(targetPath)
@@ -249,10 +250,11 @@ function findDownloadRoots() {
   return [...roots]
 }
 
-async function listPortableExecutablePaths() {
+async function listPortableExecutablePaths(drive) {
   const executablePaths = []
 
   for (const root of findDownloadRoots()) {
+    if (drive && root.slice(0, 2).toUpperCase() !== String(drive).slice(0, 2).toUpperCase()) continue
     const queue = [{ directory: root, depth: 0 }]
     let queueIndex = 0
     while (queueIndex < queue.length && executablePaths.length < MAX_PORTABLE_EXECUTABLES) {
@@ -282,8 +284,8 @@ async function listPortableExecutablePaths() {
   return executablePaths
 }
 
-async function buildPortableSoftware() {
-  const executablePaths = await listPortableExecutablePaths()
+async function buildPortableSoftware(drive) {
+  const executablePaths = await listPortableExecutablePaths(drive)
   const software = []
 
   for (const executablePath of executablePaths) {
@@ -332,8 +334,9 @@ function mergeSoftwareEntries(desktopSoftware, portableSoftware) {
 }
 
 async function listUserSoftware({ drive } = {}) {
-  const desktopSoftware = await buildDesktopSoftware()
-  const portableSoftware = await buildPortableSoftware()
+  const [desktopSoftware, portableSoftware] = await Promise.all([
+    buildDesktopSoftware(drive), buildPortableSoftware(drive)
+  ])
   const software = mergeSoftwareEntries(desktopSoftware, portableSoftware)
   if (!drive) return software
   const normalizedDrive = String(drive).slice(0, 2).toUpperCase()

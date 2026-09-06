@@ -455,7 +455,9 @@ async function createCandidates(driveLetter) {
     type: 'folder', what: '系统运行需要的核心目录。', result: '系统目录只读，不能直接删除。'
   })
 
-  const software = await listUserSoftware({ drive: driveLetter })
+  const [software, ruleBuild] = await Promise.all([
+    listUserSoftware({ drive: driveLetter }), loadRuleCandidatesFailClosed(driveLetter)
+  ])
   for (const item of software) {
     add({
       id: item.id,
@@ -486,7 +488,6 @@ async function createCandidates(driveLetter) {
     })
   }
 
-  const ruleBuild = await loadRuleCandidatesFailClosed(driveLetter)
   cleanupRuleAudit = ruleBuild.audit
   cleanupRuleError = ruleBuild.error
   for (const candidate of ruleBuild.candidates) add(candidate)

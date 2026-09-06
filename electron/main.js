@@ -178,21 +178,6 @@ const scanManifests = new Map()
   }
 
   async function trashItem(targetPath) {
-    if (process.platform === 'win32') {
-      try {
-        await recycleWithWindowsFallback(targetPath)
-        return
-      } catch (fallbackError) {
-        try {
-          await shell.trashItem(targetPath)
-          return
-        } catch (primaryError) {
-          primaryError.cause = fallbackError
-          throw primaryError
-        }
-      }
-    }
-
     try {
       await shell.trashItem(targetPath)
       return
