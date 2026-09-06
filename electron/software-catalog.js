@@ -163,7 +163,7 @@ async function listDesktopShortcutEntries() {
   }
 }
 
-async function buildDesktopSoftware(drive) {
+async function buildDesktopSoftware(drive, measureDirectories = true) {
   const shortcuts = await listDesktopShortcutEntries()
   const software = []
   const directoryMeasurements = new Map()
@@ -182,7 +182,8 @@ async function buildDesktopSoftware(drive) {
     let sizePath = ''
     let sizeFileCount = null
     let sizePartial = false
-    if (targetExists) {
+    let sizeScope = ''
+    if (targetExists && measureDirectories) {
       try {
         sizePath = softwareDirectoryForShortcut(targetPath)
         const measurementKey = normalizeTarget(sizePath)
@@ -193,6 +194,14 @@ async function buildDesktopSoftware(drive) {
         bytes = measurement.bytes
         sizeFileCount = measurement.fileCount
         sizePartial = measurement.partial
+      } catch {
+        continue
+      }
+    } else if (targetExists) {
+      try {
+        bytes = (await fsp.stat(targetPath)).size
+        sizeFileCount = 1
+        sizeScope = 'executable'
       } catch {
         continue
       }
@@ -213,7 +222,7 @@ async function buildDesktopSoftware(drive) {
       sizePath,
       sizeFileCount,
       sizePartial,
-      sizeScope: targetExists ? 'shortcut-directory' : 'unknown',
+      sizeScope: targetExists ? (sizeScope || 'shortcut-directory') : 'unknown',
       source: 'desktop-shortcut',
       sourceLabel: '桌面快捷方式',
       type: 'app',
@@ -333,9 +342,9 @@ function mergeSoftwareEntries(desktopSoftware, portableSoftware) {
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
 }
 
-async function listUserSoftware({ drive } = {}) {
+async function listUserSoftware({ drive, measureDirectories = true } = {}) {
   const [desktopSoftware, portableSoftware] = await Promise.all([
-    buildDesktopSoftware(drive), buildPortableSoftware(drive)
+    buildDesktopSoftware(drive, measureDirectories), buildPortableSoftware(drive)
   ])
   const software = mergeSoftwareEntries(desktopSoftware, portableSoftware)
   if (!drive) return software
