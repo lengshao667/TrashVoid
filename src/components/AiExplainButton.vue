@@ -11,9 +11,10 @@ async function explain() {
   busy.value = true
   try {
     const config = await api.aiSettings()
-    if (!config.enabled || !config.hasKey) return ElMessage.info('请在设置 → 智能解释中填写并启用百炼 API')
+    if (!config.enabled) return ElMessage.info('请在设置 → 智能解释中配置并启用 API')
     const features = await api.aiPreview(props.path)
-    await ElMessageBox.confirm(`将发送给通义千问：软件「${features.software}」、格式「${features.extension}」、类别「${features.category}」。可能消耗 API 额度，是否继续？`, '联网识别', { confirmButtonText: '联网分析', cancelButtonText: '取消' })
+    const service = config.provider === 'compatible' ? config.baseUrl : '阿里云百炼'
+    await ElMessageBox.confirm(`将发送给 ${service}：软件「${features.software}」、格式「${features.extension}」、类别「${features.category}」。可能消耗 API 额度，是否继续？`, 'AI 分析', { confirmButtonText: '开始分析', cancelButtonText: '取消' })
     result.value = await api.aiAnalyze(props.path)
     opened.value = true
   } catch (e) { if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '识别失败') }

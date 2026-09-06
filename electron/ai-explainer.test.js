@@ -3,9 +3,29 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { createAiService } = require('./ai-explainer')
+const { createAiService, endpoint } = require('./ai-explainer')
 const { publicFeatures } = require('./file-context')
 const { explainFile, buildPlainSummary } = require('./file-explainer')
+test('Compatible endpoints and requests work without sending vendor search parameters', async t => {
+  assert.equal(endpoint({ provider: 'compatible', baseUrl: 'https://api.deepseek.com' }).href, 'https://api.deepseek.com/chat/completions')
+  assert.equal(endpoint({ provider: 'compatible', baseUrl: 'https://example.com/v1/chat/completions' }).pathname, '/v1/chat/completions')
+  assert.throws(() => endpoint({ provider: 'compatible', baseUrl: 'http://example.com/v1' }))
+  assert.equal(endpoint({ provider: 'compatible', baseUrl: 'http://127.0.0.1:11434/v1' }).protocol, 'http:')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-compatible-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const service = createAiService({ directory, encryption: { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() }, request: async (_config, key, body) => {
+    assert.equal(key, 'secret')
+    assert.ok(Array.isArray(body.messages))
+    assert.equal(body.parameters, undefined)
+    assert.equal(body.model, 'vendor/model:latest')
+    return { choices: [{ message: { content: '文件用途解释' } }] }
+  } })
+  const config = { enabled: true, provider: 'compatible', baseUrl: 'https://example.com/v1', model: 'vendor/model:latest', key: 'secret' }
+  await service.save(config)
+  assert.equal((await service.analyze('C:\\file.db')).grounded, false)
+  await assert.rejects(service.save({ ...config, baseUrl: 'https://another.example/v1', key: '' }))
+  assert.equal((await service.settings()).baseUrl, 'https://example.com/v1/chat/completions')
+})
 test('Context distinguishes protected data from misleading cache names', () => {
   for (const [target, kind] of [
     ['C:\\Games\\Hogwarts Legacy\\SaveGames\\shadercache.sav', 'game-save'],
