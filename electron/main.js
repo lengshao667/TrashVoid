@@ -339,6 +339,18 @@ ipcMain.handle('trashvoid:show-item-in-folder', (_event, targetPath) => {
   return true
 })
 ipcMain.handle('trashvoid:open-uninstall-settings', () => shell.openExternal('ms-settings:appsfeatures'))
+ipcMain.handle('trashvoid:open-recycle-bin', async () => {
+  if (process.platform === 'win32') {
+    try {
+      await execFileAsync('explorer.exe', ['shell:RecycleBinFolder'], { windowsHide: true })
+      return true
+    } catch {
+      // Fall through to Electron's external opener.
+    }
+  }
+  const error = await shell.openExternal('shell:RecycleBinFolder')
+  return !error
+})
 ipcMain.handle('trashvoid:scan-drive', async (event, drive, scanId) => {
   const controller = new AbortController()
   if (scanId) activeScans.set(scanId, controller)

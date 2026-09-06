@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, shell } = require('electron')
+const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('trashVoidAPI', {
   platform: process.platform,
@@ -56,5 +56,5 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     ipcRenderer.on('trashvoid:cleanup-progress', listener)
     return () => ipcRenderer.removeListener('trashvoid:cleanup-progress', listener)
   },
-  openRecycleBin: () => shell.openPath('shell:RecycleBinFolder')
+  openRecycleBin: () => ipcRenderer.invoke('trashvoid:open-recycle-bin')
 })
