@@ -2,6 +2,14 @@ const { contextBridge, ipcRenderer, shell } = require('electron')
 
 contextBridge.exposeInMainWorld('trashVoidAPI', {
   platform: process.platform,
+  searchLocal: (query, drive) => ipcRenderer.invoke('trashvoid:search-local', { query, drive }),
+  cancelSearch: () => ipcRenderer.invoke('trashvoid:cancel-search'),
+  trashSearch: id => ipcRenderer.invoke('trashvoid:trash-search', id),
+  onSearchProgress: callback => {
+    const listener = (_event, value) => callback(value)
+    ipcRenderer.on('trashvoid:search-progress', listener)
+    return () => ipcRenderer.removeListener('trashvoid:search-progress', listener)
+  },
   listDrives: () => ipcRenderer.invoke('trashvoid:list-drives'),
   findLargeFiles: (drive) => ipcRenderer.invoke('trashvoid:find-large-files', drive),
   findDuplicates: (drive) => ipcRenderer.invoke('trashvoid:find-duplicates', drive),

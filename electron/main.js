@@ -35,6 +35,29 @@ const {
 } = require('./exclusion-manager')
 
 const activeScans = new Map()
+const { searchLocal, validateSearchDeletion } = require('./local-search')
+const searches = new Map()
+ipcMain.handle('trashvoid:search-local', async (event, { query, drive }) => {
+  searches.get(event.sender.id)?.controller.abort()
+  const session = { controller: new AbortController(), items: [], expires: Date.now() + 1800000 }
+  searches.set(event.sender.id, session)
+  const roots = listDrives().filter(d => !drive || d.letter === drive).map(d => `${d.letter}\\`)
+  const result = await searchLocal(roots, query, session.controller.signal, value => {
+    if (!event.sender.isDestroyed()) event.sender.send('trashvoid:search-progress', value)
+  })
+  session.items = result.items
+  return result
+})
+ipcMain.handle('trashvoid:cancel-search', event => searches.get(event.sender.id)?.controller.abort())
+ipcMain.handle('trashvoid:trash-search', async (event, id) => {
+  const session = searches.get(event.sender.id)
+  if (!session || session.expires < Date.now()) throw new Error('搜索结果已过期，请重新搜索')
+  const item = session.items.find(item => item.id === id)
+  const target = await validateSearchDeletion(item, await listCleanupExclusions(app.getPath('userData')))
+  await shell.trashItem(target)
+  session.items = session.items.filter(item => item.id !== id)
+  return { success: true }
+})
 const scanManifests = new Map()
   const duplicateManifests = new Map()
   const leftoverManifests = new Map()

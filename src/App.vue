@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import DashboardView from './views/DashboardView.vue'
+import SearchView from './views/SearchView.vue'
 import CleanupView from './views/CleanupView.vue'
 import ResultView from './views/ResultView.vue'
 import AdvancedView from './views/AdvancedView.vue'
@@ -75,6 +76,7 @@ function openCleanup(mode = 'quick') {
 }
 
 function openFeature(feature) {
+  if (feature === 'search') { view.value = 'search'; return }
   selectedFeature.value = {
     space: 'duplicates',
     software: 'apps',
@@ -120,6 +122,7 @@ function goHome() {
 
 <template>
   <div class="app-shell">
+    <SearchView v-if="view === 'search'" :drives="drives" @back="goHome" />
     <DashboardView
       v-if="view === 'dashboard'"
       :drives="drives"

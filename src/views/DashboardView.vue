@@ -226,6 +226,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="header-actions">
+        <button class="header-button" type="button" @click="$emit('feature', 'search')">搜索软件 / 文件</button>
         <label class="drive-picker">
           <span>检查磁盘</span>
           <select :value="drive" :disabled="scanning" @change="$emit('update:drive', $event.target.value)">
