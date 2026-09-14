@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+release-*/
+.vite/
+*.log
+.trashvoid-private/
+build/trashvoid.ico

@@ -1,0 +1,46 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { scanCapacity } = require('./capacity-scanner')
+async function fixture(t) {
+  const root = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'capacity-test-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  return root
+}
+test('Complete capacity scan includes more than 24 roots and all nested files', async t => {
+  const root = await fixture(t)
+  for (let i = 0; i < 31; i++) {
+    const folder = path.join(root, `folder-${i}`, 'nested')
+    await fs.mkdir(folder, { recursive: true })
+    await fs.writeFile(path.join(folder, 'data.bin'), Buffer.alloc(i + 1))
+  }
+  await fs.writeFile(path.join(root, 'root.bin'), Buffer.alloc(7))
+  const result = await scanCapacity(root)
+  assert.equal(result.bytes, 31 * 32 / 2 + 7)
+  assert.equal(result.files, 32)
+  assert.equal(result.roots.length, 32)
+  assert.equal(result.roots.reduce((sum, item) => sum + item.bytes, 0), result.bytes)
+  assert.equal(result.roots[0].children[0].bytes, 31)
+  assert.equal(result.partial, false)
+})
+test('Hardlinks are counted once and directory links cannot duplicate or escape the scan', async t => {
+  const root = await fixture(t)
+  await fs.writeFile(path.join(root, 'one.bin'), Buffer.alloc(123))
+  await fs.link(path.join(root, 'one.bin'), path.join(root, 'two.bin'))
+  await fs.symlink(root, path.join(root, 'loop'), 'junction')
+  const result = await scanCapacity(root)
+  assert.equal(result.bytes, 123)
+  assert.equal(result.duplicateLinks, 1)
+  assert.equal(result.linksSkipped, 1)
+  assert.equal(result.files, 2)
+})
+test('Stopping a capacity scan reports cancellation instead of claiming completion', async t => {
+  const root = await fixture(t)
+  await fs.writeFile(path.join(root, 'one.bin'), Buffer.alloc(2))
+  const controller = new AbortController()
+  const result = await scanCapacity(root, { signal: controller.signal, onProgress: () => controller.abort() })
+  assert.equal(result.cancelled, true)
+  assert.equal(result.partial, true)
+  assert.equal((await fs.stat(path.join(root, 'one.bin'))).size, 2)
+})

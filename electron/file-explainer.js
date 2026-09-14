@@ -1,0 +1,357 @@
+const path = require('node:path')
+
+const winPath = path.win32
+
+function createExplanation({ kind, what, result, source = 'local-rule', confidence, evidence }) {
+  return {
+    kind,
+    what,
+    result,
+    source,
+    confidence: Number(confidence.toFixed(2)),
+    evidence: [...new Set(evidence.filter(Boolean))]
+  }
+}
+
+function browserNameFor(targetPath) {
+  if (targetPath.includes('\\google\\chrome\\')) return 'Chrome'
+  if (targetPath.includes('\\microsoft\\edge\\')) return 'Edge'
+  if (targetPath.includes('\\mozilla\\firefox\\') || targetPath.includes('\\firefox\\profiles\\')) return 'Firefox'
+  return '浏览器'
+}
+
+function explainFile({ name, path: targetPath, type, parentWhat, parentResult } = {}) {
+  const resolvedName = String(name || winPath.basename(String(targetPath || '')) || '未知文件')
+  const lowerName = resolvedName.toLowerCase()
+  const lowerPath = winPath.normalize(String(targetPath || resolvedName)).toLowerCase()
+  const extension = winPath.extname(lowerName)
+  const extensionEvidence = extension ? `扩展名为 ${extension}` : ''
+  const inTempDirectory = /\\(temp|tmp)(\\|$)/i.test(lowerPath)
+  const hasNameToken = (pattern) => pattern.test(lowerName)
+
+  if (lowerPath.includes('\\windows\\softwaredistribution\\download')) {
+    return createExplanation({
+      kind: 'windows-update-cache',
+      what: 'Windows 更新下载缓存，用于暂存系统更新安装文件。',
+      result: '删除后 Windows 可能在下次更新时重新下载；是否可清理由安全规则决定。',
+      confidence: 0.99,
+      evidence: ['位于 Windows SoftwareDistribution\\Download 目录', extensionEvidence]
+    })
+  }
+
+  if (['.crdownload', '.part', '.partial', '.download'].includes(extension)) {
+    return createExplanation({
+      kind: 'partial-download',
+      what: '尚未完成的下载文件。',
+      result: '如果下载仍在进行，删除会中断下载；否则通常只是未完成的残留。',
+      confidence: 0.97,
+      evidence: [extensionEvidence]
+    })
+  }
+
+  if (extension === '.dmp' || lowerPath.includes('\\crashdumps\\') || hasNameToken(/(^|[._ -])(crash|dump)([._ -]|$)/i)) {
+    return createExplanation({
+      kind: 'crash-dump',
+      what: '程序或系统崩溃时生成的内存转储，用于排查故障。',
+      result: '删除会失去这次崩溃的诊断信息，但不会修复或损坏原程序。',
+      confidence: extension === '.dmp' || lowerPath.includes('\\crashdumps\\') ? 0.97 : 0.78,
+      evidence: [extensionEvidence, lowerPath.includes('\\crashdumps\\') ? '路径包含 CrashDumps' : '文件名包含 crash 或 dump']
+    })
+  }
+
+  if (extension === '.etl') {
+    return createExplanation({
+      kind: 'trace-log',
+      what: 'Windows 或软件生成的事件跟踪日志，用于性能和故障诊断。',
+      result: '删除会失去历史诊断记录；是否可清理由所在位置和安全规则决定。',
+      confidence: 0.96,
+      evidence: [extensionEvidence]
+    })
+  }
+
+  if (extension === '.log' || hasNameToken(/(^|[._ -])logs?([._ -]|$)/i)) {
+    return createExplanation({
+      kind: 'log-file',
+      what: '软件运行日志，记录启动、错误或操作过程。',
+      result: '删除会失去历史记录，软件之后通常会继续生成新日志。',
+      confidence: extension === '.log' ? 0.94 : 0.74,
+      evidence: [extensionEvidence, extension !== '.log' ? '文件名包含 log' : '']
+    })
+  }
+
+  if (/shader.?cache|ushaderprecache|shaderprecache/i.test(lowerPath)) {
+    return createExplanation({
+      kind: 'shader-cache',
+      what: '游戏或图形程序生成的着色器缓存，用于减少画面编译等待。',
+      result: '删除后通常会重新生成，首次启动游戏或进入场景时可能出现短暂卡顿。',
+      confidence: 0.96,
+      evidence: ['名称或路径包含 shader cache']
+    })
+  }
+
+  const browserName = browserNameFor(lowerPath)
+  const inBrowserDirectory = browserName !== '浏览器'
+  if (inBrowserDirectory && /\\(gpu.?cache)(\\|$)/i.test(lowerPath)) {
+    return createExplanation({
+      kind: 'browser-gpu-cache',
+      what: `${browserName} 的图形渲染缓存，用于加快网页图形内容显示。`,
+      result: '删除后浏览器会按需重新生成，首次打开部分网页可能稍慢。',
+      confidence: 0.98,
+      evidence: [`路径属于 ${browserName}`, '目录名为 GPUCache']
+    })
+  }
+
+  if (inBrowserDirectory && /\\code cache(\\|$)/i.test(lowerPath)) {
+    return createExplanation({
+      kind: 'browser-code-cache',
+      what: `${browserName} 保存的网页脚本编译缓存，用于加快网页运行。`,
+      result: '删除后浏览器会按需重新生成，首次加载网页脚本可能稍慢。',
+      confidence: 0.98,
+      evidence: [`路径属于 ${browserName}`, '目录名为 Code Cache']
+    })
+  }
+
+  if (inBrowserDirectory && (/\\cache(\\|$)/i.test(lowerPath) || /\\cache2(\\|$)/i.test(lowerPath))) {
+    return createExplanation({
+      kind: 'browser-cache',
+      what: `${browserName} 保存的网页临时缓存，用于加快网页再次打开。`,
+      result: '删除后浏览器会重新下载需要的内容，登录信息和收藏夹通常不受影响。',
+      confidence: 0.97,
+      evidence: [`路径属于 ${browserName}`, '路径位于浏览器缓存目录']
+    })
+  }
+
+  if (/thumb(cache|nail)|thumbnail/i.test(lowerPath)) {
+    return createExplanation({
+      kind: 'thumbnail-cache',
+      what: '图片或视频的缩略图缓存，用于快速显示预览。',
+      result: '删除后系统或软件会按需重新生成，首次浏览文件夹时可能稍慢。',
+      confidence: 0.93,
+      evidence: ['名称或路径包含 thumb 或 thumbnail', extensionEvidence]
+    })
+  }
+
+  if (extension === '.msu' || (hasNameToken(/(^|[._ -])(update|patch|upgrade)([._ -]|$)/i) && ['.exe', '.msi', '.cab', '.zip', '.tmp'].includes(extension))) {
+    return createExplanation({
+      kind: 'update-package',
+      what: '软件或系统的更新安装文件。',
+      result: '删除后再次更新时可能需要重新下载；已安装的更新通常不会因此卸载。',
+      confidence: extension === '.msu' ? 0.96 : 0.82,
+      evidence: [extensionEvidence, extension !== '.msu' ? '文件名包含 update、patch 或 upgrade' : '']
+    })
+  }
+
+  const installerExtension = ['.msi', '.msix', '.appx', '.appxbundle'].includes(extension)
+  const installerName = hasNameToken(/(^|[._ -])(setup|installer|install)([._ -]|$)/i)
+  if (installerExtension || (extension === '.exe' && installerName)) {
+    return createExplanation({
+      kind: 'installer',
+      what: '软件安装程序，用于安装、修复或升级软件。',
+      result: '删除后无法再用这个安装包安装软件，需要时可能要重新下载。',
+      confidence: installerExtension ? 0.96 : 0.88,
+      evidence: [extensionEvidence, installerName ? '文件名包含 setup、installer 或 install' : '']
+    })
+  }
+
+  if (['.bak', '.old'].includes(extension) || hasNameToken(/(^|[._ -])(backup|bak)([._ -]|$)/i)) {
+    return createExplanation({
+      kind: 'backup-file',
+      what: '软件或用户保存的备份、旧版本文件。',
+      result: '删除后将失去用于恢复旧版本的副本，建议先确认原文件正常。',
+      confidence: ['.bak', '.old'].includes(extension) ? 0.9 : 0.72,
+      evidence: [extensionEvidence, !['.bak', '.old'].includes(extension) ? '文件名包含 backup 或 bak' : '']
+    })
+  }
+
+  if (['.tmp', '.temp'].includes(extension) || lowerName.startsWith('~')) {
+    return createExplanation({
+      kind: 'temporary-file',
+      what: '软件工作过程中生成的临时文件。',
+      result: '关闭相关软件后通常不再需要；正在使用的文件可能无法处理。',
+      confidence: inTempDirectory ? 0.9 : 0.76,
+      evidence: [extensionEvidence || '文件名以 ~ 开头', inTempDirectory ? '位于临时目录' : '']
+    })
+  }
+
+  if (/\\cache(d)?(\\|$)/i.test(lowerPath) || hasNameToken(/(^|[._ -])cache([._ -]|$)/i)) {
+    return createExplanation({
+      kind: 'application-cache',
+      what: '软件缓存数据，用于减少重复加载或计算。',
+      result: '许多缓存可以重新生成，但是否可清理由所在位置和安全规则决定。',
+      confidence: /\\cache(d)?(\\|$)/i.test(lowerPath) ? 0.83 : 0.67,
+      evidence: ['名称或路径包含 cache', extensionEvidence]
+    })
+  }
+
+  if (['.zip', '.7z', '.rar', '.tar', '.gz'].includes(extension)) {
+    return createExplanation({
+      kind: 'archive',
+      what: '压缩归档文件，可能包含安装文件、备份或用户资料。',
+      result: '删除会丢失压缩包中的内容；如果已经解压且确认无用，再考虑处理。',
+      confidence: 0.94,
+      evidence: [extensionEvidence]
+    })
+  }
+
+  if (['.iso', '.img', '.vhd', '.vhdx'].includes(extension)) {
+    return createExplanation({
+      kind: 'disk-image',
+      what: '光盘或磁盘镜像文件，常用于安装系统、软件或保存完整磁盘内容。',
+      result: '删除后将无法继续挂载或使用该镜像，需要时可能要重新下载或制作。',
+      confidence: 0.95,
+      evidence: [extensionEvidence]
+    })
+  }
+
+  if (['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md'].includes(extension)) {
+    return createExplanation({
+      kind: 'document',
+      what: '用户文档或文本资料。',
+      result: '删除会丢失其中的资料，请确认已不需要或已有备份。',
+      confidence: 0.92,
+      evidence: [extensionEvidence]
+    })
+  }
+
+  if (['.jpg', '.jpeg', '.png', '.gif', '.webp', '.mp4', '.mkv', '.avi', '.mov', '.mp3', '.wav', '.flac'].includes(extension)) {
+    return createExplanation({
+      kind: 'media-file',
+      what: '图片、视频或音频媒体文件。',
+      result: '删除会丢失媒体内容，请先预览并确认是否已经备份。',
+      confidence: 0.94,
+      evidence: [extensionEvidence]
+    })
+  }
+
+  if (extension === '.exe') {
+    return createExplanation({
+      kind: 'executable',
+      what: 'Windows 可执行程序，可能是软件本体、工具或安装程序。',
+      result: '直接删除可能导致相关软件无法运行；应先确认所属软件和所在位置。',
+      confidence: 0.8,
+      evidence: [extensionEvidence]
+    })
+  }
+
+  if (inTempDirectory) {
+    return createExplanation({
+      kind: 'temporary-directory-item',
+      what: '位于临时目录中的软件工作数据，具体来源无法仅凭名称确认。',
+      result: '通常由软件临时生成，但仍应以危险等级和文件是否正在使用为准。',
+      source: 'directory-rule',
+      confidence: 0.62,
+      evidence: ['位于 Temp 或 tmp 临时目录', extensionEvidence]
+    })
+  }
+
+  if (parentWhat) {
+    return createExplanation({
+      kind: type === 'folder' ? 'known-directory' : 'parent-context',
+      what: parentWhat,
+      result: parentResult || '请结合所在位置和危险等级判断是否处理。',
+      source: 'directory-rule',
+      confidence: 0.56,
+      evidence: ['根据所在目录的扫描规则判断']
+    })
+  }
+
+  return createExplanation({
+    kind: 'unknown',
+    what: '暂时无法仅根据文件名确认具体用途。',
+    result: '不要仅凭名称删除；请先查看所在位置或所属软件。',
+    source: 'unknown',
+    confidence: 0.2,
+    evidence: [extensionEvidence]
+  })
+}
+
+function summaryLead(explanation) {
+  const what = String(explanation?.what || '一个暂时无法确认来源的文件')
+    .trim()
+    .replace(/[。；;，,\s]+$/u, '')
+  return what.startsWith('这是') ? what : `这是${what}`
+}
+
+function buildPlainSummary(explanation = {}, risk = 'caution') {
+  const lead = summaryLead(explanation)
+  const kind = explanation.kind || 'unknown'
+
+  if (risk === 'forbidden') {
+    return `${lead}，不建议删除，否则可能影响系统或软件正常运行。`
+  }
+  if (explanation.source === 'context-rule') return `${lead}，${explanation.result}`
+
+  if (kind === 'partial-download') {
+    return `${lead}，如果不打算继续下载，建议删除；下载还在进行就不要删。`
+  }
+
+  if (['crash-dump', 'trace-log', 'log-file'].includes(kind)) {
+    return `${lead}，如果不需要用它排查问题，建议删除。`
+  }
+
+  if (['windows-update-cache', 'update-package'].includes(kind)) {
+    return `${lead}，更新完成后建议删除，需要时会重新下载。`
+  }
+
+  if (kind === 'installer') {
+    return `${lead}，如果软件已经装好，以后也不用这个安装包重装，建议删除。`
+  }
+
+  if (kind === 'backup-file') {
+    return `${lead}，不建议直接删除，先确认原文件正常并且不再需要恢复旧版本。`
+  }
+
+  if (kind === 'archive') {
+    return `${lead}，不建议直接删除，先确认里面的内容已经解压或不再需要。`
+  }
+
+  if (kind === 'disk-image') {
+    return `${lead}，不建议直接删除，先确认以后不再需要安装、挂载或恢复其中的内容。`
+  }
+
+  if (kind === 'document') {
+    return `${lead}，不建议直接删除，先打开确认内容并检查是否已有备份。`
+  }
+
+  if (kind === 'media-file') {
+    return `${lead}，不建议直接删除，先预览并确认已经备份。`
+  }
+
+  if (kind === 'executable') {
+    return `${lead}，不建议直接删除，先确认它属于哪个软件，否则软件可能无法运行。`
+  }
+
+  if (kind === 'unknown') {
+    return `${lead}，不建议删除，先点“查找位置”看看它属于哪个软件。`
+  }
+
+  const regenerableKinds = new Set([
+    'shader-cache',
+    'browser-gpu-cache',
+    'browser-code-cache',
+    'browser-cache',
+    'thumbnail-cache',
+    'temporary-file',
+    'application-cache',
+    'temporary-directory-item'
+  ])
+
+  if (regenerableKinds.has(kind)) {
+    if (risk === 'safe') {
+      const closeSoftware = ['temporary-file', 'temporary-directory-item'].includes(kind)
+        ? '关闭相关软件后'
+        : ''
+      return `${lead}，${closeSoftware}建议删除，需要时会自动生成。`
+    }
+    return `${lead}，不建议直接删除，先确认它属于哪个软件并关闭相关软件。`
+  }
+
+  if (risk === 'safe') {
+    return `${lead}，建议删除；如果相关软件正在使用它，先关闭软件。`
+  }
+
+  return `${lead}，不建议直接删除，先确认它是否还需要。`
+}
+
+const { enrichExplanation } = require('./file-context')
+module.exports = { explainFile: input => enrichExplanation(input, explainFile(input)), buildPlainSummary }

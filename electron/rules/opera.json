@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "opera.web-cache",
+      "revision": 1,
+      "label": "Opera 网页缓存",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Programs\\Opera\\launcher.exe", "%PROGRAMFILES%\\Opera\\launcher.exe", "%PROGRAMFILES(X86)%\\Opera\\launcher.exe"], "minVersion": "100.0.0", "maxVersion": "135.999.999.999" },
+      "target": { "template": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache", "operation": "delete-children" },
+      "processNames": ["opera.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "Opera 为网页图片、脚本和页面内容保存的本地缓存。",
+      "result": "不会删除书签、密码、登录状态或下载文件，网页首次重新打开时可能稍慢。",
+      "plainSummary": "这是 Opera 网页缓存，建议关闭 Opera 后删除；书签、密码和下载文件不会受影响。",
+      "source": { "name": "Opera Help：通过 opera:about 核对 Profile 与 Cache 路径", "url": "https://help.opera.com/en/opera36/find-solutions/", "license": "TrashVoid rule; Opera documentation referenced" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Opera Stable", "versionRange": "100 至 135，Windows 默认 LocalAppData 缓存布局", "method": "只清理 Cache 精确子目录、正反路径样本、版本与 opera.exe 进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
+      "samples": { "positive": ["%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Opera Software\\Opera Stable\\Bookmarks", "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Local Storage\\leveldb\\CURRENT"] }
+    },
+    {
+      "id": "opera.media-cache",
+      "revision": 1,
+      "label": "Opera 媒体缓存",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Programs\\Opera\\launcher.exe", "%PROGRAMFILES%\\Opera\\launcher.exe", "%PROGRAMFILES(X86)%\\Opera\\launcher.exe"], "minVersion": "100.0.0", "maxVersion": "135.999.999.999" },
+      "target": { "template": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Media Cache", "operation": "delete-children" },
+      "processNames": ["opera.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "Opera 播放网页音视频时保存的可重新下载媒体缓存。",
+      "result": "不会删除下载文件、书签、密码或账号资料，相关媒体之后可能重新缓冲。",
+      "plainSummary": "这是 Opera 网页媒体缓存，建议关闭 Opera 后删除；下载文件和账号资料不会受影响。",
+      "source": { "name": "Opera Help：通过 opera:about 核对 Profile 与 Cache 路径", "url": "https://help.opera.com/en/opera36/find-solutions/", "license": "TrashVoid rule; Opera documentation referenced" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Opera Stable", "versionRange": "100 至 135，Windows 默认 LocalAppData 缓存布局", "method": "只清理 Media Cache 精确子目录、正反路径样本、版本与 opera.exe 进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
+      "samples": { "positive": ["%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Media Cache\\media_0"], "negative": ["%APPDATA%\\Opera Software\\Opera Stable\\History", "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache\\data_0"] }
+    },
+    {
+      "id": "opera.code-cache",
+      "revision": 1,
+      "label": "Opera 脚本缓存",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Programs\\Opera\\launcher.exe", "%PROGRAMFILES%\\Opera\\launcher.exe", "%PROGRAMFILES(X86)%\\Opera\\launcher.exe"], "minVersion": "100.0.0", "maxVersion": "135.999.999.999" },
+      "target": { "template": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache", "operation": "delete-children" },
+      "processNames": ["opera.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "Opera 为网页脚本保存的可重新生成编译缓存。",
+      "result": "不会删除书签、密码、登录状态或扩展设置，网页首次重新打开时可能稍慢。",
+      "plainSummary": "这是 Opera 网页脚本缓存，建议关闭 Opera 后删除；账号资料和扩展设置不会受影响。",
+      "source": { "name": "Opera Help：通过 opera:about 核对 Profile 与 Cache 路径", "url": "https://help.opera.com/en/opera36/find-solutions/", "license": "TrashVoid rule; Opera documentation referenced" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Opera Stable", "versionRange": "100 至 135，Windows 默认 LocalAppData 缓存布局", "method": "只清理 Code Cache 精确子目录、正反路径样本、版本与 opera.exe 进程门禁", "status": "verified", "reviewedAt": "2026-09-04" },
+      "samples": { "positive": ["%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\Opera Software\\Opera Stable\\Local Storage\\leveldb\\CURRENT", "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Cache\\data_0"] }
+    },
+    {
+      "id": "opera.gpu-cache",
+      "revision": 1,
+      "label": "Opera 图形缓存",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Programs\\Opera\\launcher.exe", "%PROGRAMFILES%\\Opera\\launcher.exe", "%PROGRAMFILES(X86)%\\Opera\\launcher.exe"], "minVersion": "100.0.0", "maxVersion": "135.999.999.999" },
+      "target": { "template": "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\GPUCache", "operation": "delete-children" },
+      "processNames": ["opera.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "Opera 为网页图形渲染保存的可重新生成缓存。",
+      "result": "不会删除网页数据、书签、密码或下载文件，第一次打开相关页面时会重新生成。",
+      "plainSummary": "这是 Opera 图形渲染缓存，建议关闭 Opera 后删除；书签、密码和下载文件不会受影响。",
+      "source": { "name": "Opera Help：通过 opera:about 核对 Profile 与 Cache 路径", "url": "https://help.opera.com/en/opera36/find-solutions/", "license": "TrashVoid rule; Opera documentation referenced" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Opera Stable", "versionRange": "100 至 135，Windows 默认 LocalAppData 缓存布局", "method": "只清理 GPUCache 精确子目录、正反路径样本、版本与 opera.exe 进程门禁", "status": "verified", "reviewedAt": "2026-09-04" },
+      "samples": { "positive": ["%LOCALAPPDATA%\\Opera Software\\Opera Stable\\GPUCache\\data_0"], "negative": ["%APPDATA%\\Opera Software\\Opera Stable\\Preferences", "%LOCALAPPDATA%\\Opera Software\\Opera Stable\\Code Cache\\js\\index"] }
+    }
+  ]
+}

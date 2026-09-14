@@ -1,0 +1,67 @@
+{
+  "name": "trashvoid-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TrashVoid 磁盘清理助手",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "electron": "electron .",
+    "start": "electron .",
+    "test:explanations": "node --test electron/file-explainer.test.js",
+    "rules:keygen": "node scripts/create-rule-signing-key.js",
+    "rules:sign": "node scripts/sign-rule-package.js",
+    "build:icon": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/generate-icon.ps1",
+    "dist": "pnpm build:icon && electron-builder"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.1",
+    "element-plus": "^2.7.8",
+    "vue": "^3.4.38"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.1.2",
+    "electron": "^28.3.3",
+    "electron-builder": "^24.13.3",
+    "vite": "^5.4.2"
+  },
+  "build": {
+    "appId": "com.trashvoid.app",
+    "productName": "TrashVoid",
+    "asar": true,
+    "electronDist": "node_modules/.pnpm/electron@28.3.3/node_modules/electron/dist",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/trashvoid.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        "nsis"
+      ]
+    },
+    "extraResources": [
+      {
+        "from": "build/trashvoid.ico",
+        "to": "trashvoid-blackhole.ico"
+      }
+    ],
+    "nsis": {
+      "include": "build/installer.nsh",
+      "installerIcon": "build/trashvoid.ico",
+      "uninstallerIcon": "build/trashvoid.ico",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

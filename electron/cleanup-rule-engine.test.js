@@ -1,0 +1,559 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fsp = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const {
+  loadCleanupRules,
+  validateRule,
+  expandRuleTargets,
+  assertResolvedTargetSafe,
+  buildCleanupRuleCandidates,
+  ruleMatchesSample,
+  findCandidateOverlaps,
+  compareVersions,
+  evaluateRuleCompatibility
+} = require('./cleanup-rule-engine')
+const {
+  matchesFilePattern,
+  ruleAllowsFile,
+  determineBaseRisk,
+  collectCleanupEntries,
+  loadRuleCandidatesFailClosed,
+  buildUserFolderCandidate
+} = require('./scanner')
+
+test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
+  const rules = loadCleanupRules()
+  assert.equal(rules.length, 58)
+  for (const rule of rules) {
+    assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
+    assert.ok(['safe', 'caution'].includes(rule.risk))
+    assert.ok(['delete-children', 'delete-matches'].includes(rule.target.operation))
+    assert.ok(rule.plainSummary.length > 20)
+    assert.ok(rule.source.name)
+    assert.match(rule.source.url, /^https:\/\//)
+    assert.ok(rule.source.license)
+    assert.ok(rule.tested.product)
+    assert.ok(rule.tested.versionRange)
+    assert.ok(rule.tested.method)
+    assert.match(rule.tested.reviewedAt, /^\d{4}-\d{2}-\d{2}$/)
+    if (rule.risk === 'safe') assert.ok(rule.compatibility)
+    assert.ok(rule.samples.positive.every((sample) => ruleMatchesSample(rule, sample)))
+    assert.ok(rule.samples.negative.every((sample) => !ruleMatchesSample(rule, sample)))
+  }
+  assert.equal(rules.find((rule) => rule.id === 'windows.update-download-cache').risk, 'caution')
+  const werArchive = rules.find((rule) => rule.id === 'windows.wer-report-archive')
+  assert.equal(werArchive.risk, 'caution')
+  assert.equal(werArchive.minAgeHours, 720)
+  assert.ok(werArchive.samples.negative.every((sample) => sample.includes('ReportQueue')))
+  const codexRules = rules.filter((rule) => rule.id.startsWith('codex.'))
+  assert.equal(codexRules.length, 3)
+  assert.ok(codexRules.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 24))
+  assert.ok(codexRules.every((rule) => rule.requiresSoftwareClosed && rule.processNames.includes('Codex.exe')))
+  const firefoxAdditionalCaches = rules.filter((rule) => ['firefox.startup-cache', 'firefox.shader-cache'].includes(rule.id))
+  assert.equal(firefoxAdditionalCaches.length, 2)
+  assert.ok(firefoxAdditionalCaches.every((rule) => rule.risk === 'safe' && rule.processNames.includes('firefox.exe')))
+  const graphicsDriverCaches = rules.filter((rule) => /^(nvidia|amd)\./.test(rule.id))
+  assert.equal(graphicsDriverCaches.length, 8)
+  assert.ok(graphicsDriverCaches.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 168))
+  const traeCaches = rules.filter((rule) => rule.id.startsWith('trae.'))
+  assert.equal(traeCaches.length, 3)
+  assert.ok(traeCaches.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 24))
+  assert.ok(traeCaches.every((rule) => rule.requiresSoftwareClosed && rule.processNames.includes('Trae.exe')))
+  const operaCaches = rules.filter((rule) => rule.id.startsWith('opera.'))
+  assert.equal(operaCaches.length, 4)
+  assert.ok(operaCaches.every((rule) => rule.risk === 'safe' && rule.processNames.includes('opera.exe')))
+  const wechatDevtoolsCaches = rules.filter((rule) => rule.id.startsWith('wechat-devtools.'))
+  assert.equal(wechatDevtoolsCaches.length, 3)
+  assert.ok(wechatDevtoolsCaches.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 24))
+  assert.ok(wechatDevtoolsCaches.every((rule) => (
+    rule.requiresSoftwareClosed
+    && rule.processNames.includes('微信开发者工具.exe')
+    && rule.profilePattern === '^[a-f0-9]{32}$'
+  )))
+})
+
+test('Graphics, TRAE and Opera rules resolve only exact cache directories', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-extra-caches-'))
+  const localAppData = path.join(tempRoot, 'Local')
+  const appData = path.join(tempRoot, 'Roaming')
+  const expectedRoots = {
+    'nvidia.compute-cache': path.join(appData, 'NVIDIA', 'ComputeCache'),
+    'nvidia.dx-cache': path.join(localAppData, 'NVIDIA', 'DXCache'),
+    'nvidia.gl-cache': path.join(localAppData, 'NVIDIA', 'GLCache'),
+    'amd.dx-cache': path.join(localAppData, 'AMD', 'DxCache'),
+    'amd.dx9-cache': path.join(localAppData, 'AMD', 'DX9Cache'),
+    'amd.dxc-cache': path.join(localAppData, 'AMD', 'DxcCache'),
+    'amd.vulkan-cache': path.join(localAppData, 'AMD', 'VkCache'),
+    'amd.opengl-cache': path.join(localAppData, 'AMD', 'OglCache'),
+    'trae.web-cache': path.join(appData, 'Trae', 'Cache'),
+    'trae.code-cache': path.join(appData, 'Trae', 'Code Cache'),
+    'trae.gpu-cache': path.join(appData, 'Trae', 'GPUCache'),
+    'opera.code-cache': path.join(localAppData, 'Opera Software', 'Opera Stable', 'Code Cache'),
+    'opera.gpu-cache': path.join(localAppData, 'Opera Software', 'Opera Stable', 'GPUCache')
+  }
+  await Promise.all(Object.values(expectedRoots).map((target) => fsp.mkdir(target, { recursive: true })))
+  await fsp.mkdir(path.join(localAppData, 'AMD', 'RadeonSoftware'), { recursive: true })
+  await fsp.mkdir(path.join(appData, 'Trae', 'User'), { recursive: true })
+  await fsp.mkdir(path.join(appData, 'Trae', 'Local Storage'), { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: path.join(localAppData, 'Temp'),
+      LOCALAPPDATA: localAppData,
+      APPDATA: appData,
+      USERPROFILE: path.join(tempRoot, 'Profile'),
+      ProgramData: path.join(tempRoot, 'ProgramData'),
+      ProgramFiles: path.join(tempRoot, 'Program Files'),
+      'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
+    },
+    detectedVersions: {
+      'opera.web-cache': '120.0.0',
+      'opera.media-cache': '120.0.0',
+      'opera.code-cache': '120.0.0',
+      'opera.gpu-cache': '120.0.0'
+    }
+  })
+  const byRuleId = new Map(build.candidates.map((candidate) => [candidate.ruleId, candidate]))
+  for (const [ruleId, expectedRoot] of Object.entries(expectedRoots)) {
+    assert.equal(byRuleId.get(ruleId)?.root, expectedRoot)
+  }
+  assert.equal(byRuleId.get('opera.code-cache').ruleRisk, 'safe')
+  assert.equal(byRuleId.get('opera.gpu-cache').ruleRisk, 'safe')
+  assert.equal(byRuleId.get('nvidia.dx-cache').ruleRisk, 'caution')
+  assert.equal(byRuleId.get('nvidia.dx-cache').ruleMinAgeHours, 168)
+  assert.equal(byRuleId.get('trae.web-cache').ruleRisk, 'caution')
+  assert.equal(byRuleId.get('trae.web-cache').ruleMinAgeHours, 24)
+  const candidateRoots = new Set(build.candidates.map((candidate) => candidate.root.toLowerCase()))
+  assert.ok(!candidateRoots.has(path.join(localAppData, 'AMD', 'RadeonSoftware').toLowerCase()))
+  assert.ok(!candidateRoots.has(path.join(appData, 'Trae', 'User').toLowerCase()))
+  assert.ok(!candidateRoots.has(path.join(appData, 'Trae', 'Local Storage').toLowerCase()))
+})
+
+test('Firefox startup and shader rules resolve only their exact profile cache directories', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-firefox-caches-'))
+  const localAppData = path.join(tempRoot, 'Local')
+  const appData = path.join(tempRoot, 'Roaming')
+  const profileName = 'abc.default-release'
+  const startupCache = path.join(localAppData, 'Mozilla', 'Firefox', 'Profiles', profileName, 'startupCache')
+  const shaderCache = path.join(appData, 'Mozilla', 'Firefox', 'Profiles', profileName, 'shader-cache')
+  await fsp.mkdir(startupCache, { recursive: true })
+  await fsp.mkdir(shaderCache, { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: path.join(localAppData, 'Temp'),
+      LOCALAPPDATA: localAppData,
+      APPDATA: appData,
+      USERPROFILE: path.join(tempRoot, 'Profile'),
+      ProgramFiles: path.join(tempRoot, 'Program Files'),
+      'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
+    },
+    detectedVersions: {
+      'firefox.startup-cache': '150.0.0',
+      'firefox.shader-cache': '150.0.0'
+    }
+  })
+
+  const startupCandidate = build.candidates.find((item) => item.ruleId === 'firefox.startup-cache')
+  const shaderCandidate = build.candidates.find((item) => item.ruleId === 'firefox.shader-cache')
+  assert.equal(startupCandidate.root, startupCache)
+  assert.equal(shaderCandidate.root, shaderCache)
+  assert.equal(startupCandidate.ruleRisk, 'safe')
+  assert.equal(shaderCandidate.ruleRisk, 'safe')
+})
+
+test('The WER archive rule resolves only the uploaded machine-report archive', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-wer-archive-'))
+  const programData = path.join(tempRoot, 'ProgramData')
+  const archive = path.join(programData, 'Microsoft', 'Windows', 'WER', 'ReportArchive')
+  await fsp.mkdir(archive, { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: path.join(tempRoot, 'Temp'),
+      LOCALAPPDATA: path.join(tempRoot, 'Local'),
+      APPDATA: path.join(tempRoot, 'Roaming'),
+      USERPROFILE: path.join(tempRoot, 'Profile'),
+      ProgramData: programData
+    },
+    detectedVersions: { 'windows.wer-report-archive': '10.0.26200' }
+  })
+  const candidate = build.candidates.find((item) => item.ruleId === 'windows.wer-report-archive')
+
+  assert.equal(candidate.root, archive)
+  assert.equal(candidate.ruleRisk, 'caution')
+  assert.equal(candidate.ruleMinAgeHours, 720)
+  assert.equal(candidate.ruleCompatibilityStatus, 'supported')
+})
+
+test('Unsafe root rules and unverified rules are rejected', () => {
+  const baseRule = {
+    id: 'test.rule',
+    revision: 1,
+    label: 'Test',
+    category: 'system-cache',
+    risk: 'safe',
+    compatibility: {
+      kind: 'windows-release',
+      minVersion: '10.0.19045',
+      maxVersion: '10.0.26200'
+    },
+    target: { template: '%TEMP%', operation: 'delete-children' },
+    what: 'Test',
+    result: 'Test',
+    plainSummary: 'This is a sufficiently descriptive test cleanup rule.',
+    source: { name: 'Test', url: 'https://example.com/rule', license: 'Test' },
+    tested: {
+      platform: 'Windows 11',
+      product: 'Test product',
+      versionRange: '1.x',
+      method: 'Fixture test',
+      status: 'verified',
+      reviewedAt: '2026-08-31'
+    },
+    samples: {
+      positive: ['%TEMP%\\safe.tmp'],
+      negative: ['%PROFILE%\\Documents\\keep.txt']
+    }
+  }
+  assert.throws(() => validateRule({ ...baseRule, tested: { ...baseRule.tested, status: 'pending' } }), /Unverified/)
+  assert.throws(() => validateRule({ ...baseRule, tested: { ...baseRule.tested, reviewedAt: '' } }), /review date/)
+  assert.throws(() => validateRule({ ...baseRule, source: { ...baseRule.source, url: 'http://example.com' } }), /source URL/)
+  assert.throws(() => validateRule({ ...baseRule, minAgeHours: 0 }), /minimum age/)
+  assert.throws(() => validateRule({ ...baseRule, compatibility: undefined }), /compatibility probe/)
+  assert.throws(() => validateRule({ ...baseRule, samples: { ...baseRule.samples, negative: ['%TEMP%\\must-not-match.tmp'] } }), /negative sample/)
+  assert.throws(() => validateRule({
+    ...baseRule,
+    target: { template: '%PROFILE%\\Documents', operation: 'delete-children' }
+  }), /sensitive data/)
+  assert.throws(() => validateRule({
+    ...baseRule,
+    target: { template: '%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer', operation: 'delete-matches', includePatterns: ['*.*'] }
+  }), /unsafe file pattern/)
+  assert.throws(() => assertResolvedTargetSafe(baseRule, 'C:\\Users\\u', {
+    SystemDrive: 'C:',
+    USERPROFILE: 'C:\\Users\\u'
+  }), /protected root/)
+})
+
+test('Sensitive user, account, project and messaging areas are rejected globally', () => {
+  const baseRule = loadCleanupRules().find((rule) => rule.id === 'discord.web-cache')
+  const targets = [
+    '%PROFILE%\\Documents\\WeChat Files\\wxid\\FileStorage\\Cache',
+    '%APPDATA%\\Example\\Local Storage\\Cache',
+    '%APPDATA%\\Example\\Service Worker\\CacheStorage',
+    '%APPDATA%\\Editor\\User\\workspaceStorage\\Cache',
+    '%LOCALAPPDATA%\\Packages\\TencentWeChat\\LocalCache',
+    '%APPDATA%\\Tencent\\xwechat\\radium\\cache',
+    '%APPDATA%\\Tencent\\QQ\\webkit_cache'
+  ]
+
+  for (const [index, template] of targets.entries()) {
+    assert.throws(() => validateRule({
+      ...baseRule,
+      id: `test.sensitive-${index}`,
+      target: { template, operation: 'delete-children' }
+    }), /(sensitive data|protected application data area)/)
+  }
+
+  assert.throws(() => validateRule({
+    ...baseRule,
+    id: 'test.broad-wildcard',
+    target: { template: '%APPDATA%\\Tencent\\*\\Cache', operation: 'delete-children' },
+    profilePattern: '^[^\\\\/]+$'
+  }), /wildcard scope/)
+})
+
+test('Resolved targets cannot enter personal folders even if validation is bypassed', () => {
+  const rule = { id: 'test.runtime-guard' }
+  assert.throws(() => assertResolvedTargetSafe(
+    rule,
+    'C:\\Users\\u\\Documents\\WeChat Files\\wxid\\FileStorage',
+    {
+      SystemDrive: 'C:',
+      USERPROFILE: 'C:\\Users\\u',
+      LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local',
+      APPDATA: 'C:\\Users\\u\\AppData\\Roaming'
+    }
+  ), /sensitive data/)
+})
+
+test('WeChat Developer Tools rules resolve only 32-character account cache directories', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-wechat-devtools-'))
+  const localAppData = path.join(tempRoot, 'Local')
+  const accountId = '54252acabaf469132762ee64310ac078'
+  const accountRoot = path.join(localAppData, '微信开发者工具', 'User Data', accountId)
+  const expectedRoots = [
+    path.join(accountRoot, 'Default', 'Cache'),
+    path.join(accountRoot, 'Default', 'Code Cache'),
+    path.join(accountRoot, 'Default', 'GPUCache')
+  ]
+  await Promise.all(expectedRoots.map((target) => fsp.mkdir(target, { recursive: true })))
+  await fsp.mkdir(path.join(localAppData, '微信开发者工具', 'User Data', 'not-an-account', 'Default', 'Cache'), { recursive: true })
+  await fsp.mkdir(path.join(accountRoot, 'Default', 'Local Storage'), { recursive: true })
+  await fsp.mkdir(path.join(accountRoot, 'WeappPlugin'), { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: path.join(localAppData, 'Temp'),
+      LOCALAPPDATA: localAppData,
+      APPDATA: path.join(tempRoot, 'Roaming'),
+      USERPROFILE: path.join(tempRoot, 'Profile'),
+      ProgramFiles: path.join(tempRoot, 'Program Files'),
+      'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
+    }
+  })
+  const candidates = build.candidates.filter((item) => item.ruleId.startsWith('wechat-devtools.'))
+  assert.deepEqual(candidates.map((item) => item.root).sort(), expectedRoots.sort())
+  assert.ok(candidates.every((item) => item.ruleRisk === 'caution' && item.ruleMinAgeHours === 24))
+  assert.ok(candidates.every((item) => item.processNames.includes('微信开发者工具.exe')))
+  const roots = new Set(candidates.map((item) => item.root.toLowerCase()))
+  assert.ok(!roots.has(path.join(accountRoot, 'Default', 'Local Storage').toLowerCase()))
+  assert.ok(!roots.has(path.join(accountRoot, 'WeappPlugin').toLowerCase()))
+})
+
+test('Rules that require software to close must declare executable process names', () => {
+  const rule = loadCleanupRules().find((candidate) => candidate.id === 'chrome.web-cache')
+  assert.throws(() => validateRule({ ...rule, processNames: [] }), /valid process names/)
+  assert.throws(() => validateRule({ ...rule, processNames: ['C:\\Chrome\\chrome.exe'] }), /valid process names/)
+})
+
+test('Rules that depend on idle Windows services must declare valid service names', () => {
+  const rule = loadCleanupRules().find((candidate) => candidate.id === 'windows.update-download-cache')
+  assert.throws(() => validateRule({ ...rule, serviceNames: [] }), /valid service names/)
+  assert.throws(() => validateRule({ ...rule, serviceNames: ['wuauserv & unsafe'] }), /valid service names/)
+})
+
+test('Version compatibility is deterministic and safe rules downgrade outside the verified range', () => {
+  const rule = loadCleanupRules().find((candidate) => candidate.id === 'edge.web-cache')
+  assert.equal(compareVersions('152.0.1', '152.0.0'), 1)
+  assert.equal(compareVersions('1.127', '1.127.0'), 0)
+  assert.equal(evaluateRuleCompatibility(rule, '152.0.4191.53').status, 'supported')
+  assert.equal(evaluateRuleCompatibility(rule, '153.0.0').status, 'out-of-range')
+  assert.equal(evaluateRuleCompatibility(rule, undefined).status, 'unknown')
+})
+
+test('An out-of-range browser version produces a caution candidate', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-version-range-'))
+  const localAppData = path.join(tempRoot, 'Local')
+  const edgeCache = path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Cache')
+  await fsp.mkdir(edgeCache, { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: path.join(localAppData, 'Temp'),
+      LOCALAPPDATA: localAppData,
+      APPDATA: path.join(tempRoot, 'Roaming'),
+      USERPROFILE: path.join(tempRoot, 'Profile'),
+      ProgramFiles: path.join(tempRoot, 'Program Files'),
+      'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
+    },
+    detectedVersions: { 'edge.web-cache': '153.0.0' }
+  })
+  const candidate = build.candidates.find((item) => item.ruleId === 'edge.web-cache')
+
+  assert.equal(candidate.ruleDeclaredRisk, 'safe')
+  assert.equal(candidate.ruleRisk, 'caution')
+  assert.equal(candidate.safeCleanup, false)
+  assert.equal(candidate.ruleCompatibilityStatus, 'out-of-range')
+  assert.match(candidate.plainSummary, /超出已验证范围/)
+})
+
+test('A reviewed rule keeps its declared caution risk inside a protected system directory', () => {
+  const risks = {
+    protectedRoots: ['C:\\Windows'],
+    safeRoots: ['C:\\Windows\\SoftwareDistribution\\Download']
+  }
+  const measurement = {
+    cleanupCandidate: true,
+    safeCleanup: false,
+    ruleRisk: 'caution'
+  }
+  assert.equal(
+    determineBaseRisk(measurement, 'C:\\Windows\\SoftwareDistribution\\Download\\update.cab', risks),
+    'caution'
+  )
+})
+
+test('Matched rules include only their declared filenames', () => {
+  const measurement = {
+    cleanupOperation: 'delete-matches',
+    includePatterns: ['thumbcache_*.db'],
+    excludePatterns: []
+  }
+  assert.equal(matchesFilePattern('thumbcache_2560.db', 'thumbcache_*.db'), true)
+  assert.equal(ruleAllowsFile(measurement, 'thumbcache_2560.db'), true)
+  assert.equal(ruleAllowsFile(measurement, 'iconcache_2560.db'), false)
+  assert.equal(ruleAllowsFile(measurement, 'personal-photo.jpg'), false)
+})
+
+test('Wildcard expansion stays within one matching profile directory', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-rules-'))
+  const cachePath = path.join(tempRoot, 'Profiles', 'Default', 'Cache')
+  const ignoredPath = path.join(tempRoot, 'Profiles', 'Guest', 'Cache')
+  await fsp.mkdir(cachePath, { recursive: true })
+  await fsp.mkdir(ignoredPath, { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const rule = {
+    id: 'test.profile-cache',
+    target: { template: '%LOCALAPPDATA%\\Profiles\\*\\Cache' },
+    profilePattern: '^Default$'
+  }
+  const targets = await expandRuleTargets(rule, { LOCALAPPDATA: tempRoot })
+  assert.deepEqual(targets, [cachePath])
+})
+
+test('Runtime rule audit reports duplicate targets and nested overlaps', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-rule-audit-'))
+  const localAppData = path.join(tempRoot, 'Local')
+  const sharedTemp = path.join(localAppData, 'Temp')
+  await fsp.mkdir(sharedTemp, { recursive: true })
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const build = await buildCleanupRuleCandidates({
+    environment: {
+      SystemDrive: path.parse(tempRoot).root.replace(/[\\/]$/, ''),
+      WINDIR: path.join(tempRoot, 'Windows'),
+      TEMP: sharedTemp,
+      LOCALAPPDATA: localAppData,
+      APPDATA: path.join(tempRoot, 'Roaming'),
+      USERPROFILE: path.join(tempRoot, 'Profile')
+    }
+  })
+
+  assert.equal(build.audit.duplicateTargetCount, 1)
+  assert.deepEqual(build.audit.duplicateTargets.map((item) => item.skippedRuleId), ['windows.local-temp'])
+
+  const overlaps = findCandidateOverlaps([
+    { ruleId: 'parent', root: path.join(tempRoot, 'Cache') },
+    { ruleId: 'child', root: path.join(tempRoot, 'Cache', 'GPUCache') },
+    { ruleId: 'sibling', root: path.join(tempRoot, 'Other') }
+  ])
+  assert.equal(overlaps.length, 1)
+  assert.equal(overlaps[0].leftRuleId, 'parent')
+  assert.equal(overlaps[0].rightRuleId, 'child')
+})
+
+test('Rule loading fails closed without restoring unverified cleanup candidates', async () => {
+  const result = await loadRuleCandidatesFailClosed('C:', async () => {
+    throw new Error('broken rule document')
+  })
+
+  assert.deepEqual(result.candidates, [])
+  assert.equal(result.audit, null)
+  assert.match(result.error, /broken rule document/)
+})
+
+test('Personal folders, including Downloads, are advisory-only and never cleanup candidates', () => {
+  const home = 'C:\\Users\\u'
+  const downloads = buildUserFolderCandidate(home, 'Downloads')
+  const documents = buildUserFolderCandidate(home, 'Documents')
+
+  assert.equal(downloads.cleanupCandidate, false)
+  assert.match(downloads.plainSummary, /不会自动勾选或清理/)
+  assert.equal(documents.cleanupCandidate, false)
+})
+
+test('Cleanup collection reports when a rule only returns partial results', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-rule-limit-'))
+  await Promise.all(Array.from({ length: 501 }, (_, index) => (
+    fsp.writeFile(path.join(tempRoot, `cache-${String(index).padStart(3, '0')}.tmp`), 'cache')
+  )))
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const collection = await collectCleanupEntries([
+    {
+      id: 'rule-test-limit',
+      name: '测试缓存规则',
+      root: tempRoot,
+      type: 'cache',
+      cleanupCandidate: true,
+      safeCleanup: true,
+      risk: 'safe',
+      ruleRisk: 'safe',
+      ruleId: 'test.limit',
+      ruleLabel: '测试缓存规则',
+      cleanupOperation: 'delete-children'
+    }
+  ], { protectedRoots: [], safeRoots: [tempRoot] })
+
+  assert.ok(collection.entries.length > 0)
+  assert.ok(collection.entries.length <= 500)
+  assert.equal(collection.truncations.length, 1)
+  assert.equal(collection.truncations[0].collected, collection.entries.length)
+  assert.ok(['file-limit', 'time-limit'].includes(collection.truncations[0].reason))
+  assert.ok(collection.entries.every((item) => item.scanPartial === true))
+})
+
+test('Cleanup collection does not claim truncation when exactly 500 files were fully scanned', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-rule-exact-limit-'))
+  await Promise.all(Array.from({ length: 500 }, (_, index) => (
+    fsp.writeFile(path.join(tempRoot, `cache-${String(index).padStart(3, '0')}.tmp`), 'cache')
+  )))
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const collection = await collectCleanupEntries([
+    {
+      id: 'rule-test-exact-limit',
+      name: '精确上限测试',
+      root: tempRoot,
+      type: 'cache',
+      cleanupCandidate: true,
+      safeCleanup: true,
+      risk: 'safe',
+      ruleId: 'test.exact-limit',
+      ruleLabel: '精确上限测试',
+      cleanupOperation: 'delete-children'
+    }
+  ], { protectedRoots: [], safeRoots: [tempRoot] })
+
+  assert.equal(collection.entries.length, 500)
+  assert.deepEqual(collection.truncations, [])
+  assert.ok(collection.entries.every((item) => item.scanPartial !== true))
+})
+
+test('Cleanup collection keeps files newer than the rule retention period out of the list', async (t) => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-rule-age-'))
+  const oldFile = path.join(tempRoot, 'old.tmp')
+  const newFile = path.join(tempRoot, 'new.tmp')
+  await fsp.writeFile(oldFile, 'old')
+  await fsp.writeFile(newFile, 'new')
+  const oldTime = new Date(Date.now() - 48 * 60 * 60 * 1000)
+  await fsp.utimes(oldFile, oldTime, oldTime)
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const collection = await collectCleanupEntries([{
+    id: 'rule-test-age',
+    name: '保留期测试',
+    root: tempRoot,
+    type: 'cache',
+    cleanupCandidate: true,
+    safeCleanup: true,
+    risk: 'safe',
+    ruleId: 'test.age',
+    ruleLabel: '保留期测试',
+    ruleMinAgeHours: 24,
+    cleanupOperation: 'delete-children'
+  }], { protectedRoots: [], safeRoots: [tempRoot] })
+
+  assert.deepEqual(collection.entries.map((item) => item.name), ['old.tmp'])
+  assert.equal(collection.entries[0].ruleMinAgeHours, 24)
+})
