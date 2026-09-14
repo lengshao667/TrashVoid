@@ -58,9 +58,14 @@ function openItemLocation(item) {
   }
 }
 
-function openRecycleBin() {
+async function openRecycleBin() {
   if (window.trashVoidAPI?.openRecycleBin) {
-    window.trashVoidAPI.openRecycleBin()
+    try {
+      const opened = await window.trashVoidAPI.openRecycleBin()
+      if (!opened) ElMessage.error('无法打开系统回收站，请稍后重试。')
+    } catch {
+      ElMessage.error('无法打开系统回收站，请稍后重试。')
+    }
   } else {
     ElMessage.info('桌面版会直接打开系统回收站，浏览器预览中请手动打开。')
   }

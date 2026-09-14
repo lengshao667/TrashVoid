@@ -5,6 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
+const { describeSoftwarePurpose } = require('./software-purpose')
 
 const execFileAsync = promisify(execFile)
 const MAX_PORTABLE_EXECUTABLES = 300
@@ -34,16 +35,25 @@ function normalizeTarget(targetPath) {
 function softwareDirectoryForShortcut(targetPath) {
   const normalized = path.normalize(String(targetPath || ''))
   if (!path.isAbsolute(normalized) || path.extname(normalized).toLowerCase() !== '.exe') return ''
-  return path.dirname(normalized)
+  let directory = path.dirname(normalized)
+  const isShared = target => target === path.parse(target).root ||
+    /^[a-z]:[\\/]users[\\/][^\\/]+$/i.test(target) ||
+    /^(users|download|downloads|desktop|documents|pictures|videos|music|apps|tools|games|program files(?: \(x86\))?|windows|system32|syswow64)$/i.test(path.basename(target))
+  if (/^(bin|program|apps)$/i.test(path.basename(directory)) && !isShared(path.dirname(directory))) directory = path.dirname(directory)
+  return isShared(directory) ? '' : directory
 }
 
-async function measureSoftwareDirectory(root) {
+async function measureSoftwareDirectory(root, { deadline = Infinity, signal } = {}) {
   const stack = [root]
   let bytes = 0
   let fileCount = 0
   let unreadableCount = 0
+  let truncated = false
+
+  if ((await fsp.lstat(root)).isSymbolicLink()) throw new Error('不统计链接目录')
 
   while (stack.length > 0) {
+    if (signal?.aborted || Date.now() >= deadline) { truncated = true; break }
     const directory = stack.pop()
     let entries
     try {
@@ -54,6 +64,7 @@ async function measureSoftwareDirectory(root) {
     }
 
     for (const entry of entries) {
+      if (signal?.aborted || Date.now() >= deadline) { truncated = true; break }
       if (entry.isSymbolicLink()) continue
       const entryPath = path.join(directory, entry.name)
       try {
@@ -72,7 +83,7 @@ async function measureSoftwareDirectory(root) {
     }
   }
 
-  return { bytes, fileCount, partial: unreadableCount > 0, unreadableCount }
+  return { bytes, fileCount, partial: truncated || unreadableCount > 0, unreadableCount }
 }
 
 function isLikelySoftwareExecutableName(filename) {
@@ -124,12 +135,19 @@ async function listDesktopShortcutEntries() {
       Get-ChildItem -LiteralPath $desktopPath -File | Where-Object { $_.Extension -in '.lnk', '.url' } | ForEach-Object {
         if ($_.Extension -eq '.lnk') {
           $shortcut = $shell.CreateShortcut($_.FullName)
+          $expandedTarget = [Environment]::ExpandEnvironmentVariables($shortcut.TargetPath)
+          $versionInfo = if ($expandedTarget -and (Test-Path -LiteralPath $expandedTarget -PathType Leaf)) {
+            [Diagnostics.FileVersionInfo]::GetVersionInfo($expandedTarget)
+          } else { $null }
           [PSCustomObject]@{
             name = $_.BaseName
             shortcutPath = $_.FullName
-            targetPath = [Environment]::ExpandEnvironmentVariables($shortcut.TargetPath)
+            targetPath = $expandedTarget
             launchTarget = $shortcut.TargetPath
             kind = 'lnk'
+            productName = if ($versionInfo) { $versionInfo.ProductName } else { '' }
+            fileDescription = if ($versionInfo) { $versionInfo.FileDescription } else { '' }
+            publisher = if ($versionInfo) { $versionInfo.CompanyName } else { '' }
           }
         } else {
           $urlLine = Get-Content -LiteralPath $_.FullName | Where-Object { $_ -like 'URL=*' } | Select-Object -First 1
@@ -139,6 +157,9 @@ async function listDesktopShortcutEntries() {
             targetPath = ''
             launchTarget = if ($urlLine) { $urlLine.Substring(4) } else { '' }
             kind = 'url'
+            productName = ''
+            fileDescription = ''
+            publisher = ''
           }
         }
       }
@@ -183,7 +204,8 @@ async function buildDesktopSoftware(drive, measureDirectories = true) {
     let sizeFileCount = null
     let sizePartial = false
     let sizeScope = ''
-    if (targetExists && measureDirectories) {
+    if (targetExists) sizePath = softwareDirectoryForShortcut(targetPath)
+    if (targetExists && measureDirectories && sizePath) {
       try {
         sizePath = softwareDirectoryForShortcut(targetPath)
         const measurementKey = normalizeTarget(sizePath)
@@ -199,9 +221,10 @@ async function buildDesktopSoftware(drive, measureDirectories = true) {
       }
     } else if (targetExists) {
       try {
+        sizePath = softwareDirectoryForShortcut(targetPath)
         bytes = (await fsp.stat(targetPath)).size
         sizeFileCount = 1
-        sizeScope = 'executable'
+        sizeScope = sizePath ? 'executable' : 'executable-only'
       } catch {
         continue
       }
@@ -209,6 +232,17 @@ async function buildDesktopSoftware(drive, measureDirectories = true) {
 
     const location = targetExists ? targetPath : String(shortcut.shortcutPath || '')
     const displayName = String(shortcut.name || path.basename(targetPath, '.exe')).replace(/\.exe$/i, '')
+    const productName = String(shortcut.productName || '')
+    const fileDescription = String(shortcut.fileDescription || '')
+    const publisher = String(shortcut.publisher || '')
+    const purpose = describeSoftwarePurpose({
+      name: displayName,
+      productName,
+      fileDescription,
+      publisher,
+      executablePath: targetPath,
+      location
+    })
     software.push({
       id: softwareId('desktop', isExecutableShortcut ? targetPath : (launchTarget || shortcut.shortcutPath)),
       name: displayName,
@@ -228,9 +262,13 @@ async function buildDesktopSoftware(drive, measureDirectories = true) {
       type: 'app',
       itemKind: targetExists ? 'file' : 'shortcut',
       risk: 'caution',
-      what: '桌面上有快捷方式、可以直接打开并使用的软件。',
+      productName,
+      fileDescription,
+      publisher,
+      ...purpose,
+      what: purpose.purposeSummary,
       result: '需要移除时优先使用系统卸载设置，不要直接删除程序目录。',
-      plainSummary: '这是桌面快捷方式对应的软件；不建议直接删除程序文件，需要移除时优先使用系统卸载设置。',
+      plainSummary: purpose.purposeSummary,
       uninstallAvailable: true
     })
   }
@@ -306,6 +344,7 @@ async function buildPortableSoftware(drive) {
       continue
     }
     const name = path.basename(executablePath, path.extname(executablePath))
+    const purpose = describeSoftwarePurpose({ name, executablePath, location: executablePath })
     software.push({
       id: softwareId('portable', executablePath),
       name,
@@ -320,9 +359,10 @@ async function buildPortableSoftware(drive) {
       type: 'app',
       itemKind: 'file',
       risk: 'caution',
-      what: '下载目录中需要手动双击打开、具有图形功能界面的程序。',
+      ...purpose,
+      what: purpose.purposeSummary,
       result: '确认不再使用时可以移除程序文件；如果它带有独立文件夹，删除前先查看同目录数据。',
-      plainSummary: '这是下载后需要手动打开的图形界面程序；确认不用后可以移除，但先检查同目录是否有配置或数据。',
+      plainSummary: purpose.purposeSummary,
       uninstallAvailable: false
     })
   }

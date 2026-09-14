@@ -1,10 +1,12 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import DashboardView from './views/DashboardView.vue'
 import SearchView from './views/SearchView.vue'
 import CleanupView from './views/CleanupView.vue'
 import ResultView from './views/ResultView.vue'
 import AdvancedView from './views/AdvancedView.vue'
+import SpaceView from './views/SpaceView.vue'
+import FirstRunGuide from './components/FirstRunGuide.vue'
 import { drives as mockDrives, categories as mockCategories, cleanupGroups as mockCleanupGroups } from './data/mock.js'
 
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
@@ -27,6 +29,17 @@ const scanStale = ref(false)
 const quickFlow = ref(false)
 const scanReady = ref(false)
 const selectedFeature = ref('duplicates')
+const inspectionPath = ref('')
+const capacityResults = ref({})
+const guideActive = ref(false)
+function closeGuide() {
+  guideActive.value = false
+  try { localStorage.setItem('trashvoid-onboarding-v1', 'done') } catch {}
+}
+async function replayGuide() { view.value = 'dashboard'; await nextTick(); guideActive.value = true }
+onMounted(() => {
+  try { guideActive.value = localStorage.getItem('trashvoid-onboarding-v1') !== 'done' } catch { guideActive.value = true }
+})
 
 onMounted(async () => {
   if (!window.trashVoidAPI?.listDrives) return
@@ -77,6 +90,7 @@ function openCleanup(mode = 'quick') {
 
 function openFeature(feature) {
   if (feature === 'search') { view.value = 'search'; return }
+  if (feature === 'space') { view.value = 'space'; return }
   selectedFeature.value = {
     space: 'duplicates',
     software: 'apps',
@@ -87,13 +101,37 @@ function openFeature(feature) {
   view.value = 'advanced'
 }
 
-function handleCleanupDone({ bytes, count, failed = 0, results = [] }) {
+function inspectPath(target) {
+  inspectionPath.value = target
+  view.value = 'dashboard'
+}
+
+function recordCleanupResult({ bytes, count, failed = 0, results = [] }) {
+  capacityResults.value = {}
   freedBytes.value = bytes
   eatenCount.value = count
   failedCount.value = failed
   cleanupResults.value = results
   scanReady.value = false
   scanToken.value = null
+}
+
+function handleCleanupDone(result) {
+  recordCleanupResult(result)
+  view.value = 'result'
+}
+
+function handleInlineCleanupDone(result) {
+  recordCleanupResult(result)
+}
+
+function invalidateScan() {
+  capacityResults.value = {}
+  scanReady.value = false
+  scanToken.value = null
+}
+
+function showCleanupResult() {
   view.value = 'result'
 }
 
@@ -133,12 +171,21 @@ function goHome() {
       :stale="scanStale"
       :partial="scanPartial"
       :rule-error="cleanupRuleError"
+      :scan-token="scanToken"
+      :inspection-path="inspectionPath"
+      :capacity-snapshot="capacityResults[currentDrive]"
       @update:drive="changeDrive"
       @scan-done="handleScanDone"
       @cleanup="openCleanup"
+      @quick-cleanup-done="handleInlineCleanupDone"
+      @scan-invalid="invalidateScan"
+      @show-cleanup-result="showCleanupResult"
       @feature="openFeature"
       @settings="openFeature('settings')"
+      @inspection-changed="invalidateScan"
+      @inspection-started="inspectionPath = ''"
     />
+    <SpaceView v-else-if="view === 'space'" :categories="categories" :drive="currentDrive" :ready="scanReady" :partial="scanPartial" :capacity-snapshot="capacityResults[currentDrive]" @capacity-done="capacityResults[currentDrive] = $event" @back="goHome" @feature="openFeature" @inspect="inspectPath" />
     <CleanupView
       v-else-if="view === 'cleanup'"
       :groups="cleanupGroups"
@@ -166,6 +213,8 @@ function goHome() {
       :drive="currentDrive"
       :initial-feature="selectedFeature"
       @back="goHome"
+      @replay-guide="replayGuide"
     />
+    <FirstRunGuide v-if="guideActive && view === 'dashboard'" @done="closeGuide" />
   </div>
 </template>

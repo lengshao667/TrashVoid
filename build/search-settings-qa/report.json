@@ -1,0 +1,15 @@
+{
+  "mode": "isolated search and model fixtures; no real API keys",
+  "passed": [
+    "missing-key state",
+    "separate encrypted search settings",
+    "search test without model call",
+    "remove search credential only",
+    "responsive settings",
+    "unknown keywords block empty query",
+    "explicit name search",
+    "web results reach model",
+    "one core answer",
+    "AI credentials unchanged"
+  ]
+}

@@ -1,6 +1,6 @@
   const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
   const { randomUUID } = require('node:crypto')
-  const { execFile } = require('node:child_process')
+  const { execFile, spawn } = require('node:child_process')
   const { promisify } = require('node:util')
   const fs = require('node:fs/promises')
   const path = require('path')
@@ -20,6 +20,14 @@ const {
 const { getScheduleStatus, saveSchedule } = require('./schedule-manager')
 const { listRunningProcessNames, listRunningServiceNames } = require('./cleanup-rule-engine')
 const {
+  executeTransfer,
+  inspectTransferSource,
+  prepareTransfer,
+  publicTransferPlan,
+  resolveSoftwareTransferSource,
+  runningProcessesInside
+} = require('./transfer-manager')
+const {
   getRuleUpdateStatus,
   initializeRuleUpdates,
   inspectRulePackageFile,
@@ -35,15 +43,41 @@ const {
 } = require('./exclusion-manager')
 
 const activeScans = new Map()
+const { scanCapacity } = require('./capacity-scanner')
+const capacityScans = new Map()
+ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
+  const disk = listDrives().find(item => item.letter === drive)
+  if (!disk) throw new Error('没有找到这个磁盘')
+  capacityScans.get(event.sender.id)?.controller.abort()
+  const session = { controller: new AbortController(), scanId }
+  capacityScans.set(event.sender.id, session)
+  try {
+    const result = await scanCapacity(`${disk.letter}\\`, { signal: session.controller.signal,
+      onProgress: progress => {
+        if (!event.sender.isDestroyed() && capacityScans.get(event.sender.id) === session) event.sender.send('trashvoid:capacity-progress', { ...progress, scanId })
+      }
+    })
+    const currentDisk = listDrives().find(item => item.letter === drive) || disk
+    return { ...result, drive: currentDisk, usedSpaceDifference: currentDisk.usedBytes - result.bytes }
+  } finally {
+    if (capacityScans.get(event.sender.id) === session) capacityScans.delete(event.sender.id)
+  }
+})
+ipcMain.handle('trashvoid:cancel-capacity', (event, scanId) => {
+  const session = capacityScans.get(event.sender.id)
+  if (session?.scanId === scanId) session.controller.abort()
+})
 const { createAiService } = require('./ai-explainer')
-const { publicFeatures } = require('./file-context')
 let aiService
 function getAiService() {
   return aiService ||= createAiService({ directory: app.getPath('userData'), encryption: require('electron').safeStorage })
 }
 ipcMain.handle('trashvoid:ai-settings', () => getAiService().settings())
 ipcMain.handle('trashvoid:ai-save', (_event, input) => getAiService().save(input))
-ipcMain.handle('trashvoid:ai-preview', (_event, target) => publicFeatures(String(target || '')))
+ipcMain.handle('trashvoid:ai-save-search', (_event, input) => getAiService().saveSearch(input))
+ipcMain.handle('trashvoid:ai-test-search', () => getAiService().testSearch())
+ipcMain.handle('trashvoid:ai-set-enabled', (_event, { enabled, consentScope }) => getAiService().setEnabled(enabled, consentScope))
+ipcMain.handle('trashvoid:ai-preview', (_event, target) => getAiService().preview(target))
 ipcMain.handle('trashvoid:ai-analyze', (_event, target) => getAiService().analyze(String(target || '')))
 ipcMain.handle('trashvoid:ai-test', () => getAiService().analyze('', true))
 ipcMain.handle('trashvoid:open-ai-source', (_event, target) => {
@@ -53,14 +87,38 @@ ipcMain.handle('trashvoid:open-ai-source', (_event, target) => {
 })
 const { searchLocal, validateSearchDeletion } = require('./local-search')
 const searches = new Map()
-ipcMain.handle('trashvoid:search-local', async (event, { query, drive }) => {
+const { createFileInspector } = require('./file-inspector')
+const fileInspector = createFileInspector({
+  trashItem: target => trashItem(target),
+  exclusions: () => listCleanupExclusions(app.getPath('userData'))
+})
+ipcMain.handle('trashvoid:ai-auto-explain', (event, input) => {
+  const id = typeof input === 'string' ? input : input?.id
+  const options = typeof input === 'string' ? {} : { searchTerm: input?.searchTerm }
+  return getAiService().analyzeAutomatic(fileInspector.inspectionSnapshot(id, event.sender.id).path, options)
+})
+ipcMain.handle('trashvoid:inspect-file', (event, target) => fileInspector.inspect(target, event.sender.id))
+ipcMain.handle('trashvoid:select-inspection-target', async (event, folder) => {
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: folder === true ? '选择要了解的文件夹' : '选择要了解的文件',
+    properties: [folder === true ? 'openDirectory' : 'openFile']
+  })
+  if (selection.canceled || selection.filePaths.length !== 1) return null
+  return fileInspector.inspect(selection.filePaths[0], event.sender.id)
+})
+ipcMain.handle('trashvoid:trash-inspected-file', async (event, id) => {
+  const result = await fileInspector.trash(id, event.sender.id)
+  await clearScanCache()
+  return result
+})
+ipcMain.handle('trashvoid:search-local', async (event, { query, drive, options = {} }) => {
   searches.get(event.sender.id)?.controller.abort()
   const session = { controller: new AbortController(), items: [], expires: Date.now() + 1800000 }
   searches.set(event.sender.id, session)
-  const roots = listDrives().filter(d => !drive || d.letter === drive).map(d => `${d.letter}\\`)
+  const roots = (await listDrives()).filter(d => !drive || d.letter === drive).map(d => `${d.letter}\\`)
   const result = await searchLocal(roots, query, session.controller.signal, value => {
-    if (!event.sender.isDestroyed()) event.sender.send('trashvoid:search-progress', value)
-  })
+    if (searches.get(event.sender.id) === session && !event.sender.isDestroyed()) event.sender.send('trashvoid:search-progress', value)
+  }, options)
   session.items = result.items
   return result
 })
@@ -72,6 +130,7 @@ ipcMain.handle('trashvoid:trash-search', async (event, id) => {
   const target = await validateSearchDeletion(item, await listCleanupExclusions(app.getPath('userData')))
   await shell.trashItem(target)
   session.items = session.items.filter(item => item.id !== id)
+  await clearScanCache()
   return { success: true }
 })
 const scanManifests = new Map()
@@ -79,10 +138,14 @@ const scanManifests = new Map()
   const leftoverManifests = new Map()
   const recycleManifests = new Map()
   const pendingRuleUpdates = new Map()
+  const softwareManifests = new Map()
+  const transferSources = new Map()
+  const transferPlans = new Map()
+  const activeTransfers = new Set()
   const execFileAsync = promisify(execFile)
   let mainWindow = null
   const scanCacheFilename = 'last-scan.json'
-  const scanCacheVersion = 17
+  const scanCacheVersion = 18
 
   function getScanCachePath() {
     return path.join(app.getPath('userData'), scanCacheFilename)
@@ -271,7 +334,125 @@ ipcMain.handle('trashvoid:find-duplicates', async (_event, drive) => {
   return { ...result, token }
 })
 ipcMain.handle('trashvoid:get-report-data', (_event, drive) => getReportData(drive))
-ipcMain.handle('trashvoid:list-installed-apps', () => listInstalledApps())
+ipcMain.handle('trashvoid:list-installed-apps', async (event) => {
+  const items = await listInstalledApps()
+  softwareManifests.set(event.sender.id, {
+    expiresAt: Date.now() + 30 * 60 * 1000,
+    items
+  })
+  return items
+})
+ipcMain.handle('trashvoid:select-transfer-source', async (event) => {
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: '选择要安全迁移的文件夹',
+    properties: ['openDirectory']
+  })
+  if (selection.canceled || selection.filePaths.length !== 1) return { status: 'cancelled' }
+  try {
+    const source = await inspectTransferSource(selection.filePaths[0])
+    const token = randomUUID()
+    transferSources.set(token, {
+      ...source,
+      ownerId: event.sender.id,
+      expiresAt: Date.now() + 30 * 60 * 1000
+    })
+    return { status: 'ready', token, source }
+  } catch (error) {
+    return { status: 'blocked', reason: error.message || '该内容不能安全迁移。' }
+  }
+})
+ipcMain.handle('trashvoid:select-software-transfer-source', async (event, softwareId) => {
+  const manifest = softwareManifests.get(event.sender.id)
+  if (!manifest || manifest.expiresAt < Date.now()) {
+    return { status: 'blocked', reason: '软件列表已经过期，请刷新后重试。' }
+  }
+  const software = manifest.items.find((item) => item.id === softwareId)
+  const resolved = resolveSoftwareTransferSource(software)
+  if (resolved.status !== 'ready') return resolved
+  try {
+    const source = await inspectTransferSource(resolved.sourcePath, {
+      contextType: 'software',
+      label: resolved.label
+    })
+    const token = randomUUID()
+    transferSources.set(token, {
+      ...source,
+      ownerId: event.sender.id,
+      expiresAt: Date.now() + 30 * 60 * 1000
+    })
+    return { status: 'ready', token, source }
+  } catch (error) {
+    return {
+      status: 'blocked',
+      reason: error.message || '该软件不能安全迁移。',
+      action: software?.uninstallAvailable ? 'open-uninstall-settings' : null
+    }
+  }
+})
+ipcMain.handle('trashvoid:select-transfer-destination', async (event, sourceToken) => {
+  const source = transferSources.get(sourceToken)
+  if (!source || source.ownerId !== event.sender.id || source.expiresAt < Date.now()) {
+    transferSources.delete(sourceToken)
+    return { status: 'blocked', reason: '来源选择已经过期，请重新选择。' }
+  }
+  const sourceDrive = path.parse(source.sourcePath).root.slice(0, 2).toUpperCase()
+  const drives = await listDrives()
+  const alternativeDrive = drives.find((drive) => drive.letter.toUpperCase() !== sourceDrive)
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: '选择新位置的上一级文件夹',
+    defaultPath: alternativeDrive ? `${alternativeDrive.letter}\\` : undefined,
+    properties: ['openDirectory', 'createDirectory']
+  })
+  if (selection.canceled || selection.filePaths.length !== 1) return { status: 'cancelled' }
+  try {
+    const plan = await prepareTransfer({
+      sourcePath: source.sourcePath,
+      destinationRoot: selection.filePaths[0],
+      contextType: source.contextType,
+      label: source.name
+    })
+    transferPlans.set(plan.id, {
+      ownerId: event.sender.id,
+      plan
+    })
+    transferSources.delete(sourceToken)
+    return { status: 'ready', token: plan.id, plan: publicTransferPlan(plan) }
+  } catch (error) {
+    return { status: 'blocked', reason: error.message || '目标位置不适合迁移。' }
+  }
+})
+ipcMain.handle('trashvoid:execute-transfer', async (event, transferToken) => {
+  const pending = transferPlans.get(transferToken)
+  transferPlans.delete(transferToken)
+  if (!pending || pending.ownerId !== event.sender.id) {
+    return { status: 'blocked', reason: '迁移计划已经失效，请重新检查。' }
+  }
+  if (activeTransfers.has(event.sender.id)) {
+    return { status: 'blocked', reason: '已有迁移正在进行，请等待完成。' }
+  }
+  activeTransfers.add(event.sender.id)
+  try {
+    const result = await executeTransfer(pending.plan, {
+      trashItem,
+      runningCheck: runningProcessesInside,
+      onProgress: (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('trashvoid:transfer-progress', { transferToken, ...progress })
+        }
+      }
+    })
+    scanManifests.clear()
+    await clearScanCache()
+    return result
+  } catch (error) {
+    return {
+      status: error.name === 'AbortError' ? 'cancelled' : 'failed',
+      reason: error.message || '迁移没有完成，原内容已保留。'
+    }
+  } finally {
+    activeTransfers.delete(event.sender.id)
+  }
+})
 ipcMain.handle('trashvoid:get-recycle-bin-info', async (_event, retentionDays) => {
   const snapshot = await getRecycleBinSnapshot(retentionDays)
   const { items, cutoffMs, ...info } = snapshot
@@ -356,16 +537,26 @@ ipcMain.handle('trashvoid:show-item-in-folder', (_event, targetPath) => {
 })
 ipcMain.handle('trashvoid:open-uninstall-settings', () => shell.openExternal('ms-settings:appsfeatures'))
 ipcMain.handle('trashvoid:open-recycle-bin', async () => {
-  if (process.platform === 'win32') {
-    try {
-      await execFileAsync('explorer.exe', ['shell:RecycleBinFolder'], { windowsHide: true })
-      return true
-    } catch {
-      // Fall through to Electron's external opener.
-    }
+  if (process.platform !== 'win32') return false
+  const explorerPath = process.env.SystemRoot
+    ? path.join(process.env.SystemRoot, 'explorer.exe')
+    : 'explorer.exe'
+  try {
+    const child = spawn(
+      explorerPath,
+      ['shell:::{645FF040-5081-101B-9F08-00AA002F954E}'],
+      { detached: true, stdio: 'ignore', windowsHide: false }
+    )
+    return await new Promise((resolve) => {
+      child.once('spawn', () => {
+        child.unref()
+        resolve(true)
+      })
+      child.once('error', () => resolve(false))
+    })
+  } catch {
+    return false
   }
-  const error = await shell.openExternal('shell:RecycleBinFolder')
-  return !error
 })
 ipcMain.handle('trashvoid:scan-drive', async (event, drive, scanId) => {
   const controller = new AbortController()
@@ -457,6 +648,9 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: '#060d1d',
     title: 'TrashVoid',
+    icon: app.isPackaged
+      ? path.join(process.resourcesPath, 'trashvoid-blackhole.ico')
+      : path.join(__dirname, '../build/trashvoid.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -477,6 +671,7 @@ function createWindow() {
   })
 
   mainWindow.on('closed', () => {
+    for (const session of capacityScans.values()) session.controller.abort()
     mainWindow = null
   })
 }

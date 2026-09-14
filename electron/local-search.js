@@ -1,104 +1,172 @@
 const fs = require('node:fs/promises')
-const os = require('node:os')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { explainAdvancedFile } = require('./advanced-tools')
-const { listUserSoftware, measureSoftwareDirectory } = require('./software-catalog')
-
-const LARGE_FILE_BYTES = 100 * 1024 ** 2
-const LARGE_SOFTWARE_BYTES = 500 * 1024 ** 2
+const { explainAdvancedFile, listInstalledApps } = require('./advanced-tools')
+const { measureSoftwareDirectory } = require('./software-catalog')
 const MAX_SEARCH_MS = 30000
-const SKIPPED_DIRECTORIES = new Set(['appdata', 'node_modules', 'windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin', 'system volume information'])
+const MAX_RESULTS = 1000
+const SKIPPED_DIRECTORIES = new Set(['$recycle.bin', 'system volume information'])
+const PRESERVED_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data',
+  'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
+  'database', 'program-resource', 'executable', 'unknown'])
 
-function driveFromRoots(roots) {
-  return String(roots.find(root => /^[A-Za-z]:\\$/.test(root)) || roots[0] || '').slice(0, 2).toUpperCase()
-}
-
-function isInsideDrive(target, drive) {
-  return String(target || '').slice(0, 2).toUpperCase() === drive
-}
-
-async function buildSearchRoots(roots, software, needle) {
-  const drive = driveFromRoots(roots)
-  const searchRoots = []
-  const home = os.homedir()
-  if (isInsideDrive(home, drive)) {
-    for (const name of ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Videos']) {
-      const root = path.join(home, name)
-      try { if ((await fs.stat(root)).isDirectory()) searchRoots.push(root) } catch {}
-    }
+function normalizeSearchOptions(options = {}) {
+  if (!options || typeof options !== 'object') throw new Error('搜索条件无效')
+  const result = { kind: options.kind ?? 'all' }
+  if (!['all', 'file', 'software'].includes(result.kind)) throw new Error('搜索类型无效')
+  for (const [key, fallback] of [['minFileMB', 100], ['minSoftwareMB', 0]]) {
+    const value = options[key] ?? fallback
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 104857600) throw new Error('最小大小需为 0–104857600 MB，0 表示不限')
+    result[key] = value
   }
-  for (const app of software) {
-    if (!`${app.name} ${app.path}`.toLowerCase().includes(needle) || !app.sizePath) continue
-    if (!searchRoots.some(root => root.toLowerCase() === app.sizePath.toLowerCase())) searchRoots.push(app.sizePath)
-  }
-  return [...new Set(searchRoots)]
+  return result
 }
 
-async function searchLocal(roots, query, signal, progress = () => {}) {
-  const needle = String(query || '').trim().toLowerCase()
-  if (!needle || needle.length > 200) throw new Error('请输入 1–200 字的名称或路径')
+function normalizedPath(target) { return path.resolve(target).toLowerCase() }
+function insideRoots(target, roots) {
+  if (!target || !path.isAbsolute(target)) return false
+  const resolved = normalizedPath(target)
+  return roots.some(root => resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep))
+}
+
+async function searchLocal(roots, query, signal, progress = () => {}, options = {}, dependencies = {}) {
+  const filters = normalizeSearchOptions(options)
+  const text = String(query || '').trim().replace(/^"(.*)"$/, '$1')
+  if (text.length > 2000) throw new Error('名称或路径不能超过 2000 字')
+  if (!Array.isArray(roots) || !roots.length || roots.some(root => !path.isAbsolute(root))) throw new Error('没有可搜索的本机磁盘')
+  let searchRoots = [...new Map(roots.map(root => [normalizedPath(root), path.resolve(root)])).values()]
+  const allowedRoots = searchRoots.map(normalizedPath)
+  const directPath = path.isAbsolute(text)
+  if (directPath) {
+    if (!insideRoots(text, allowedRoots)) throw new Error('这个路径不在所选磁盘，请切换搜索范围')
+    try { await fs.lstat(text) } catch { throw new Error('找不到这个路径或没有读取权限') }
+    searchRoots = [path.resolve(text)]
+  }
+  const needle = directPath ? normalizedPath(text) : text.toLowerCase()
   const items = []
   const seen = new Set()
   let checked = 0
   let unreadable = 0
+  let skippedDirectories = 0
+  let filteredBySize = 0
+  let unknownSoftwareSizes = 0
+  let incompleteSoftwareSizes = 0
+  let softwareError = ''
+  let stopReason = ''
+  let sent = 0
+  let lastProgressAt = 0
   const deadline = Date.now() + MAX_SEARCH_MS
-  const drive = driveFromRoots(roots)
-  const software = await listUserSoftware({ drive, measureDirectories: false })
-  const searchRoots = await buildSearchRoots(roots, software, needle)
-  const matchedSoftware = await Promise.all(software
-    .filter(app => `${app.name} ${app.path}`.toLowerCase().includes(needle))
-    .slice(0, 40)
-    .map(async app => {
-      let measuredBytes = app.bytes
-      let partial = false
-      if (app.sizePath) {
-        const measurement = await measureSoftwareDirectory(app.sizePath)
-        measuredBytes = measurement.bytes
-        partial = measurement.partial
+  const maxResults = dependencies.maxResults ?? MAX_RESULTS
+  const stopped = () => {
+    if (signal?.aborted) stopReason = 'cancelled'
+    else if (Date.now() >= deadline) stopReason = 'time-limit'
+    else if (items.length >= maxResults) stopReason = 'result-limit'
+    return Boolean(stopReason)
+  }
+  function publish(phase, force = false) {
+    if (!force && Date.now() - lastProgressAt < 120) return
+    progress({ checked, found: items.length, phase, items: items.slice(sent) })
+    sent = items.length
+    lastProgressAt = Date.now()
+  }
+  async function addFile(target, stat) {
+    const key = normalizedPath(target)
+    if (!key.includes(needle) || seen.has(key)) return
+    if (stat.size < filters.minFileMB * 1024 ** 2) { filteredBySize++; return }
+    const explanation = explainAdvancedFile(target)
+    const protectedPath = /[\\/](windows|program files(?: \(x86\))?|programdata|appdata|\$recycle.bin|system volume information)([\\/]|$)/i.test(target)
+    items.push({ id: randomUUID(), name: path.basename(target), path: target, bytes: stat.size,
+      mtimeMs: stat.mtimeMs, kind: 'file', ...explanation,
+      canDelete: !protectedPath && explanation.risk !== 'forbidden' &&
+        !PRESERVED_KINDS.has(explanation.explanationKind) && !/\.(exe|dll|sys|lnk|url)$/i.test(target) })
+    seen.add(key)
+  }
+  publish('正在准备搜索', true)
+  if (filters.kind !== 'file' && !stopped()) {
+    publish('正在读取桌面软件和系统安装记录', true)
+    let software = []
+    try { software = await (dependencies.listSoftware || listInstalledApps)({ measureDirectories: false }) }
+    catch { softwareError = '部分软件信息未能读取' }
+    const measurements = new Map()
+    const softwareDeadline = filters.kind === 'all' ? Math.min(deadline, Date.now() + 8000) : deadline
+    for (const app of software) {
+      if (stopped()) break
+      const location = app.sizePath || app.executablePath || app.path || app.location || app.shortcutPath
+      if (!insideRoots(location, allowedRoots)) continue
+      if (!`${app.name} ${app.path || ''} ${app.location || ''} ${app.sizePath || ''}`.toLowerCase().includes(needle)) continue
+      let bytes = app.bytes
+      let sizePartial = app.sizePartial === true
+      let sizeScope = app.sizeScope
+      const sizeRoot = app.sizePath || (app.source === 'installed-registry' && bytes == null ? app.location : '')
+      if (sizeRoot) {
+        const key = normalizedPath(sizeRoot)
+        if (!measurements.has(key)) {
+          publish(`正在统计软件文件夹：${app.name}`, true)
+          try { measurements.set(key, Date.now() >= softwareDeadline ? { bytes: null, partial: true } :
+            await (dependencies.measureDirectory || measureSoftwareDirectory)(sizeRoot,
+              { signal, deadline: Math.min(softwareDeadline, Date.now() + 2000) })) }
+          catch { measurements.set(key, { bytes: null, partial: true }) }
+        }
+        const measurement = measurements.get(key)
+        bytes = measurement.bytes
+        sizePartial = measurement.partial
+        sizeScope = 'software-directory'
       }
-      if (measuredBytes == null || measuredBytes < LARGE_SOFTWARE_BYTES) return null
-      return { ...app, bytes: measuredBytes, sizePartial: partial }
-    }))
-  for (const app of matchedSoftware.filter(Boolean)) {
-    if (signal.aborted) break
-    items.push({ ...app, id: randomUUID(), kind: 'software', canDelete: false })
-    seen.add(app.path.toLowerCase())
+      if (signal?.aborted) { stopReason = 'cancelled'; break }
+      if (sizePartial) incompleteSoftwareSizes++
+      if (sizeScope === 'executable-only' || bytes == null || (sizePartial && bytes < filters.minSoftwareMB * 1024 ** 2)) {
+        unknownSoftwareSizes++
+        if (filters.minSoftwareMB > 0) continue
+      } else if (bytes < filters.minSoftwareMB * 1024 ** 2) { filteredBySize++; continue }
+      const key = normalizedPath(app.path || location)
+      if (seen.has(key)) continue
+      items.push({ ...app, bytes, sizePartial, sizeScope, path: app.path || location,
+        id: randomUUID(), kind: 'software', canDelete: false })
+      seen.add(key)
+      publish('已找到软件，正在继续搜索')
+    }
   }
   const queue = [...searchRoots]
+  const visited = new Set()
   let cursor = 0
-  let partial = false
-  outer: while (cursor < queue.length) {
-    if (signal.aborted || Date.now() > deadline) { partial = true; break }
+  outer: while (filters.kind !== 'software' && cursor < queue.length) {
+    if (stopped()) break
     const directory = queue[cursor++]
-    if (SKIPPED_DIRECTORIES.has(path.basename(directory).toLowerCase())) continue
+    const directoryKey = normalizedPath(directory)
+    if (visited.has(directoryKey)) continue
+    visited.add(directoryKey)
+    if (SKIPPED_DIRECTORIES.has(path.basename(directory).toLowerCase())) { skippedDirectories++; continue }
     let entries
-    try { entries = await fs.readdir(directory, { withFileTypes: true }) } catch { unreadable++; continue }
+    try {
+      const stat = await fs.lstat(directory)
+      if (stat.isSymbolicLink()) { skippedDirectories++; continue }
+      if (stat.isFile()) { checked++; await addFile(directory, stat); continue }
+      entries = await fs.readdir(directory, { withFileTypes: true })
+    } catch { unreadable++; continue }
     for (const entry of entries) {
-      if (signal.aborted || Date.now() > deadline || items.length >= 1000) { partial = true; break outer }
+      if (stopped()) break outer
       const target = path.join(directory, entry.name)
-      if (entry.isSymbolicLink()) continue
+      if (entry.isSymbolicLink()) { skippedDirectories++; continue }
       if (entry.isDirectory()) {
-        if (!SKIPPED_DIRECTORIES.has(entry.name.toLowerCase())) queue.push(target)
+        queue.push(target)
         continue
       }
       if (!entry.isFile()) continue
       checked++
-      if (checked % 500 === 0) { progress({ checked, found: items.length }); await new Promise(resolve => setImmediate(resolve)) }
-      if (!target.toLowerCase().includes(needle) || seen.has(target.toLowerCase())) continue
+      if (checked % 250 === 0) { publish('正在搜索文件'); await new Promise(resolve => setImmediate(resolve)) }
+      if (!normalizedPath(target).includes(needle) || seen.has(normalizedPath(target))) continue
       try {
         const stat = await fs.lstat(target)
-        if (stat.size < LARGE_FILE_BYTES) continue
-        const explanation = explainAdvancedFile(target)
-        const protectedPath = /[\\/](windows|program files(?: \(x86\))?|programdata|\$recycle.bin|system volume information)([\\/]|$)/i.test(target)
-        items.push({ id: randomUUID(), name: entry.name, path: target, bytes: stat.size,
-          mtimeMs: stat.mtimeMs, kind: 'file', ...explanation,
-          canDelete: !protectedPath && explanation.risk !== 'forbidden' })
+        if (stat.isFile()) await addFile(target, stat)
       } catch { unreadable++ }
     }
+    publish('正在搜索文件')
   }
+  publish(stopReason === 'cancelled' ? '已停止，保留找到的结果' : '搜索完成', true)
   items.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1))
-  return { items, checked, unreadable, partial: partial || unreadable > 0 }
+  return { items, checked, unreadable, skippedDirectories, filteredBySize, unknownSoftwareSizes, incompleteSoftwareSizes,
+    softwareError, stopReason, partial: Boolean(stopReason || unreadable || softwareError || unknownSoftwareSizes || incompleteSoftwareSizes),
+    searchedRoots: searchRoots, maxDurationMs: MAX_SEARCH_MS, maxResults, filters }
 }
 
 async function validateSearchDeletion(item, exclusions) {
@@ -116,4 +184,4 @@ async function validateSearchDeletion(item, exclusions) {
   if (!stat.isFile() || stat.size !== item.bytes || stat.mtimeMs !== item.mtimeMs) throw new Error('文件已变化，请重新搜索')
   return target
 }
-module.exports = { searchLocal, validateSearchDeletion }
+module.exports = { searchLocal, validateSearchDeletion, normalizeSearchOptions }

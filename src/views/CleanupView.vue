@@ -4,6 +4,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import GuideCallout from '../components/GuideCallout.vue'
 import TrashVoidMascot from '../components/TrashVoidMascot.vue'
+import { summarizeCleanup, formatBytes, itemBytes } from '../utils/space-summary.mjs'
 
 const props = defineProps({
   groups: { type: Array, required: true },
@@ -25,8 +26,12 @@ const deleting = ref(false)
 const errorMessage = ref('')
 const riskFilter = ref('all')
 const itemLimit = ref(40)
-const memoryLoading = ref(false)
-const memoryInfo = ref({ totalGb: 0, usedGb: 0, freeGb: 0, processes: [] })
+const bucketLimits = ref({})
+function toggleBucket(bucket, checked) {
+  const ids = new Set(bucket.items.map(item => item.id))
+  selected.value = checked ? [...new Set([...selected.value, ...ids])] : selected.value.filter(id => !ids.has(id))
+}
+function bucketSelected(bucket) { return bucket.items.filter(item => selected.value.includes(item.id)).length }
 const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
 const exclusionDialogOpen = ref(false)
 const exclusions = ref([])
@@ -50,7 +55,7 @@ const selectedItems = computed(() => {
     .filter((item) => selected.value.includes(item.id))
 })
 
-const selectedSizeGb = computed(() => selectedItems.value.reduce((sum, item) => sum + Number(item.sizeGb || 0), 0))
+const selectedBytes = computed(() => selectedItems.value.reduce((sum, item) => sum + itemBytes(item), 0))
 const safeItems = computed(() => props.groups
   .filter((group) => group.key === 'safe')
   .flatMap((group) => group.items))
@@ -66,18 +71,6 @@ const selectableItems = computed(() => props.groups
 const selectableIds = computed(() => selectableItems.value.map((item) => item.id))
 const allSelected = computed(() => selectableIds.value.length > 0 && selectableIds.value.every((id) => selected.value.includes(id)))
 const selectionIndeterminate = computed(() => selected.value.length > 0 && !allSelected.value)
-
-async function loadMemory() {
-  if (!window.trashVoidAPI?.listMemoryProcesses) return
-  memoryLoading.value = true
-  try {
-    memoryInfo.value = await window.trashVoidAPI.listMemoryProcesses()
-  } catch {
-    memoryInfo.value = { totalGb: 0, usedGb: 0, freeGb: 0, processes: [] }
-  } finally {
-    memoryLoading.value = false
-  }
-}
 
 function toggleAll(value) {
   selected.value = value ? [...selectableIds.value] : []
@@ -100,13 +93,8 @@ function clearSelection() {
   selected.value = []
 }
 
-function openTaskManager() {
-  window.trashVoidAPI?.openTaskManager?.()
-}
-
 onMounted(() => {
   if (props.quickMode) selectSafe()
-  loadMemory()
   stopCleanupProgress = window.trashVoidAPI?.onCleanupProgress?.((progress) => {
     if (!deleting.value) return
     cleanupProgress.value = {
@@ -130,7 +118,8 @@ const visibleGroups = computed(() => {
       return {
         ...group,
         totalItems: filteredItems.length,
-        items: filteredItems.slice(0, itemLimit.value)
+        items: filteredItems,
+        buckets: summarizeCleanup([{ ...group, items: filteredItems }]).slice(0, itemLimit.value)
       }
     })
     .filter((group) => group.items.length > 0)
@@ -236,7 +225,7 @@ async function submit() {
       return
     }
     emit('done', {
-      bytes: Math.round(selectedSizeGb.value * 1024 * 1024 * 1024),
+      bytes: selectedBytes.value,
       count: selectedItems.value.length,
       results: selectedItems.value.map((item) => ({
         id: item.id,
@@ -244,7 +233,7 @@ async function submit() {
         path: item.path,
         status: 'trashed',
         count: 1,
-        bytes: Math.round((Number(item.sizeGb) || 0) * 1024 ** 3)
+        bytes: itemBytes(item)
       }))
     })
     return
@@ -286,7 +275,7 @@ async function submit() {
     <header class="topbar">
       <div class="brand"><span class="brand-mark">TV</span> TrashVoid</div>
       <div class="topbar-actions">
-        <el-button text @click="$emit('back')">返回空间清理</el-button>
+        <el-button text :disabled="deleting" @click="$emit('back')">返回空间清理</el-button>
       </div>
     </header>
 
@@ -310,7 +299,7 @@ async function submit() {
         <span class="safe"><i></i>可放心清理</span>
         <span class="caution"><i></i>需要你确认</span>
         <span class="forbidden"><i></i>已保护</span>
-        <small>文件只用颜色标记风险，点击“AI 解释”时再查看具体原因。</small>
+        <small>相同用途合并说明，展开后可逐项检查大小和位置。</small>
       </div>
 
       <section v-if="scanTruncations.length" class="scan-limit-alert panel" role="status">
@@ -356,7 +345,7 @@ async function submit() {
         </div>
         <div class="quick-confirm-count">
           <span>准备清理</span>
-          <strong>{{ selected.length }} 项 · {{ selectedSizeGb.toFixed(2) }} GB</strong>
+          <strong>{{ selected.length }} 项 · {{ formatBytes(selectedBytes) }}</strong>
         </div>
         <ul>
           <li><el-icon><CircleCheck /></el-icon> 只清理规则明确的缓存、日志和临时文件</li>
@@ -380,7 +369,7 @@ async function submit() {
         </div>
       </el-dialog>
 
-      <el-dialog v-model="explanationDialogOpen" title="AI 解释" width="560px">
+      <el-dialog v-model="explanationDialogOpen" title="用途与处理影响" width="560px">
         <template v-if="explanationItem">
           <h3 class="explanation-dialog-title">{{ explanationItem.name }}</h3>
           <p class="explanation-dialog-copy">{{ plainSummaryFor(explanationItem) }}</p>
@@ -420,30 +409,15 @@ async function submit() {
             <span class="muted">不用逐项勾选</span>
           </div>
           <el-checkbox
+            :disabled="deleting"
             :model-value="allSelected"
             :indeterminate="selectionIndeterminate"
             @change="toggleAll"
           >
             全选可清理项
           </el-checkbox>
-          <el-button size="small" @click="guideActive ? selectSafeFromGuide() : selectSafe()">只选低风险</el-button>
-          <el-button size="small" text @click="clearSelection">清空选择</el-button>
-        </div>
-
-        <div class="memory-summary panel">
-          <div>
-            <strong>内存占用</strong>
-            <span v-if="memoryLoading" class="muted">正在读取…</span>
-            <span v-else-if="memoryInfo.totalGb">已用 {{ memoryInfo.usedGb }} / {{ memoryInfo.totalGb }} GB</span>
-            <span v-else class="muted">暂时无法读取</span>
-          </div>
-          <span v-if="memoryInfo.processes?.length" class="muted">
-            最高：{{ memoryInfo.processes[0].name }} {{ memoryInfo.processes[0].memoryMb }} MB
-          </span>
-          <div class="memory-summary-actions">
-            <el-button size="small" text @click="loadMemory">刷新</el-button>
-            <el-button size="small" @click="openTaskManager">任务管理器</el-button>
-          </div>
+          <el-button size="small" :disabled="deleting" @click="guideActive ? selectSafeFromGuide() : selectSafe()">只选低风险</el-button>
+          <el-button size="small" text :disabled="deleting" @click="clearSelection">清空选择</el-button>
         </div>
       </div>
 
@@ -460,7 +434,7 @@ async function submit() {
         </div>
         <div v-else>
           <span class="bar-count">已选 {{ selected.length }} 项</span>
-          <span class="bar-size">共 {{ selectedSizeGb.toFixed(2) }} GB</span>
+          <span class="bar-size">共 {{ formatBytes(selectedBytes) }}</span>
         </div>
         <button
           type="button"
@@ -490,20 +464,27 @@ async function submit() {
           </div>
 
           <div v-if="group.key !== 'caution' || cautionOpen" class="zone-items">
+            <div v-for="bucket in group.buckets" :key="bucket.key" class="purpose-bucket">
+              <div class="bucket-heading">
+                <el-checkbox v-if="bucket.risk !== 'forbidden'" :disabled="deleting" :model-value="bucketSelected(bucket) === bucket.items.length" :indeterminate="bucketSelected(bucket) > 0 && bucketSelected(bucket) < bucket.items.length" @change="toggleBucket(bucket, $event)">选择本组</el-checkbox>
+                <strong>{{ bucket.name }}</strong><span>{{ formatBytes(bucket.bytes) }} · {{ bucket.items.length }} 项</span>
+              </div>
+              <p class="bucket-summary">{{ bucket.summary }}</p>
+              <details><summary>查看文件和位置</summary>
             <el-checkbox-group v-model="selected">
               <div
-                v-for="item in group.items"
+                v-for="item in bucket.items.slice(0, bucketLimits[bucket.key] || 40)"
                 :key="item.id"
                 class="cleanup-item"
                 :class="`risk-${item.risk || group.key}`"
               >
                 <span class="risk-dot" aria-hidden="true"></span>
-                <el-checkbox v-if="group.key !== 'forbidden'" :value="item.id" class="item-check" />
+                <el-checkbox v-if="group.key !== 'forbidden'" :disabled="deleting" :value="item.id" class="item-check" />
                 <span v-else class="lock-icon"><el-icon><Lock /></el-icon></span>
                 <div class="item-main">
                   <div class="item-title-row">
                     <span class="item-name">{{ item.name }}</span>
-                    <span class="item-size">{{ item.sizeGb }} GB</span>
+                    <span class="item-size">{{ formatBytes(item.bytes ?? Number(item.sizeGb || 0) * 1024 ** 3) }}</span>
                     <button
                       type="button"
                       class="item-location"
@@ -511,26 +492,31 @@ async function submit() {
                     >
                       查找位置
                     </button>
-                    <button type="button" class="item-location" @click.stop="openExplanation(item)">AI 解释</button>
+                    <button type="button" class="item-location" @click.stop="openExplanation(item)">用途与影响</button>
                     <button
                       v-if="group.key !== 'forbidden' && desktopExclusionsAvailable"
                       type="button"
                       class="item-location"
+                      :disabled="deleting"
                       @click.stop="excludeItem(item)"
                     >
                       以后忽略
                     </button>
                   </div>
+                  <span class="bucket-path" :title="item.path">{{ item.path }}</span>
                 </div>
               </div>
             </el-checkbox-group>
+                <button v-if="bucket.items.length > (bucketLimits[bucket.key] || 40)" class="load-more" type="button" @click="bucketLimits[bucket.key] = (bucketLimits[bucket.key] || 40) + 100">显示本组更多文件</button>
+              </details>
+            </div>
             <button
-              v-if="group.totalItems > group.items.length"
+              v-if="summarizeCleanup([group]).length > group.buckets.length"
               type="button"
               class="load-more"
               @click="loadMore"
             >
-              加载更多（剩余 {{ group.totalItems - group.items.length }} 项）
+              显示更多用途分类
             </button>
           </div>
         </section>
@@ -542,6 +528,7 @@ async function submit() {
 </template>
 
 <style scoped>
+.purpose-bucket{border-top:1px solid #e1eaf3;padding:16px 0}.bucket-heading{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.bucket-heading strong{font-size:15px;flex:1;min-width:130px}.bucket-heading>span{font-size:13px;color:#63758b;white-space:nowrap}.bucket-summary{font-size:14px;line-height:1.7;margin:8px 0;color:#304861}.purpose-bucket summary{color:#286e9b;cursor:pointer;font-size:12px;padding:5px 0}.bucket-path{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#6b7f94}.purpose-bucket details{min-width:0}
 .cleanup-page {
   padding-bottom: 96px;
 }
@@ -826,7 +813,7 @@ async function submit() {
 
 .cleanup-tools {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 12px;
   margin-top: 18px;
 }
@@ -976,6 +963,7 @@ async function submit() {
 }
 
 .item-size {
+  font-size: 13px;
   min-width: 70px;
   text-align: right;
   padding: 2px 8px;

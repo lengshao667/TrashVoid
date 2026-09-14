@@ -1,5 +1,5 @@
 param(
-  [string]$Source = (Join-Path $PSScriptRoot '..\src\assets\trashvoid-mascot-pearl.jpg'),
+  [string]$Source = (Join-Path $PSScriptRoot '..\src\assets\trashvoid-black-hole-gradient.png'),
   [string]$Output = (Join-Path $PSScriptRoot '..\build\trashvoid.ico'),
   [string]$Preview = ''
 )
@@ -15,22 +15,6 @@ $outputDirectory = [IO.Path]::GetDirectoryName($outputPath)
 
 $sourceImage = [Drawing.Bitmap]::FromFile($sourcePath)
 $pngImages = [Collections.Generic.List[byte[]]]::new()
-
-function New-RoundedPath {
-  param(
-    [Drawing.RectangleF]$Rectangle,
-    [single]$Radius
-  )
-
-  $path = [Drawing.Drawing2D.GraphicsPath]::new()
-  $diameter = $Radius * 2
-  $path.AddArc($Rectangle.X, $Rectangle.Y, $diameter, $diameter, 180, 90)
-  $path.AddArc($Rectangle.Right - $diameter, $Rectangle.Y, $diameter, $diameter, 270, 90)
-  $path.AddArc($Rectangle.Right - $diameter, $Rectangle.Bottom - $diameter, $diameter, $diameter, 0, 90)
-  $path.AddArc($Rectangle.X, $Rectangle.Bottom - $diameter, $diameter, $diameter, 90, 90)
-  $path.CloseFigure()
-  return $path
-}
 
 function New-IconBitmap {
   param(
@@ -48,24 +32,9 @@ function New-IconBitmap {
     $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::HighQuality
 
-    $tileInset = [Math]::Max(1, [int][Math]::Round($Size * 0.035))
-    $tileRect = [Drawing.RectangleF]::new($tileInset, $tileInset, $Size - 2 * $tileInset, $Size - 2 * $tileInset)
-    $tilePath = New-RoundedPath -Rectangle $tileRect -Radius ([single]($Size * 0.19))
-    $tileBrush = [Drawing.SolidBrush]::new([Drawing.Color]::White)
-    $tilePen = [Drawing.Pen]::new([Drawing.Color]::FromArgb(210, 41, 190, 229), [Math]::Max(1, $Size * 0.012))
-    $subjectInset = [Math]::Max(1, [int][Math]::Round($Size * 0.055))
-    $subjectRect = [Drawing.Rectangle]::new($subjectInset, $subjectInset, $Size - 2 * $subjectInset, $Size - 2 * $subjectInset)
-    try {
-      $graphics.FillPath($tileBrush, $tilePath)
-      $graphics.SetClip($tilePath)
-      $graphics.DrawImage($Image, $subjectRect)
-      $graphics.ResetClip()
-      $graphics.DrawPath($tilePen, $tilePath)
-    } finally {
-      $tilePen.Dispose()
-      $tileBrush.Dispose()
-      $tilePath.Dispose()
-    }
+    $destinationRect = [Drawing.Rectangle]::new(0, 0, $Size, $Size)
+    $sourceRect = [Drawing.Rectangle]::new(0, 0, $Image.Width, $Image.Height)
+    $graphics.DrawImage($Image, $destinationRect, $sourceRect, [Drawing.GraphicsUnit]::Pixel)
 
     return $canvas
   } finally {

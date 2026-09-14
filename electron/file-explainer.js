@@ -275,11 +275,11 @@ function summaryLead(explanation) {
 function buildPlainSummary(explanation = {}, risk = 'caution') {
   const lead = summaryLead(explanation)
   const kind = explanation.kind || 'unknown'
-  if (explanation.source === 'context-rule') return `${lead}，${explanation.result}`
 
   if (risk === 'forbidden') {
     return `${lead}，不建议删除，否则可能影响系统或软件正常运行。`
   }
+  if (explanation.source === 'context-rule') return `${lead}，${explanation.result}`
 
   if (kind === 'partial-download') {
     return `${lead}，如果不打算继续下载，建议删除；下载还在进行就不要删。`

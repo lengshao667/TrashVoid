@@ -1,0 +1,391 @@
+{
+  "mode": "assistant-authored simulated HTTP provider; NOT live external model inference",
+  "checks": [
+    {
+      "name": "Unconfigured AI stops before making a request",
+      "result": "passed"
+    },
+    {
+      "name": "Compatible HTTP endpoint and response decoding",
+      "result": "passed"
+    },
+    {
+      "name": "No full path or private username in outgoing requests",
+      "result": "passed"
+    },
+    {
+      "name": "Repeated features reuse the cache",
+      "result": "passed"
+    },
+    {
+      "name": "Distinct applications and cache contexts retain distinct features and answers",
+      "result": "passed"
+    },
+    {
+      "name": "401 error is surfaced and subsequent calls recover",
+      "result": "passed"
+    },
+    {
+      "name": "invalid-json error is surfaced and subsequent calls recover",
+      "result": "passed"
+    },
+    {
+      "name": "empty error is surfaced and subsequent calls recover",
+      "result": "passed"
+    },
+    {
+      "name": "Service prevents concurrent requests",
+      "result": "passed"
+    },
+    {
+      "name": "UI replaces ratings with one initially-off AI switch",
+      "result": "passed"
+    },
+    {
+      "name": "Cancelling consent makes no network request",
+      "result": "passed"
+    },
+    {
+      "name": "AI replaces the local purpose with one core sentence, without repeated explanation or provenance",
+      "result": "passed"
+    },
+    {
+      "name": "UI displays HTTP errors and exits loading state",
+      "result": "passed"
+    },
+    {
+      "name": "Model markup renders as text, not executable HTML",
+      "result": "passed"
+    },
+    {
+      "name": "Changing the inspected file discards the previous in-flight answer",
+      "result": "passed"
+    },
+    {
+      "name": "Turning AI off prevents calls for subsequently inspected files",
+      "result": "passed"
+    }
+  ],
+  "samples": [
+    {
+      "id": "shader",
+      "localKind": "shader-cache",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "《霍格沃茨之遗》",
+        "softwarePurpose": "游戏",
+        "extension": ".ushaderprecache",
+        "category": "游戏或图形程序着色器缓存",
+        "localDescription": "游戏或图形程序着色器缓存",
+        "publicNameClues": [],
+        "kind": "shader-cache",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "删除后通常会重新生成，首次启动游戏或进入场景时可能出现短暂卡顿。",
+        "preserve": false,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "匹配本地已知软件名称或目录特征",
+          "本地用途分类：游戏或图形程序着色器缓存",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是游戏或图形程序的着色器预缓存，用来减少画面编译等待。已识别的游戏线索是《霍格沃茨之遗》；仅凭这些特征无法验证文件内容或当前是否可清理。",
+      "assistantAssessment": "游戏着色器缓存，可重建；不能仅凭用途判断此文件现在可删除。"
+    },
+    {
+      "id": "browser-cache",
+      "localKind": "browser-gpu-cache",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "Google Chrome",
+        "softwarePurpose": "浏览器",
+        "extension": "未知",
+        "category": "浏览器图形渲染缓存",
+        "localDescription": "浏览器图形渲染缓存",
+        "publicNameClues": [],
+        "kind": "browser-gpu-cache",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "删除后浏览器会按需重新生成，首次打开部分网页可能稍慢。",
+        "preserve": false,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "匹配本地已知软件名称或目录特征",
+          "本地用途分类：浏览器图形渲染缓存",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是 Chrome 的图形渲染缓存，用来加快网页图形显示；缓存可以重新生成，但当前是否可清理仍需由本地规则核对。",
+      "assistantAssessment": "Chrome 图形缓存，AI 特征必须包含图形缓存语义。"
+    },
+    {
+      "id": "login",
+      "localKind": "account-data",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "Google Chrome",
+        "softwarePurpose": "浏览器",
+        "extension": "未知",
+        "category": "账号、会话或网站本地数据",
+        "localDescription": "Google Chrome相关的账号、会话或网站本地数据。",
+        "publicNameClues": [],
+        "kind": "account-data",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "建议保留，删除可能丢失登录状态或本地资料。",
+        "preserve": true,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "匹配本地已知软件名称或目录特征",
+          "本地用途分类：账号、会话或网站本地数据",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是浏览器账号、登录或会话相关数据，可能影响登录状态；当前特征不足以确定其内部具体内容。",
+      "assistantAssessment": "浏览器账户或登录相关数据，应保留。"
+    },
+    {
+      "id": "save",
+      "localKind": "game-save",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "《霍格沃茨之遗》",
+        "softwarePurpose": "游戏",
+        "extension": ".sav",
+        "category": "存档数据",
+        "localDescription": "《霍格沃茨之遗》相关的存档数据。",
+        "publicNameClues": [],
+        "kind": "game-save",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "建议保留，删除可能丢失游戏进度。",
+        "preserve": true,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "匹配本地已知软件名称或目录特征",
+          "本地用途分类：存档数据",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是游戏存档数据，用来保存游戏进度或状态；名称中有 cache 也不能当作普通缓存处理。",
+      "assistantAssessment": "游戏存档；文件名含 cache 不改变其存档用途。"
+    },
+    {
+      "id": "settings",
+      "localKind": "software-config",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "Discord",
+        "softwarePurpose": "聊天与会议",
+        "extension": ".ini",
+        "category": "设置或配置文件",
+        "localDescription": "Discord相关的设置或配置文件。",
+        "publicNameClues": [],
+        "kind": "software-config",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "建议保留，删除可能重置设置或影响软件启动。",
+        "preserve": true,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "匹配本地已知软件名称或目录特征",
+          "本地用途分类：设置或配置文件",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是软件配置文件，用于保存设置；移除后可能导致设置重置，无法根据名称确认具体配置项。",
+      "assistantAssessment": "软件配置；不应当作可再生缓存。"
+    },
+    {
+      "id": "steam",
+      "localKind": "executable",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "Steam",
+        "softwarePurpose": "游戏平台",
+        "extension": ".exe",
+        "category": "游戏平台程序",
+        "localDescription": "游戏平台程序",
+        "publicNameClues": [],
+        "kind": "executable",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "直接删除可能导致相关软件无法运行；应先确认所属软件和所在位置。",
+        "preserve": true,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "匹配本地已知软件名称或目录特征",
+          "本地用途分类：游戏平台程序",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是 Steam 游戏平台程序，用来购买、下载、更新和启动游戏；处理整个软件应使用卸载或迁移功能。",
+      "assistantAssessment": "Steam 游戏平台程序，AI 特征必须保留公开产品名。"
+    },
+    {
+      "id": "origin",
+      "localKind": "executable",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "OriginPro",
+        "softwarePurpose": "数据分析与绘图",
+        "extension": ".exe",
+        "category": "数据分析与绘图程序",
+        "localDescription": "数据分析与绘图程序",
+        "publicNameClues": [],
+        "kind": "executable",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "直接删除可能导致相关软件无法运行；应先确认所属软件和所在位置。",
+        "preserve": true,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "匹配本地已知软件名称或目录特征",
+          "本地用途分类：数据分析与绘图程序",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是 OriginPro 数据分析与绘图程序，常用于科研数据处理和图表制作；直接移除程序可能影响软件运行。",
+      "assistantAssessment": "OriginPro 数据分析与绘图程序，应与 Steam 区分。"
+    },
+    {
+      "id": "model",
+      "localKind": "ai-model",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "未确定",
+        "softwarePurpose": "未确定",
+        "extension": ".safetensors",
+        "category": "AI 模型权重或检查点",
+        "localDescription": "AI 模型权重或检查点。",
+        "publicNameClues": [],
+        "kind": "ai-model",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "不建议直接删除，删除后相关 AI 功能可能需要重新下载模型。",
+        "preserve": true,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "未确定软件归属",
+          "本地用途分类：AI 模型权重或检查点",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是 AI 模型权重文件，用于保存模型参数。它不是普通临时缓存，具体属于哪个模型仍无法由这些特征确定。",
+      "assistantAssessment": "AI 模型权重；删除会影响依赖它的模型工作流。"
+    },
+    {
+      "id": "cache-bin",
+      "localKind": "application-cache",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "未确定",
+        "softwarePurpose": "未确定",
+        "extension": ".bin",
+        "category": "软件缓存数据",
+        "localDescription": "软件缓存数据",
+        "publicNameClues": [],
+        "kind": "application-cache",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "许多缓存可以重新生成，但是否可清理由所在位置和安全规则决定。",
+        "preserve": false,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "未确定软件归属",
+          "本地用途分类：软件缓存数据",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "文件所在目录符合软件缓存特征，可能用于减少重复加载；具体软件归属和内容仍未确认，需要保留这些不确定性。",
+      "assistantAssessment": "存在缓存目录线索，但具体内容未知。"
+    },
+    {
+      "id": "unknown-bin",
+      "localKind": "unknown",
+      "sentFeatures": {
+        "schemaVersion": 6,
+        "objectType": "对象类型尚未核实",
+        "software": "未确定",
+        "softwarePurpose": "未确定",
+        "extension": ".bin",
+        "category": "未确定",
+        "localDescription": "未确定",
+        "publicNameClues": [],
+        "kind": "unknown",
+        "verifiedFormat": "尚未核实",
+        "formatKind": null,
+        "impact": "不要仅凭名称删除；请先查看所在位置或所属软件。",
+        "preserve": true,
+        "preserveReason": "用途说明不会改变本地清理权限",
+        "folderOverview": null,
+        "evidence": [
+          "未确定软件归属",
+          "本地用途分类：未确定",
+          "格式尚未核实；目录和名称线索不等于内容验证"
+        ]
+      },
+      "cached": false,
+      "displayedText": "这是具体用途尚未确定的文件；仅凭格式和未确定的软件归属，无法判断内容、恢复方式或是否可以清理。",
+      "assistantAssessment": "未知二进制文件，不能由格式判断用途或删除影响。"
+    }
+  ],
+  "installedConfig": {
+    "enabled": true,
+    "hasKey": true,
+    "provider": "compatible"
+  },
+  "featureCollisions": [
+    {
+      "samples": [
+        "steam",
+        "origin"
+      ],
+      "identical": false
+    },
+    {
+      "samples": [
+        "cache-bin",
+        "unknown-bin"
+      ],
+      "identical": false
+    }
+  ],
+  "concurrency": {
+    "maxConcurrentHttpRequests": 1,
+    "fulfilled": 1
+  },
+  "httpRequests": 22,
+  "summary": {
+    "passed": 16,
+    "failed": 0
+  }
+}

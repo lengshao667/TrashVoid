@@ -1,0 +1,18 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+test('Core purpose shows one complete sentence, rejects excessively long answers instead of clipping', async () => {
+  const { corePurpose } = await import('../src/utils/core-explanation.mjs')
+  assert.equal(corePurpose('用途：这是百度网盘的下载文件夹。当前层有两个文件夹。未读取正文。'), '这是百度网盘的下载文件夹。')
+  assert.equal(corePurpose('这是什么\n统计信息'), '这是什么')
+  assert.equal(corePurpose('字'.repeat(101)), '')
+  assert.equal(corePurpose(null), '')
+})
+test('Compact handling advice retains essential protection without exposing evidence', async () => {
+  const { coreAdvice } = await import('../src/utils/core-explanation.mjs')
+  assert.match(coreAdvice({ kind: 'folder' }), /不要整夹删除/)
+  assert.match(coreAdvice({ kind: 'folder', roleKind: 'cloud-data' }), /同步到云端/)
+  assert.match(coreAdvice({ roleKind: 'game-save' }), /丢失游戏进度/)
+  assert.match(coreAdvice({ roleKind: 'partial-download' }), /任务已结束/)
+  assert.match(coreAdvice({ roleKind: 'unknown', canDelete: false }), /不要直接删除/)
+  assert.match(coreAdvice({ canDelete: true }), /确认不再需要/)
+})

@@ -1,14 +1,28 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('trashVoidAPI', {
+  scanCapacity: (drive, scanId) => ipcRenderer.invoke('trashvoid:scan-capacity', { drive, scanId }),
+  cancelCapacity: scanId => ipcRenderer.invoke('trashvoid:cancel-capacity', scanId),
+  onCapacityProgress: callback => {
+    const listener = (_event, progress) => callback(progress)
+    ipcRenderer.on('trashvoid:capacity-progress', listener)
+    return () => ipcRenderer.removeListener('trashvoid:capacity-progress', listener)
+  },
+  inspectFile: (path) => ipcRenderer.invoke('trashvoid:inspect-file', path),
+  selectInspectionTarget: (folder = false) => ipcRenderer.invoke('trashvoid:select-inspection-target', folder),
+  trashInspectedFile: (id) => ipcRenderer.invoke('trashvoid:trash-inspected-file', id),
   platform: process.platform,
   aiSettings: () => ipcRenderer.invoke('trashvoid:ai-settings'),
   aiSave: input => ipcRenderer.invoke('trashvoid:ai-save', input),
+  aiSetEnabled: (enabled, consentScope) => ipcRenderer.invoke('trashvoid:ai-set-enabled', { enabled, consentScope }),
+  aiAutoExplain: (id, options = {}) => ipcRenderer.invoke('trashvoid:ai-auto-explain', { id, searchTerm: options.searchTerm }),
+  aiSaveSearch: input => ipcRenderer.invoke('trashvoid:ai-save-search', input),
+  aiTestSearch: () => ipcRenderer.invoke('trashvoid:ai-test-search'),
   aiPreview: target => ipcRenderer.invoke('trashvoid:ai-preview', target),
   aiAnalyze: target => ipcRenderer.invoke('trashvoid:ai-analyze', target),
   aiTest: () => ipcRenderer.invoke('trashvoid:ai-test'),
   openAiSource: target => ipcRenderer.invoke('trashvoid:open-ai-source', target),
-  searchLocal: (query, drive) => ipcRenderer.invoke('trashvoid:search-local', { query, drive }),
+  searchLocal: (query, drive, options = {}) => ipcRenderer.invoke('trashvoid:search-local', { query, drive, options }),
   cancelSearch: () => ipcRenderer.invoke('trashvoid:cancel-search'),
   trashSearch: id => ipcRenderer.invoke('trashvoid:trash-search', id),
   onSearchProgress: callback => {
@@ -22,6 +36,15 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   trashDuplicates: (token, groupId, keepPath) => ipcRenderer.invoke('trashvoid:trash-duplicates', { token, groupId, keepPath }),
   getReportData: (drive) => ipcRenderer.invoke('trashvoid:get-report-data', drive),
   listInstalledApps: () => ipcRenderer.invoke('trashvoid:list-installed-apps'),
+  selectTransferSource: () => ipcRenderer.invoke('trashvoid:select-transfer-source'),
+  selectSoftwareTransferSource: (softwareId) => ipcRenderer.invoke('trashvoid:select-software-transfer-source', softwareId),
+  selectTransferDestination: (sourceToken) => ipcRenderer.invoke('trashvoid:select-transfer-destination', sourceToken),
+  executeTransfer: (transferToken) => ipcRenderer.invoke('trashvoid:execute-transfer', transferToken),
+  onTransferProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress)
+    ipcRenderer.on('trashvoid:transfer-progress', listener)
+    return () => ipcRenderer.removeListener('trashvoid:transfer-progress', listener)
+  },
   getRecycleBinInfo: (retentionDays = 30) => ipcRenderer.invoke('trashvoid:get-recycle-bin-info', retentionDays),
   emptyRecycleBin: (token) => ipcRenderer.invoke('trashvoid:empty-recycle-bin', { token }),
   onRecycleProgress: (callback) => {

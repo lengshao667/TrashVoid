@@ -5,6 +5,7 @@ const fsp = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { listUserSoftware } = require('./software-catalog')
+const { describeSoftwarePurpose } = require('./software-purpose')
 const { explainFile, buildPlainSummary } = require('./file-explainer')
 
 const MAX_ROOTS = 24
@@ -19,6 +20,32 @@ function parseRegistryNumber(value) {
   const text = String(value || '').trim().toLowerCase()
   if (!text) return 0
   return text.startsWith('0x') ? Number.parseInt(text, 16) : Number(text)
+}
+
+function decodeWindowsRegistryOutput(output) {
+  if (typeof output === 'string') return output
+  const utf8 = Buffer.from(output).toString('utf8')
+  if (!utf8.includes('\uFFFD')) return utf8
+  try {
+    return new TextDecoder('gb18030').decode(output)
+  } catch {
+    return Buffer.from(output).toString('utf8')
+  }
+}
+
+function executablePathFromRegistryValue(value) {
+  const text = String(value || '').trim()
+  const quoted = text.match(/"([^"\r\n]+\.exe)"/i)
+  if (quoted) return quoted[1]
+  const plain = text.match(/([A-Za-z]:\\[^\r\n]+?\.exe)(?:,\d+)?(?:\s|$)/i)
+  return plain?.[1] || ''
+}
+
+function locationFromRegistryRecord(record) {
+  const explicit = String(record.installlocation || '').trim().replace(/^"|"$/g, '')
+  if (explicit) return explicit
+  const executable = executablePathFromRegistryValue(record.displayicon || record.uninstallstring)
+  return executable ? path.dirname(executable) : ''
 }
 
 function normalizeProductName(value) {
@@ -148,12 +175,13 @@ function riskForPath(targetPath) {
 }
 
 function explainAdvancedFile(targetPath) {
-  const risk = riskForPath(targetPath)
+  let risk = riskForPath(targetPath)
   const explanation = explainFile({
     name: path.basename(targetPath),
     path: targetPath,
     type: 'file'
   })
+  if (risk === 'safe' && explanation.source === 'context-rule') risk = 'caution'
   return {
     risk,
     what: explanation.what,
@@ -251,7 +279,9 @@ async function findDuplicates(drive) {
   }
 
   return {
-    groups: groups.slice(0, 50),
+    groups: groups
+      .sort((a, b) => b.reclaimableBytes - a.reclaimableBytes || b.bytes - a.bytes)
+      .slice(0, 50),
     scannedFiles: result.scannedFiles,
     partial: result.partial
   }
@@ -704,7 +734,7 @@ async function listRegisteredApps() {
   for (const registryRoot of registryRoots) {
     let output
     try {
-      output = await execFileAsync('reg.exe', ['query', registryRoot, '/s'])
+      output = decodeWindowsRegistryOutput(await execFileAsync('reg.exe', ['query', registryRoot, '/s'], { encoding: 'buffer' }))
     } catch {
       continue
     }
@@ -716,7 +746,7 @@ async function listRegisteredApps() {
         current = { key: keyMatch[0] }
         continue
       }
-      const valueMatch = line.match(/^\s{4}(DisplayName|DisplayVersion|InstallDate|InstallLocation|UninstallString|Publisher|EstimatedSize|SystemComponent)\s+REG_\w+\s+(.*)$/i)
+      const valueMatch = line.match(/^\s{4}(DisplayName|DisplayVersion|InstallDate|InstallLocation|UninstallString|DisplayIcon|Publisher|EstimatedSize|SystemComponent)\s+REG_\w+\s+(.*)$/i)
       if (!current || !valueMatch) continue
       current[valueMatch[1].toLowerCase()] = valueMatch[2].trim()
       if (current.displayname) {
@@ -727,7 +757,8 @@ async function listRegisteredApps() {
           version: current.displayversion || '',
           publisher: current.publisher || '',
           installed: current.installdate || '',
-          location: current.installlocation || '',
+          location: locationFromRegistryRecord(current),
+          estimatedBytes: estimatedSizeKb > 0 ? estimatedSizeKb * 1024 : null,
           sizeGb: estimatedSizeKb > 0 ? Number((estimatedSizeKb / 1024 / 1024).toFixed(2)) : null,
           systemComponent: parseRegistryNumber(current.systemcomponent) === 1,
           uninstallAvailable: Boolean(current.uninstallstring)
@@ -736,11 +767,78 @@ async function listRegisteredApps() {
     }
   }
 
-  return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 300)
+  return [...apps.values()]
+    .filter((app) => !app.systemComponent)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+    .slice(0, 500)
 }
 
-async function listInstalledApps() {
-  return listUserSoftware()
+function mergeInstalledSoftware(userSoftware, registeredApps) {
+  const result = userSoftware.map((item) => ({
+    ...item,
+    ...describeSoftwarePurpose(item)
+  }))
+  const knownTargets = result
+    .map((item) => String(item.executablePath || item.location || '').toLowerCase())
+    .filter(Boolean)
+  const knownNames = new Set(result.map((item) => normalizeProductName(item.name)).filter((name) => name.length >= 3))
+
+  for (const app of registeredApps) {
+    const productName = normalizeProductName(app.name)
+    const location = String(app.location || '')
+    const normalizedLocation = location.toLowerCase().replace(/[\\/]$/, '')
+    const alreadyListed = knownTargets.some((target) =>
+      target === normalizedLocation ||
+      (normalizedLocation && (target.startsWith(`${normalizedLocation}\\`) || normalizedLocation.startsWith(`${target}\\`))))
+    if (alreadyListed || (productName.length >= 3 && knownNames.has(productName))) continue
+
+    const bytes = Number.isFinite(app.estimatedBytes) ? app.estimatedBytes : null
+    const purpose = describeSoftwarePurpose({
+      name: app.name,
+      publisher: app.publisher,
+      location
+    })
+    result.push({
+      id: app.id,
+      name: app.name,
+      path: location,
+      location,
+      executablePath: '',
+      shortcutPath: '',
+      bytes,
+      sizeGb: bytes == null ? null : toGb(bytes),
+      sizePartial: false,
+      sizeScope: bytes == null ? 'unknown' : 'registry-estimate',
+      source: 'installed-registry',
+      sourceLabel: '系统安装记录',
+      type: 'app',
+      itemKind: 'file',
+      risk: 'caution',
+      ...purpose,
+      what: purpose.purposeSummary,
+      result: '需要移除时请使用系统卸载入口，不要直接删除安装目录。',
+      plainSummary: purpose.purposeSummary,
+      uninstallAvailable: app.uninstallAvailable,
+      version: app.version,
+      publisher: app.publisher,
+      installed: app.installed
+    })
+    if (productName.length >= 3) knownNames.add(productName)
+  }
+
+  return result.sort((a, b) => {
+    const sizeA = a.bytes != null ? Number(a.bytes) : (Number(a.sizeMb) || 0) * 1024 ** 2
+    const sizeB = b.bytes != null ? Number(b.bytes) : (Number(b.sizeMb) || 0) * 1024 ** 2
+    return sizeB - sizeA || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')
+  })
+}
+
+async function listInstalledApps({ measureDirectories = true } = {}) {
+  const [userSoftware, registeredApps] = await Promise.all([
+    listUserSoftware({ measureDirectories }),
+    listRegisteredApps()
+  ])
+  return mergeInstalledSoftware(userSoftware, registeredApps)
 }
 
 async function findLeftovers() {
@@ -812,6 +910,11 @@ module.exports = {
   findDuplicates,
   getReportData,
   listInstalledApps,
+  listRegisteredApps,
+  mergeInstalledSoftware,
+  decodeWindowsRegistryOutput,
+  executablePathFromRegistryValue,
+  locationFromRegistryRecord,
   findLeftovers,
   getRecycleBinInfo,
   getRecycleBinSnapshot,

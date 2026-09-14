@@ -54,7 +54,7 @@ function ruleAllowsFile(measurement, filename) {
 
 function adjustRiskForExplanation(risk, explanation) {
   if (risk === 'forbidden') return risk
-  return CAUTION_EXPLANATION_KINDS.has(explanation.kind) ? 'caution' : risk
+  return explanation.source === 'context-rule' || CAUTION_EXPLANATION_KINDS.has(explanation.kind) ? 'caution' : risk
 }
 
 function determineBaseRisk(measurement, targetPath, risks) {
@@ -84,6 +84,9 @@ function readDriveStats(letter) {
   return {
     letter: normalizedLetter,
     label: normalizedLetter === 'C:' ? '系统盘' : '本地磁盘',
+    totalBytes,
+    freeBytes,
+    usedBytes: Math.max(0, totalBytes - freeBytes),
     totalGb: toGb(totalBytes),
     freeGb: toGb(freeBytes),
     usedGb: toGb(Math.max(0, totalBytes - freeBytes))
@@ -158,7 +161,7 @@ async function measureDirectory(root, state) {
     fileCount,
     folderCount,
     unreadableCount,
-    partial: truncated
+    partial: truncated || unreadableCount > 0
   }
 }
 
@@ -471,6 +474,10 @@ async function createCandidates(driveLetter) {
       what: item.what,
       result: item.result,
       plainSummary: item.plainSummary,
+      purposeCategory: item.purposeCategory,
+      purposeLabel: item.purposeLabel,
+      purposeSummary: item.purposeSummary,
+      purposeConfidence: item.purposeConfidence,
       softwareSource: item.source,
       softwareSourceLabel: item.sourceLabel,
       shortcutPath: item.shortcutPath,
@@ -528,7 +535,8 @@ function getRiskRoots(driveLetter) {
 
 function makeCategory(key, name, tone, note, measurements) {
   const categoryMeasurements = measurements.filter((measurement) => measurement.category === key)
-  const bytes = categoryMeasurements.reduce((sum, item) => sum + item.bytes, 0)
+  const measuredItems = key === 'apps' ? uniqueSoftwareOccupancy(categoryMeasurements) : categoryMeasurements
+  const bytes = measuredItems.reduce((sum, item) => sum + item.bytes, 0)
   const count = key === 'apps'
     ? categoryMeasurements.length
     : categoryMeasurements.reduce((sum, item) => sum + item.fileCount, 0)
@@ -536,10 +544,12 @@ function makeCategory(key, name, tone, note, measurements) {
   return {
     key,
     name,
+    bytes,
     sizeGb: toGb(bytes),
     count,
     tone,
     note,
+    partial: measuredItems.some(item => item.partial || item.sizeScope === 'executable-only'),
     files: categoryMeasurements.map((item) => ({
       id: item.id,
       name: item.name,
@@ -552,6 +562,8 @@ function makeCategory(key, name, tone, note, measurements) {
       result: item.result,
       plainSummary: item.plainSummary,
       explanationKind: item.explanationKind,
+      purposeLabel: item.purposeLabel,
+      purposeSummary: item.purposeSummary,
       explanationSource: item.explanationSource,
       explanationConfidence: item.explanationConfidence,
       explanationEvidence: item.explanationEvidence,
@@ -590,8 +602,24 @@ function makeCategory(key, name, tone, note, measurements) {
   }
 }
 
+function uniqueSoftwareOccupancy(software) {
+  const unique = []
+  const ordered = software.map(item => ({ ...item, root: item.sizePath || item.root }))
+    .sort((a, b) => a.root.length - b.root.length)
+  for (const item of ordered) {
+    const covering = unique.find(outer => isSameOrInside(item.root, outer.root))
+    if (covering) {
+      // Partial parent measurements are lower bounds, never add a child a second time.
+      covering.bytes = Math.max(covering.bytes, item.bytes)
+      covering.fileCount = Math.max(covering.fileCount || 0, item.fileCount || 0)
+      covering.partial ||= item.partial
+    } else unique.push({ ...item })
+  }
+  return unique
+}
+
 function removeSoftwareOverlap(measurements) {
-  const software = measurements.filter((measurement) => measurement.category === 'apps')
+  const software = uniqueSoftwareOccupancy(measurements.filter((measurement) => measurement.category === 'apps'))
   return measurements.map((measurement) => {
     if (measurement.category === 'apps') return measurement
     const overlappingSoftware = software.filter((item) => isSameOrInside(item.root, measurement.root))
@@ -655,7 +683,7 @@ async function scanDrive(letter, { signal, onProgress } = {}) {
 
   const result = {
     drive,
-    partial: nonOverlappingClassified.some((measurement) => measurement.partial) || cleanupCollection.truncations.length > 0,
+    partial: nonOverlappingClassified.some((measurement) => measurement.partial || measurement.sizeScope === 'executable-only') || cleanupCollection.truncations.length > 0,
     cleanupRuleAudit: candidateBuild.cleanupRuleAudit,
     cleanupRuleError: candidateBuild.cleanupRuleError,
     cleanupScanTruncations: cleanupCollection.truncations,

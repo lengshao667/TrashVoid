@@ -77,6 +77,10 @@ function buildCleanupGroups(measurements) {
     })
   }
 
+  for (const group of groups) {
+    group.items.sort((a, b) => Number(b.bytes || 0) - Number(a.bytes || 0) || a.name.localeCompare(b.name, 'zh-CN'))
+  }
+
   return groups
 }
 

@@ -1,0 +1,51 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { createFeedbackStore, csvCell } = require('./explanation-feedback')
+async function fixture(t) {
+  const directory = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'feedback-test-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  return { directory, store: createFeedbackStore(directory) }
+}
+const sample = { path: 'C:\\Sample\\file.tmp', name: '=not-a-formula', bytes: 20, mtimeMs: 1, ctimeMs: 2, explanationVersion: 2, what: '用途', impact: '影响', owner: '未确定', formatLabel: 'ZIP 容器' }
+test('Feedback persists; repeat votes replace and concurrent dimensions are not lost', async t => {
+  const { directory, store } = await fixture(t)
+  await Promise.all(['format', 'owner', 'purpose', 'impact'].map(key => store.save(sample, key, 'accurate')))
+  await store.save(sample, 'purpose', 'inaccurate')
+  const summary = await createFeedbackStore(directory).summary()
+  assert.equal(summary.records, 1)
+  assert.equal(summary.dimensions.find(d => d.dimension === 'purpose').rate, 0)
+  assert.equal(summary.dimensions.find(d => d.dimension === 'owner').rate, 100)
+  await store.save({ ...sample, ctimeMs: 3 }, 'purpose', 'accurate')
+  await store.save({ ...sample, explanationVersion: 3 }, 'purpose', 'unsure')
+  assert.equal((await store.summary()).records, 3)
+})
+test('Unsure and unrated feedback do not inflate user-reported accuracy', async t => {
+  const { store } = await fixture(t)
+  assert.equal((await store.summary()).dimensions[0].rate, null)
+  await store.save(sample, 'purpose', 'unsure')
+  await store.save({ ...sample, path: 'C:\\Sample\\b' }, 'purpose', 'accurate')
+  await store.save({ ...sample, path: 'C:\\Sample\\c' }, 'purpose', 'inaccurate')
+  const summary = await store.summary()
+  const purpose = summary.dimensions.find(d => d.dimension === 'purpose')
+  assert.equal(purpose.rate, 50); assert.equal(purpose.unsure, 1)
+  assert.equal(summary.dimensions[0].rate, null); assert.equal(summary.dimensions[0].unrated, 3)
+  const csv = await store.csv()
+  assert.ok(csv.startsWith('\uFEFF')); assert.ok(csv.includes('"\'=not-a-formula"'))
+  assert.match(csv, /软件归属反馈/); assert.match(csv, /不确定/)
+  assert.equal(csvCell('  +SUM(1,2)'), '"\'  +SUM(1,2)"')
+  assert.equal(csvCell('a"b'), '"a""b"')
+})
+test('Invalid votes and corrupt persistence never overwrite prior feedback', async t => {
+  const { directory, store } = await fixture(t)
+  await assert.rejects(store.save(sample, 'delete', 'accurate'), /无效/)
+  await assert.rejects(store.save(sample, 'purpose', 'yes'), /无效/)
+  const filename = path.join(directory, 'explanation-feedback.json')
+  for (const invalid of ['broken{', JSON.stringify({ version: 1, records: [{ key: 'x', path: 'c:', ratings: { purpose: 'forged' } }] })]) {
+    await fs.writeFile(filename, invalid)
+    await assert.rejects(store.save(sample, 'purpose', 'accurate'), /原文件已保留/)
+    await assert.rejects(store.summary(), /原文件已保留/)
+    assert.equal(await fs.readFile(filename, 'utf8'), invalid)
+  }
+})

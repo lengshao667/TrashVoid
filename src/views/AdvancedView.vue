@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AiSettings from '../components/AiSettings.vue'
 import AiExplainButton from '../components/AiExplainButton.vue'
 
-defineEmits(['back'])
+defineEmits(['back', 'replay-guide'])
 
 const props = defineProps({
   drive: { type: String, default: 'C:' },
@@ -71,9 +71,9 @@ const mockDuplicates = [
 ]
 
 const mockApps = [
-  { name: '微信', bytes: 3127848, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', location: 'C:\\Program Files\\Tencent\\Weixin\\Weixin.exe', uninstallAvailable: true },
-  { name: 'Steam', bytes: 5774488, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', location: 'D:\\Steam\\Steam.exe', uninstallAvailable: true },
-  { name: '便携工具', bytes: 23456789, source: 'downloaded-portable', sourceLabel: '下载的便携程序', location: 'D:\\Download\\便携工具.exe', uninstallAvailable: false }
+  { name: '微信', bytes: 3127848, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', purposeLabel: '聊天与会议', purposeSummary: '微信是用于聊天、语音视频和文件传输的通信软件。', location: 'C:\\Program Files\\Tencent\\Weixin\\Weixin.exe', uninstallAvailable: true },
+  { name: 'Steam', bytes: 5774488, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', purposeLabel: '游戏平台', purposeSummary: 'Steam 是用于购买、下载、更新和启动电脑游戏的游戏平台。', location: 'D:\\Steam\\Steam.exe', uninstallAvailable: true },
+  { name: '便携工具', bytes: 23456789, source: 'downloaded-portable', sourceLabel: '下载的便携程序', purposeLabel: '实用工具', purposeSummary: '便携工具是用于完成特定电脑操作的实用工具。', location: 'D:\\Download\\便携工具.exe', uninstallAvailable: false }
 ]
 
 const mockLeftovers = [
@@ -111,18 +111,34 @@ const deletingDuplicate = ref('')
 const emptyingRecycleBin = ref(false)
 const expandedDuplicateIds = ref([])
 const duplicateKeepPaths = ref({})
+const transferDialogOpen = ref(false)
+const transferSource = ref(null)
+const transferPlan = ref(null)
+const transferToken = ref('')
+const transferPreparing = ref(false)
+const transferBusy = ref(false)
+const transferSoftwareLoading = ref('')
+const transferProgress = ref({ phase: '', detail: '', percentage: 0 })
+const transferResult = ref(null)
 let analysisRequestId = 0
 let stopRecycleProgress = null
+let stopTransferProgress = null
 
 const scheduleEnabled = ref(false)
 const scheduleFrequency = ref('每周')
 const scheduleMessage = ref('')
 const scheduleRegistered = ref(false)
 
+function itemBytes(item) {
+  if (item.bytes != null) return Number(item.bytes) || 0
+  if (item.sizeMb != null) return (Number(item.sizeMb) || 0) * 1024 ** 2
+  return 0
+}
+
 const softwareItems = computed(() => [
   ...apps.value.map((item) => ({ ...item, itemKind: 'software' })),
   ...leftovers.value.map((item) => ({ ...item, itemKind: 'leftover' }))
-])
+].sort((a, b) => itemBytes(b) - itemBytes(a) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')))
 
 function remind() {
   if (isElectronRuntime) ElMessage.error('桌面功能接口没有加载成功，请关闭 TrashVoid 后重新打开。')
@@ -151,13 +167,15 @@ function formatMb(value) {
 }
 
 function appSummary(app) {
-  if (app.sizeScope === 'shortcut-directory') {
-    return '这是桌面快捷方式对应的软件；显示大小按启动程序所在文件夹的全部文件统计，需要移除时优先使用系统卸载设置。'
-  }
-  if (app.source === 'downloaded-portable') {
-    return '这是下载目录中需要手动打开的图形界面程序；确认不用后可以移除，但先检查同目录是否有配置或数据。'
-  }
-  return '这是桌面快捷方式对应的软件；不建议直接删除程序文件，需要移除时优先使用系统卸载设置。'
+  return app.purposeSummary || `${app.name || '这个程序'} 是已识别的软件，但暂时无法准确判断具体用途。`
+}
+
+function appSizeLabel(app) {
+  if (app.bytes == null) return app.sizeMb == null ? '大小未知' : formatMb(app.sizeMb)
+  if (app.sizeScope === 'executable-only') return `仅启动文件 ${formatBytes(app.bytes)}（总大小未知）`
+  if (app.sizePartial) return `已统计至少 ${formatBytes(app.bytes)}`
+  if (app.sizeScope === 'registry-estimate') return `约 ${formatBytes(app.bytes)}（系统登记）`
+  return `${formatBytes(app.bytes)}${app.sizeScope === 'shortcut-directory' ? '（软件文件夹）' : ''}`
 }
 
 function toggleDuplicate(group) {
@@ -169,6 +187,137 @@ function toggleDuplicate(group) {
 function openUninstallSettings() {
   if (window.trashVoidAPI?.openUninstallSettings) window.trashVoidAPI.openUninstallSettings()
   else remind()
+}
+
+function resetTransfer() {
+  transferSource.value = null
+  transferPlan.value = null
+  transferToken.value = ''
+  transferProgress.value = { phase: '', detail: '', percentage: 0 }
+  transferResult.value = null
+}
+
+function acceptTransferSource(result) {
+  resetTransfer()
+  transferSource.value = { token: result.token, ...result.source }
+  transferDialogOpen.value = true
+}
+
+async function explainBlockedTransfer(result) {
+  if (result.action === 'open-uninstall-settings') {
+    try {
+      await ElMessageBox.confirm(result.reason, '该软件不能直接迁移', {
+        type: 'warning',
+        confirmButtonText: '打开卸载设置',
+        cancelButtonText: '我知道了'
+      })
+      openUninstallSettings()
+    } catch {}
+    return
+  }
+  await ElMessageBox.alert(result.reason || '该内容不能安全迁移。', '没有执行迁移', {
+    type: 'warning',
+    confirmButtonText: '我知道了'
+  })
+}
+
+async function chooseTransferSource() {
+  if (!window.trashVoidAPI?.selectTransferSource) return remind()
+  transferPreparing.value = true
+  try {
+    const result = await window.trashVoidAPI.selectTransferSource()
+    if (result.status === 'ready') acceptTransferSource(result)
+    else if (result.status !== 'cancelled') await explainBlockedTransfer(result)
+  } catch (error) {
+    ElMessage.error(error?.message || '无法读取所选内容。')
+  } finally {
+    transferPreparing.value = false
+  }
+}
+
+async function chooseSoftwareTransfer(item) {
+  if (!window.trashVoidAPI?.selectSoftwareTransferSource) return remind()
+  transferSoftwareLoading.value = item.id
+  try {
+    const result = await window.trashVoidAPI.selectSoftwareTransferSource(item.id)
+    if (result.status === 'ready') acceptTransferSource(result)
+    else await explainBlockedTransfer(result)
+  } catch (error) {
+    ElMessage.error(error?.message || '无法评估这个软件。')
+  } finally {
+    transferSoftwareLoading.value = ''
+  }
+}
+
+async function chooseTransferDestination() {
+  if (!transferSource.value?.token || !window.trashVoidAPI?.selectTransferDestination) return
+  transferPreparing.value = true
+  try {
+    const result = await window.trashVoidAPI.selectTransferDestination(transferSource.value.token)
+    if (result.status === 'ready') {
+      transferPlan.value = result.plan
+      transferToken.value = result.token
+    } else if (result.status !== 'cancelled') {
+      await explainBlockedTransfer(result)
+    }
+  } catch (error) {
+    ElMessage.error(error?.message || '目标位置检查失败。')
+  } finally {
+    transferPreparing.value = false
+  }
+}
+
+async function startTransfer() {
+  if (!transferToken.value || !window.trashVoidAPI?.executeTransfer) return
+  const compatibilityNote = transferPlan.value.keepCompatibilityLink
+    ? '文件夹迁移后会在旧位置保留一个很小的兼容入口。'
+    : '文件迁移后旧路径会发生变化。'
+  try {
+    await ElMessageBox.confirm(
+      `TrashVoid 会先完整复制并校验，再把原内容放入回收站。${compatibilityNote} 是否开始？`,
+      '确认安全迁移',
+      {
+        type: 'warning',
+        confirmButtonText: '开始复制并校验',
+        cancelButtonText: '返回检查'
+      }
+    )
+  } catch {
+    return
+  }
+
+  transferBusy.value = true
+  transferResult.value = null
+  transferProgress.value = { phase: 'copying', detail: '正在准备迁移', percentage: 0 }
+  try {
+    const result = await window.trashVoidAPI.executeTransfer(transferToken.value)
+    if (result.status === 'moved') {
+      transferResult.value = result
+      transferProgress.value = { phase: 'complete', detail: '迁移完成', percentage: 100 }
+      ElMessage.success('迁移和校验均已完成。')
+      if (active.value === 'apps') await loadAnalysis()
+    } else if (result.status === 'cancelled') {
+      ElMessage.info('迁移已取消，原内容没有改变。')
+      transferProgress.value = { phase: 'cancelled', detail: '已取消', percentage: 0 }
+    } else {
+      ElMessage.error(result.reason || '迁移未完成，原内容已保留。')
+      transferProgress.value = { phase: 'failed', detail: result.reason || '迁移失败', percentage: 0 }
+    }
+  } catch (error) {
+    ElMessage.error(error?.message || '迁移未完成，原内容已保留。')
+  } finally {
+    transferBusy.value = false
+    transferToken.value = ''
+  }
+}
+
+function closeTransferDialog(done) {
+  if (transferBusy.value) {
+    ElMessage.info('正在迁移或恢复原位置，请等待处理完成。')
+    return
+  }
+  resetTransfer()
+  done()
 }
 
 function escapeHtml(value) {
@@ -315,8 +464,14 @@ async function emptyRecycleBin() {
   }
 }
 
-function openRecycleBin() {
-  if (window.trashVoidAPI?.openRecycleBin) window.trashVoidAPI.openRecycleBin()
+async function openRecycleBin() {
+  if (!window.trashVoidAPI?.openRecycleBin) return remind()
+  try {
+    const opened = await window.trashVoidAPI.openRecycleBin()
+    if (!opened) ElMessage.error('无法打开系统回收站，请稍后重试。')
+  } catch {
+    ElMessage.error('无法打开系统回收站，请稍后重试。')
+  }
 }
 
 function openTaskManager() {
@@ -480,6 +635,14 @@ onMounted(async () => {
       total: Number(progress?.total) || recycleInfo.value.eligibleCount
     }
   })
+  stopTransferProgress = window.trashVoidAPI?.onTransferProgress?.((progress) => {
+    if (!transferBusy.value) return
+    transferProgress.value = {
+      phase: String(progress?.phase || ''),
+      detail: String(progress?.detail || ''),
+      percentage: Math.max(0, Math.min(100, Number(progress?.percentage) || 0))
+    }
+  })
   if (!window.trashVoidAPI?.getSchedule) {
     if (isElectronRuntime) scheduleMessage.value = '桌面接口没有加载成功，无法读取定期清理设置。'
     return
@@ -497,7 +660,10 @@ onMounted(async () => {
   }
 })
 
-onBeforeUnmount(() => stopRecycleProgress?.())
+onBeforeUnmount(() => {
+  stopRecycleProgress?.()
+  stopTransferProgress?.()
+})
 
 async function saveSchedule() {
   if (!window.trashVoidAPI?.setSchedule) {
@@ -574,6 +740,7 @@ async function exportReport(format) {
     <section class="advanced-body">
       <h1>{{ activeGroup.title }}</h1>
       <p class="muted">{{ activeGroup.description }}</p>
+      <el-button v-if="activeGroupKey === 'schedule'" @click="$emit('replay-guide')">重新观看新手指引</el-button>
 
       <div v-if="visibleFeatures.length > 1" class="feature-grid">
         <button
@@ -648,8 +815,18 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'apps'">
+          <section class="transfer-strip" aria-labelledby="transfer-title">
+            <div class="transfer-copy">
+              <strong id="transfer-title">安全迁移</strong>
+              <span>先复制并逐个校验，成功后才切换位置；原内容会进入回收站。</span>
+            </div>
+            <div class="transfer-strip-actions">
+              <el-button type="primary" :loading="transferPreparing" @click="chooseTransferSource">选择文件夹</el-button>
+            </div>
+          </section>
+
           <div class="panel-title">全部软件</div>
-          <p class="panel-note">优先列出能识别的软件；快捷方式软件的大小按启动程序所在文件夹统计。安装包、后台组件和普通文件夹不计入。</p>
+          <p class="panel-note">软件会优先按实际用途说明；识别来源仅作为辅助信息，不再代替软件功能描述。</p>
           <el-skeleton v-if="loading" :rows="4" animated />
           <div v-else-if="softwareItems.length === 0" class="muted">没有找到符合当前定义的软件。</div>
           <div v-for="a in softwareItems" v-else :key="`${a.itemKind}-${a.id || a.name}`" class="row-item">
@@ -660,16 +837,86 @@ async function exportReport(format) {
                 {{ a.itemKind === 'leftover' ? (a.plainSummary || '这是已卸载软件留下的目录，确认软件已经卸载后再处理。') : appSummary(a) }}
               </p>
             </div>
-            <span class="software-source-tag" :class="{ portable: a.source === 'downloaded-portable' || a.itemKind === 'leftover' }">
-              {{ a.itemKind === 'leftover' ? '卸载残留' : (a.sourceLabel || '已识别软件') }}
+            <span
+              class="software-source-tag"
+              :class="{ portable: a.itemKind === 'leftover' }"
+              :title="a.sourceLabel ? `识别来源：${a.sourceLabel}` : ''"
+            >
+              {{ a.itemKind === 'leftover' ? '卸载残留' : (a.purposeLabel || '软件') }}
             </span>
             <span class="muted">
-              {{ a.bytes != null ? `${a.sizePartial ? '约 ' : ''}${formatBytes(a.bytes)}${a.sizeScope === 'shortcut-directory' ? '（软件文件夹）' : ''}` : a.sizeMb != null ? formatMb(a.sizeMb) : '大小未知' }}
+              {{ appSizeLabel(a) }}
             </span>
             <el-button size="small" :disabled="!(a.location || a.path)" @click="showItemLocation(a.location || a.path)">查看位置</el-button>
+            <el-button
+              v-if="a.itemKind === 'software'"
+              size="small"
+              :loading="transferSoftwareLoading === a.id"
+              :disabled="transferBusy"
+              @click="chooseSoftwareTransfer(a)"
+            >
+              迁移
+            </el-button>
             <el-button v-if="a.itemKind === 'software' && a.uninstallAvailable" size="small" @click="openUninstallSettings">打开卸载设置</el-button>
             <el-button v-else-if="a.itemKind === 'leftover'" size="small" @click="removeLeftover(a)">移入回收站</el-button>
           </div>
+
+          <el-dialog
+            v-model="transferDialogOpen"
+            title="安全迁移"
+            width="640px"
+            :close-on-click-modal="!transferBusy"
+            :close-on-press-escape="!transferBusy"
+            :before-close="closeTransferDialog"
+          >
+            <div class="transfer-dialog-body">
+              <div class="transfer-route">
+                <div>
+                  <small>原位置</small>
+                  <strong>{{ transferSource?.name }}</strong>
+                  <span>{{ transferSource?.sourcePath }}</span>
+                </div>
+                <b aria-hidden="true">→</b>
+                <div>
+                  <small>新位置</small>
+                  <strong>{{ transferPlan ? '已通过空间检查' : '尚未选择' }}</strong>
+                  <span>{{ transferPlan?.destinationPath || '选择其他磁盘上的文件夹' }}</span>
+                </div>
+              </div>
+
+              <el-button v-if="!transferPlan && !transferResult" :loading="transferPreparing" @click="chooseTransferDestination">
+                选择新位置并检查
+              </el-button>
+
+              <div v-if="transferPlan && !transferResult" class="transfer-checks">
+                <span>待迁移 {{ formatBytes(transferPlan.bytes) }}，共 {{ transferPlan.fileCount }} 个文件</span>
+                <span>复制完成后逐个进行 SHA-256 内容校验</span>
+                <span v-if="transferPlan.keepCompatibilityLink">旧文件夹位置会保留兼容入口，原有快捷方式仍可使用</span>
+                <span v-else>单个文件不会保留旧路径，请从新位置打开</span>
+                <span v-if="transferPlan.sameVolume" class="transfer-warning">来源和目标在同一磁盘，本次迁移不会增加该磁盘的可用空间</span>
+              </div>
+
+              <div v-if="transferBusy || transferProgress.phase" class="transfer-progress" aria-live="polite">
+                <el-progress :percentage="transferProgress.percentage" :status="transferProgress.phase === 'failed' ? 'exception' : (transferProgress.phase === 'complete' ? 'success' : '')" />
+                <span>{{ transferProgress.detail }}</span>
+              </div>
+
+              <div v-if="transferResult" class="transfer-success">
+                <strong>新位置已经过完整校验</strong>
+                <span>{{ transferResult.destinationPath }}</span>
+                <p>原内容在回收站中，确认新位置使用正常后再清空回收站，才会真正释放原磁盘空间。</p>
+                <el-button @click="showItemLocation(transferResult.destinationPath)">查看新位置</el-button>
+              </div>
+            </div>
+
+            <template #footer>
+              <el-button v-if="transferBusy" disabled>正在迁移…</el-button>
+              <el-button v-else @click="transferDialogOpen = false">关闭</el-button>
+              <el-button v-if="transferPlan && !transferResult" type="primary" :disabled="transferBusy" @click="startTransfer">
+                复制、校验并迁移
+              </el-button>
+            </template>
+          </el-dialog>
         </template>
 
         <template v-else-if="active === 'leftovers'">
@@ -808,7 +1055,7 @@ async function exportReport(format) {
             </el-tag>
             <el-switch v-model="scheduleEnabled" @change="saveSchedule" />
           </div>
-          <div class="row-item">
+          <div class="row-item schedule-frequency-row">
             <span>频率</span>
             <el-select v-model="scheduleFrequency" size="small" @change="saveSchedule">
               <el-option label="每天" value="每天" />
@@ -988,6 +1235,136 @@ async function exportReport(format) {
   line-height: 1.5;
 }
 
+.transfer-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin: 0 0 20px;
+  padding: 15px 16px 15px 18px;
+  border: 1px solid #ccece4;
+  border-left: 4px solid var(--green);
+  border-radius: 8px;
+  background: #f1fbf8;
+}
+
+.transfer-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.transfer-copy strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.transfer-copy span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.transfer-strip-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.transfer-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.transfer-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.transfer-route > div {
+  display: flex;
+  min-width: 0;
+  min-height: 104px;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.transfer-route small,
+.transfer-route span,
+.transfer-success span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.transfer-route b {
+  color: var(--green-soft);
+  font-size: 22px;
+}
+
+.transfer-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--green);
+  background: #f7fbfd;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.transfer-checks span::before {
+  content: '✓';
+  margin-right: 8px;
+  color: var(--green-soft);
+  font-weight: 800;
+}
+
+.transfer-checks .transfer-warning::before {
+  content: '!';
+  color: var(--amber);
+}
+
+.transfer-warning {
+  color: #a86a0c;
+}
+
+.transfer-progress,
+.transfer-success {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.transfer-progress > span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.transfer-success {
+  padding: 14px;
+  border: 1px solid #bfe8dc;
+  border-radius: 8px;
+  background: #f1fbf8;
+}
+
+.transfer-success p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
 .memory-actions {
   margin-bottom: 10px;
 }
@@ -1007,6 +1384,18 @@ async function exportReport(format) {
 .row-item > span:first-child {
   flex: 1;
   min-width: 0;
+}
+
+.schedule-frequency-row {
+  gap: 24px;
+}
+
+.schedule-frequency-row > span:first-child {
+  flex: 0 0 48px;
+}
+
+.schedule-frequency-row .el-select {
+  width: 180px;
 }
 
 .advanced-entry + .advanced-entry {
@@ -1176,8 +1565,35 @@ async function exportReport(format) {
     flex-wrap: wrap;
   }
 
+  .schedule-frequency-row {
+    gap: 10px;
+  }
+
+  .schedule-frequency-row .el-select {
+    flex: 1;
+    min-width: 180px;
+  }
+
   .advanced-item-main {
     flex-basis: 100%;
+  }
+
+  .transfer-strip {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .transfer-strip-actions .el-button {
+    flex: 1;
+  }
+
+  .transfer-route {
+    grid-template-columns: 1fr;
+  }
+
+  .transfer-route b {
+    justify-self: center;
+    transform: rotate(90deg);
   }
 }
 </style>
