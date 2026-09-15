@@ -1,0 +1,71 @@
+{
+  "checked": 16,
+  "aiCalls": 0,
+  "status": "passed",
+  "rows": [
+    {
+      "name": "Footage",
+      "explanation": "拍摄素材文件夹，通常保存原始视频和录制片段。"
+    },
+    {
+      "name": "MaterialTextures",
+      "explanation": "材质、贴图相关文件夹，具体内容需结合所属软件确认。"
+    },
+    {
+      "name": "Checkpoints",
+      "explanation": "检查点文件夹，通常保存模型参数或任务恢复状态。"
+    },
+    {
+      "name": "DerivedDataCache",
+      "explanation": "派生数据缓存文件夹，用于保存引擎预处理后的资源。"
+    },
+    {
+      "name": "World.umap",
+      "explanation": "Unreal Engine 关卡文件，保存游戏场景和物体布局。"
+    },
+    {
+      "name": "session.aup3",
+      "explanation": "Audacity 音频编辑工程，保存录音和编辑工作。"
+    },
+    {
+      "name": "surface.ktx2",
+      "explanation": "纹理图像，常用于游戏、三维模型或图形程序。"
+    },
+    {
+      "name": "scene.usdz",
+      "explanation": "USD 三维场景文件，保存模型、材质及场景组织。"
+    },
+    {
+      "name": "workflow.vsdx",
+      "explanation": "Visio 图表工程或模板，用于流程图和结构图。"
+    },
+    {
+      "name": "worker.cjs",
+      "explanation": "JavaScript 模块或 TypeScript 模块源文件。"
+    },
+    {
+      "name": "vectors.npy",
+      "explanation": "NumPy 数组数据，保存数值矩阵、特征或计算结果。"
+    },
+    {
+      "name": "board.kicad_pcb",
+      "explanation": "KiCad 电路图、电路板或项目文件。"
+    },
+    {
+      "name": "terrain.gpkg",
+      "explanation": "地理要素数据，保存位置、形状和属性。"
+    },
+    {
+      "name": "scan.nii.gz",
+      "explanation": "压缩的 NIfTI 医学影像，保存扫描图像或研究体积数据。"
+    },
+    {
+      "name": "network.har",
+      "explanation": "浏览器网络请求归档，可能包含登录信息和请求内容。"
+    },
+    {
+      "name": "ambiguous.mat",
+      "explanation": "MAT 文件可能保存计算数据或三维材质，需结合所属软件确认。"
+    }
+  ]
+}

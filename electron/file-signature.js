@@ -2,7 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 
 const HEADER_LIMIT = 66000
-const SKIP_ROLES = new Set(['security-data', 'account-data', 'chat-data', 'cloud-data', 'system-data'])
+const SKIP_ROLES = new Set(['security-data', 'account-data', 'chat-data', 'cloud-data', 'system-data', 'medical-data'])
 function sameFile(a, b) { return a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino && a.dev === b.dev }
 
 async function readFileSignature(target, { role, expectedStat } = {}) {

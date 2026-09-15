@@ -1,6 +1,8 @@
 const path = require('node:path').win32
 const { software, formats, advice } = require('./file-knowledge')
 const { folderContext } = require('./folder-knowledge')
+const { compoundFormats, contextualFormat } = require('./domain-knowledge')
+const { translateTechnicalName, localFolderRole } = require('./local-terms')
 const owners = [...software].sort((a, b) => b[0].length - a[0].length)
 const roles = [
   { kind: 'system-data', pattern: /^[a-z]:\\windows\\(winsxs|installer|system32|syswow64|servicing|assembly|prefetch)(\\|$)/i, what: 'Windows 系统组件或维护数据', result: advice['system-data'] },
@@ -21,9 +23,9 @@ const roles = [
   { kind: 'design-project', extensions: ['.psd', '.blend', '.aep', '.prproj', '.dwg', '.sln'], what: '设计或开发项目文件', result: '建议保留，删除会丢失可编辑的项目内容。' }
 ]
 const extensionRoles = new Map()
-for (const [kind, what, extensions] of formats) {
+for (const [kind, what, extensions, metadata = {}] of formats) {
   for (const extension of extensions.split(' ')) {
-    extensionRoles.set('.' + extension, { kind, what, result: advice[kind] || roles.find(r => r.kind === kind)?.result || '建议保留，先确认所属软件和用途再处理。' })
+    extensionRoles.set('.' + extension, { kind, what, ...metadata, result: advice[kind] || roles.find(r => r.kind === kind)?.result || '建议保留，先确认所属软件和用途再处理。' })
   }
 }
 const namedRoles = new Map([
@@ -40,6 +42,18 @@ const namedRoles = new Map([
   ['usrclass.dat', ['system-data', 'Windows 用户文件关联和界面设置']],
   ['desktop.ini', ['software-config', 'Windows 文件夹显示设置']]
 ])
+for (const [name, kind, what] of [
+  ['containerfile', 'development-source', '容器镜像构建说明'],
+  ['cmakelists.txt', 'software-config', 'CMake 工程构建配置'],
+  ['go.mod', 'software-config', 'Go 模块和依赖配置'], ['go.sum', 'development-dependency', 'Go 依赖校验记录'],
+  ['cargo.toml', 'software-config', 'Rust 工程与依赖配置'], ['pom.xml', 'software-config', 'Maven 项目配置'],
+  ['build.gradle', 'software-config', 'Gradle 构建脚本'], ['build.gradle.kts', 'software-config', 'Gradle Kotlin 构建脚本'],
+  ['docker-compose.yml', 'software-config', 'Docker Compose 服务编排配置'],
+  ['compose.yaml', 'software-config', '容器服务编排配置'],
+  ['environment.yml', 'software-config', 'Conda 环境配置'], ['tsconfig.json', 'software-config', 'TypeScript 编译配置'],
+  ['.gitignore', 'software-config', 'Git 忽略文件规则'], ['.gitattributes', 'software-config', 'Git 文件属性规则'],
+  ['.editorconfig', 'software-config', '编辑器格式设置'], ['.npmrc', 'software-config', 'npm 软件包管理设置，可能包含认证信息']
+]) namedRoles.set(name, [kind, what])
 const folderPurposes = new Map([
   ['documents', '文档文件夹'], ['文档', '文档文件夹'],
   ['downloads', '下载文件夹'], ['下载', '下载文件夹'],
@@ -78,6 +92,13 @@ function contextFor(target = '', type) {
     role = combined.role
     evidence = '匹配公开软件别名与下载、备份、临时或缓存目录组合；未验证具体内容'
   }
+  if (!role && type === 'folder') {
+    const local = localFolderRole(normalized)
+    if (local) {
+      role = { ...local, result: advice[local.kind] || '建议保留，通过所属软件查看内容，不要整夹删除。' }
+      evidence = '本地专业目录名称词典'
+    }
+  }
   if (!role && type !== 'folder') {
     const named = namedRoles.get(path.basename(normalized).toLowerCase())
     if (named) {
@@ -85,11 +106,14 @@ function contextFor(target = '', type) {
       role = { kind, what, result: advice[kind] || roles.find(r => r.kind === kind)?.result }
       evidence = '已知项目或配置文件名'
     } else {
-      role = extensionRoles.get(extension) || roles.find(r => r.extensions?.includes(extension))
+      const compound = compoundFormats.find(([suffix]) => normalized.toLowerCase().endsWith(suffix))
+      const contextual = contextualFormat(extension, owner, normalized)
+      role = compound ? { kind: compound[1], what: compound[2], domain: compound[3], preserve: true, result: advice[compound[1]], confidence: 0.85 } :
+        contextual ? { ...contextual, result: advice[contextual.kind] || '建议保留，先通过所属软件查看和管理。' } : extensionRoles.get(extension) || roles.find(r => r.extensions?.includes(extension))
       if (role) evidence = `文件格式：${extension}`
     }
   }
-  return { owner, extension, role, evidence }
+  return { owner, extension, role, evidence, translation: !role ? translateTechnicalName(normalized, type) : null }
 }
 function enrichExplanation(input, original) {
   const context = contextFor(input?.path || input?.name, input?.type)
@@ -97,9 +121,16 @@ function enrichExplanation(input, original) {
   // A generic archive format must not hide a more precise update-cache rule.
   if (context.role?.kind === 'archive' && original.kind === 'windows-update-cache') return original
   if (context.role) {
-    return { kind: context.role.kind, owner: context.owner, what: `${context.owner ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''}${context.role.what}。`,
-      result: context.role.result, source: 'context-rule', confidence: original.kind === context.role.kind ? Math.max(0.85, original.confidence || 0) : 0.85,
+    const ownerPrefix = context.owner && !context.role.what.toLowerCase().startsWith(context.owner.toLowerCase()) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
+    return { kind: context.role.kind, owner: context.owner, what: `${ownerPrefix}${context.role.what}。`,
+      result: context.role.result, source: 'context-rule', domain: context.role.domain, preserve: context.role.preserve === true,
+      confidence: context.role.confidence ?? (original.kind === context.role.kind ? Math.max(0.85, original.confidence || 0) : 0.85),
       evidence: [context.owner && `路径包含已知软件名称：${context.owner}`, context.evidence].filter(Boolean) }
+  }
+  if (context.translation && (original.kind === 'unknown' || (input?.type === 'folder' && !['known-directory', 'parent-context'].includes(original.kind)))) return {
+    ...original, kind: 'unknown', result: '具体内容需结合所属软件确认，建议先保留。', owner: context.owner, what: `${context.translation.text}相关${input?.type === 'folder' ? '文件夹' : '文件'}，具体内容需结合所属软件确认。`,
+    localTranslation: context.translation.text, preserve: true, source: 'local-translation', confidence: 0.45,
+    evidence: ['本地英文术语翻译，不代表已验证内容']
   }
   if (input?.type === 'folder' && !['known-directory', 'parent-context', 'unknown'].includes(original.kind)) {
     return { kind: 'unknown', what: '文件夹，不能仅凭文件夹名称确定其中内容。', result: '不建议直接删除，请先查看里面的文件。', source: 'context-rule', confidence: 0.3, evidence: ['对象类型为文件夹'] }

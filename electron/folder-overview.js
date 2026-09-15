@@ -1,14 +1,15 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { formats } = require('./file-knowledge')
+const { compoundFormats } = require('./domain-knowledge')
 const LIMIT = 200
-const SKIP = new Set(['account-data', 'security-data', 'chat-data', 'cloud-data', 'system-data'])
+const SKIP = new Set(['account-data', 'security-data', 'chat-data', 'cloud-data', 'system-data', 'medical-data'])
 const labels = { document: '文档或表格', 'media-file': '图片、音频或视频', archive: '压缩包',
   installer: '安装包', executable: '程序文件', 'program-resource': '程序组件', 'development-source': '源代码',
   'development-dependency': '开发依赖', 'software-config': '配置文件', database: '数据库',
   'ai-model': 'AI 模型', 'design-project': '工程文件', 'game-save': '游戏存档', 'backup-file': '备份文件',
   'virtual-disk': '虚拟磁盘', 'disk-image': '磁盘镜像', 'log-file': '日志', 'temporary-file': '临时文件',
-  'partial-download': '未完成下载', 'mail-data': '邮件资料', 'personal-data': '个人资料' }
+  'partial-download': '未完成下载', 'mail-data': '邮件资料', 'personal-data': '个人资料', 'research-data': '科研或分析数据', 'medical-data': '医学或生物数据' }
 const kinds = new Map(formats.flatMap(([kind, , extensions]) => extensions.split(' ').map(ext => ['.' + ext, kind])))
 for (const [ext, kind] of [['.exe', 'executable'], ['.msi', 'installer'], ['.tmp', 'temporary-file'], ['.log', 'log-file'], ['.crdownload', 'partial-download'], ['.part', 'partial-download']]) kinds.set(ext, kind)
 const identityMatches = (a, b) => ['dev', 'ino', 'mtimeMs', 'ctimeMs'].every(key => a[key] === b[key])
@@ -36,7 +37,8 @@ async function readFolderOverview(target, { role, expectedStat, maxEntries = LIM
       if (entry.isDirectory()) { result.folders++; continue }
       if (!entry.isFile()) { result.skipped++; continue }
       result.files++
-      const label = labels[kinds.get(path.extname(entry.name).toLowerCase())] || '其他或未确定类型'
+      const compound = compoundFormats.find(([suffix]) => entry.name.toLowerCase().endsWith(suffix))
+      const label = labels[compound?.[1] || kinds.get(path.extname(entry.name).toLowerCase())] || '其他或未确定类型'
       counts.set(label, (counts.get(label) || 0) + 1)
     }
     if (!identityMatches(before, await fs.lstat(target))) return empty('changed')

@@ -277,7 +277,7 @@ function buildPlainSummary(explanation = {}, risk = 'caution') {
   const kind = explanation.kind || 'unknown'
 
   if (risk === 'forbidden') {
-    return `${lead}，不建议删除，否则可能影响系统或软件正常运行。`
+    return `${lead}，不建议删除，否则可能丢失资料或影响相关软件。`
   }
   if (explanation.source === 'context-rule') return `${lead}，${explanation.result}`
 
