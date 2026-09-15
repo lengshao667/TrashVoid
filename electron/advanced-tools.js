@@ -182,6 +182,7 @@ function explainAdvancedFile(targetPath) {
     type: 'file'
   })
   if (risk === 'safe' && explanation.source === 'context-rule') risk = 'caution'
+  if (explanation.preserve) risk = 'forbidden'
   return {
     risk,
     what: explanation.what,

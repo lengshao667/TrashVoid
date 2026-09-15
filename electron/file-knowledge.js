@@ -1,4 +1,5 @@
 // Purpose recognition only. This catalogue never grants cleanup permission.
+const { domainFormats } = require('./domain-knowledge')
 const software = [
   ['microsoft\\edge', 'Microsoft Edge'], ['google\\chrome', 'Google Chrome'],
   ['bravesoftware', 'Brave 浏览器'], ['opera software', 'Opera 浏览器'], ['vivaldi', 'Vivaldi 浏览器'],
@@ -26,7 +27,27 @@ const software = [
   ['steam', 'Steam'], ['epic games', 'Epic Games'], ['gog galaxy', 'GOG Galaxy'],
   ['battle.net', '战网'], ['riot games', 'Riot 游戏'], ['ubisoft game launcher', 'Ubisoft Connect'],
   ['hogwarts legacy', '《霍格沃茨之遗》'], ['unity', 'Unity'], ['unrealengine', 'Unreal Engine'],
-  ['nvidia corporation', 'NVIDIA 显卡软件'], ['amd', 'AMD 软件'], ['intel', 'Intel 软件']
+  ['nvidia corporation', 'NVIDIA 显卡软件'], ['amd', 'AMD 软件'], ['intel', 'Intel 软件'],
+  ['godot', 'Godot Engine'], ['godot engine', 'Godot Engine'], ['unreal engine', 'Unreal Engine'],
+  ['gog games', 'GOG 游戏'], ['rockstar games', 'Rockstar Games'], ['minecraft', 'Minecraft'],
+  ['obs studio', 'OBS Studio'], ['davinci resolve', 'DaVinci Resolve'], ['avid', 'Avid 音视频软件'],
+  ['kdenlive', 'Kdenlive'], ['shotcut', 'Shotcut'], ['nuke', 'Nuke'], ['foundry', 'Foundry 制作软件'],
+  ['audacity', 'Audacity'], ['ableton', 'Ableton Live'], ['image-line', 'FL Studio'], ['steinberg', 'Steinberg 音乐软件'],
+  ['native instruments', 'Native Instruments'], ['reaper', 'REAPER'], ['presonus', 'PreSonus Studio One'],
+  ['lightroom', 'Adobe Lightroom'], ['capture one', 'Capture One'], ['darktable', 'darktable'],
+  ['krita', 'Krita'], ['gimp', 'GIMP'], ['inkscape', 'Inkscape'], ['affinity', 'Affinity'],
+  ['blender', 'Blender'], ['houdini', 'Houdini'], ['side effects software', 'Houdini'],
+  ['zbrush', 'ZBrush'], ['substance painter', 'Substance 3D Painter'], ['substance designer', 'Substance 3D Designer'],
+  ['rhino', 'Rhino'], ['rhinoceros', 'Rhino'], ['sketchup', 'SketchUp'], ['freecad', 'FreeCAD'],
+  ['solidworks', 'SolidWorks'], ['catia', 'CATIA'], ['kicad', 'KiCad'], ['altium', 'Altium Designer'],
+  ['ansys', 'Ansys'], ['comsol', 'COMSOL'], ['qgis', 'QGIS'], ['arcgis', 'ArcGIS'],
+  ['matlab', 'MATLAB'], ['mathworks', 'MATLAB'], ['spss', 'IBM SPSS'], ['stata', 'Stata'],
+  ['rstudio', 'RStudio'], ['originlab', 'OriginPro'], ['jupyter', 'Jupyter'],
+  ['comfyui', 'ComfyUI'], ['stable-diffusion-webui', 'Stable Diffusion WebUI'], ['pytorch', 'PyTorch'],
+  ['tensorflow', 'TensorFlow'], ['anaconda3', 'Anaconda'], ['miniconda3', 'Miniconda'],
+  ['wireshark', 'Wireshark'], ['fiddler', 'Fiddler'], ['7-zip', '7-Zip'], ['winrar', 'WinRAR'],
+  ['guitar pro', 'Guitar Pro'], ['musescore', 'MuseScore'], ['garmin', 'Garmin'],
+  ['maya', 'Maya'], ['3ds max', '3ds Max'], ['pymol', 'PyMOL'], ['chimera', 'Chimera']
 ]
 
 // Specific formats override generic words such as "cache" in a filename.
@@ -58,7 +79,7 @@ const formats = [
   ['database', '数据库文件', 'db sqlite sqlite3 mdb accdb db3 duckdb mdf ldf'],
   ['virtual-disk', '虚拟机或子系统磁盘', 'vmdk vdi qcow qcow2 vhd vhdx avhdx hdd'],
   ['virtual-disk', '虚拟机配置或快照', 'vmx vbox vbox-prev vmsn vmss nvram ova ovf'],
-  ['ai-model', 'AI 模型权重或检查点', 'gguf ggml safetensors onnx pt pth ckpt h5 tflite'],
+  ['ai-model', 'AI 模型权重或检查点', 'gguf ggml safetensors onnx pt pth ckpt tflite'],
   ['security-data', '密钥、证书或密码库', 'pem key pfx p12 jks keystore kdbx asc gpg'],
   ['font-file', '字体文件', 'ttf otf woff woff2 ttc'],
   ['program-resource', '程序组件或资源包', 'dll so dylib pak ucas utoc asar bundle jar class wasm pyd lib node'],
@@ -68,7 +89,8 @@ const formats = [
   ['disk-image', '光盘或系统映像', 'iso img wim esd'],
   ['backup-file', '用于恢复旧内容的备份文件', 'bak backup old'],
   ['shortcut', '快捷方式', 'lnk url'],
-  ['download-task', '下载任务描述文件', 'torrent metalink']
+  ['download-task', '下载任务描述文件', 'torrent metalink'],
+  ...domainFormats
 ]
 
 const advice = {
@@ -76,6 +98,8 @@ const advice = {
   'media-file': '不建议直接删除，先预览并确认是否已备份。',
   'mail-data': '建议保留，删除可能丢失邮件或离线存档。',
   'personal-data': '建议保留，删除会丢失个人资料。',
+  'research-data': '建议保留，删除可能丢失实验记录、数据集或分析成果。',
+  'medical-data': '建议保留并妥善保管，可能包含医学影像或个人生物信息。',
   'development-source': '建议保留，这是项目内容，脚本也不要随意运行。',
   'ai-model': '不建议直接删除，删除后相关 AI 功能可能需要重新下载模型。',
   'security-data': '建议保留并妥善保管，删除可能失去账号、解密或签名能力。',

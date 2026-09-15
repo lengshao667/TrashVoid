@@ -7,7 +7,7 @@ const { validateSearchDeletion } = require('./local-search')
 const { readFileSignature } = require('./file-signature')
 const { readFolderOverview } = require('./folder-overview')
 
-const EXPLANATION_VERSION = 3
+const EXPLANATION_VERSION = 4
 function layeredDescription(explanation, signature) {
   if (signature.status !== 'verified') return { what: explanation.what, impact: explanation.result, roleKind: explanation.kind }
   const roleKind = explanation.kind
@@ -45,17 +45,18 @@ function createFileInspector({ trashItem, exclusions = async () => [], now = Dat
     if (signature.status === 'changed') throw new Error('文件在检查期间发生变化，请重新查看。')
     const description = layeredDescription(explanation, signature)
     const folderOverview = type === 'folder' ? await readFolderOverview(target, { role: explanation.kind, expectedStat: stat }) : null
-    if (folderOverview?.types.length && explanation.kind === 'unknown') description.what = `这个文件夹当前层主要包含${folderOverview.types.slice(0, 3).map(t => t.label).join('、')}，具体用途和所属软件还需要结合来源确认。`
+    if (folderOverview?.types.length && explanation.kind === 'unknown' && !explanation.localTranslation) description.what = `这个文件夹当前层主要包含${folderOverview.types.slice(0, 3).map(t => t.label).join('、')}，具体用途和所属软件还需要结合来源确认。`
     const extension = path.extname(target).toLowerCase()
     const isProgram = stat.isFile() && extension === '.exe' && (!signature.formatKind || signature.formatKind === 'executable')
     const purpose = isProgram ? describeSoftwarePurpose({ name: path.basename(target, '.exe'), executablePath: target }) : null
     const protectedPath = /[\\/](windows|program files(?: \(x86\))?|programdata|appdata|\$recycle.bin|system volume information)([\\/]|$)/i.test(target)
-    const risk = type === 'folder' || protectedPath || stat.isSymbolicLink() || PRESERVE_KINDS.has(explanation.kind) || PRESERVE_KINDS.has(signature.formatKind) ? 'forbidden' : 'caution'
+    const risk = type === 'folder' || explanation.preserve || protectedPath || stat.isSymbolicLink() || PRESERVE_KINDS.has(explanation.kind) || PRESERVE_KINDS.has(signature.formatKind) ? 'forbidden' : 'caution'
     const summary = purpose?.purposeConfidence > 0 ? purpose.purposeSummary : buildPlainSummary(explanation, risk)
     const item = {
       id: randomUUID(), path: target, name: path.basename(target), kind: type,
       bytes: stat.isFile() ? stat.size : null, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs,
       explanationVersion: EXPLANATION_VERSION, roleKind: description.roleKind,
+      domain: explanation.domain, localTranslation: explanation.localTranslation,
       folderOverview,
       owner: explanation.owner || (purpose?.purposeConfidence > 0 ? path.basename(target, '.exe') : '未确定'),
       formatKind: signature.formatKind, formatLabel: signature.formatLabel, signatureStatus: signature.status,

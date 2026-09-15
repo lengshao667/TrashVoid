@@ -3,8 +3,9 @@ const { contextFor } = require('./file-context')
 const { explainFile } = require('./file-explainer')
 const { describeSoftwarePurpose } = require('./software-purpose')
 const { publicNameClues } = require('./public-name-clues')
+const { termMeanings } = require('./local-terms')
 
-const FEATURE_VERSION = 6
+const FEATURE_VERSION = 7
 // Only canonical public product names may leave the machine, never a raw filename.
 const EXECUTABLE_PRODUCTS = new Map([
   ['steam', 'Steam'], ['origin', 'EA Origin'], ['originpro', 'OriginPro'],
@@ -43,7 +44,7 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview } 
   const isFolder = type === 'folder'
   const context = contextFor(normalized, isFolder ? 'folder' : undefined)
   const explanation = explainFile({ path: normalized, type: isFolder ? 'folder' : 'file' })
-  const nameClues = publicNameClues(normalized, isFolder ? 'folder' : type)
+  const nameClues = ['medical-data', 'security-data', 'account-data', 'chat-data'].includes(explanation.kind) ? [] : publicNameClues(normalized, isFolder ? 'folder' : type)
   const extension = !isFolder && /^\.[a-z0-9]{1,16}$/i.test(context.extension) ? context.extension : '未知'
   let software = context.owner || '未确定'
   if (!isFolder && extension === '.exe' && (!signature?.formatKind || signature.formatKind === 'executable')) {
@@ -62,13 +63,15 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview } 
     softwarePurpose: purpose?.purposeLabel || '未确定',
     extension: isFolder ? '不适用（文件夹）' : extension,
     category,
-    localDescription: context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category,
+    localDescription: explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category,
     publicNameClues: nameClues,
+    translatedNameClues: nameClues.filter(word => termMeanings.has(word)).map(word => ({ word, meaning: termMeanings.get(word) })),
+    domain: explanation.domain || null,
     kind: explanation.kind,
     verifiedFormat: isFolder ? '不适用（文件夹）' : signature?.status === 'verified' ? signature.formatLabel : '尚未核实',
     formatKind: signature?.status === 'verified' ? signature.formatKind : null,
     impact: explanation.result || '具体处理影响尚未确认。',
-    preserve: isFolder || PRESERVED_KINDS.has(explanation.kind) || signature?.formatKind === 'executable' || PRESERVED_KINDS.has(signature?.formatKind),
+    preserve: explanation.preserve === true || isFolder || PRESERVED_KINDS.has(explanation.kind) || signature?.formatKind === 'executable' || PRESERVED_KINDS.has(signature?.formatKind),
     preserveReason: isFolder ? '不提供整夹删除，不代表目录用途未知；可建议逐项检查内容' : '用途说明不会改变本地清理权限',
     folderOverview: isFolder && folderOverview ? folderOverview : null,
     evidence: [

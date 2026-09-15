@@ -16,6 +16,8 @@ export function coreAdvice(item = {}) {
     'software-plugin': '删除可能让插件或附加功能失效。',
     'development-dependency': '删除可能影响项目运行或丢失版本记录。',
     'database': '可能保存重要资料或软件状态。',
+    'research-data': '避免丢失数据集、实验记录或分析结果。',
+    'medical-data': '可能包含医学影像或个人生物信息，请妥善保管。',
     'program-resource': '删除可能导致软件缺少功能或无法运行。',
     'executable': '需要移除软件时，请使用卸载功能。',
     'backup-file': '确认原资料完整且不再需要备份后再处理。',
