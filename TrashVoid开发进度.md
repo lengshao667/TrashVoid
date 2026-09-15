@@ -27,6 +27,7 @@ TrashVoid 是 Windows 磁盘清理工具，核心目标是先解释文件和软�
 - 搜索密钥独立加密保存、测试、移除；未知文件夹可补充搜索词；网页资料再交给 AI 总结。
 - 设置页加入 Tavily 官方控制台、Brave Search 官方入口，以及智谱 GLM、DeepSeek 国产模型预设。
 - 新手指引、吉祥物动画、黑洞图标和桌面版打包部署。
+- 全局大文件的 AI 识别按钮已与重复文件统一尺寸和位置；报告导出页说明了离线留档、前后对比、协助判断及完整路径隐私风险。
 
 ## AI 联网搜索使用方式
 
@@ -48,5 +49,5 @@ Tavily 账户通常有免费 API Credits，但额度和规则以官网为准；�
 
 ## Git 状态
 
-- 原开发仓库最新本地提交：`d560502 feat: expand offline file and domain recognition`
+- 原开发仓库最新本地提交：`1a8cfe6 fix: align large-file AI actions`
 - 当前 `D:\GitHub Copilot` 已同步源码和测试记录，等待绑定你的 GitHub 远程仓库后推送。

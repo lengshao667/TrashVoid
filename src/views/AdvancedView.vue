@@ -945,15 +945,17 @@ async function exportReport(format) {
               已从 {{ drive }} 根目录检查 {{ largeAnalysis.scannedFiles }} 个文件；
               {{ largeAnalysis.partial ? '达到时间或数量上限，当前结果为部分统计。' : '本次扫描已完成。' }}
             </p>
-            <div v-for="f in largeFiles" :key="f.id" class="row-item">
-              <div class="advanced-item-main">
-                <strong>{{ f.name }}</strong>
-                <span class="item-path">{{ f.path }}</span>
-                <p class="advanced-summary">{{ f.plainSummary }}</p>
-                <AiExplainButton :path="f.path" />
+            <div v-for="f in largeFiles" :key="f.id" class="advanced-entry large-file-entry">
+              <div class="row-item">
+                <div class="advanced-item-main">
+                  <strong>{{ f.name }}</strong>
+                  <span class="item-path">{{ f.path }}</span>
+                </div>
+                <span class="tone-caution">{{ formatBytes(f.bytes) }}</span>
+                <el-button size="small" @click="showItemLocation(f.path)">查找位置</el-button>
               </div>
-              <span class="tone-caution">{{ formatBytes(f.bytes) }}</span>
-              <el-button size="small" @click="showItemLocation(f.path)">查找位置</el-button>
+              <p class="advanced-summary">{{ f.plainSummary }}</p>
+              <AiExplainButton :path="f.path" />
             </div>
           </template>
         </template>
@@ -1035,6 +1037,7 @@ async function exportReport(format) {
 
         <template v-else-if="active === 'reports'">
           <div class="panel-title">报告导出</div>
+          <p class="panel-note">保存本次大文件和重复文件分析，方便离线查看、前后对比或请他人协助判断。报告包含完整文件路径，不会执行清理，分享前请检查隐私信息。</p>
           <div class="row-item">
             <span>导出当前分析报告</span>
             <el-button size="small" :loading="reportLoading" @click="exportReport('HTML')">导出 HTML</el-button>
