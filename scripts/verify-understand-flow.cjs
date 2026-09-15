@@ -59,6 +59,11 @@ async function run() {
         onSearchProgress: () => () => {}, cancelSearch: () => {},
         selectInspectionTarget: () => null,
         showItemInFolder: async () => true,
+        findDuplicates: async () => ({ groups: [{ id: 'dup', name: 'duplicate.bin', count: 2, bytes: 1024, reclaimableBytes: 1024,
+          files: ['C:\\Fixture\\duplicate.bin'], copies: [{ id: 'copy-a', path: 'C:\\Fixture\\duplicate.bin', bytes: 1024 }],
+          plainSummary: '这些文件内容完全相同，先选择要保留的一份。' }], scannedFiles: 2, partial: true }),
+        findLargeFiles: async () => ({ items: [{ id: 'large', name: 'large.bin', path: 'C:\\Fixture\\large.bin', bytes: 5 * 1024 ** 3,
+          plainSummary: '这是测试用的大文件说明。' }], scannedFiles: 1, partial: true }),
         listMemoryProcesses: async () => ({ processes: [] }),
         aiSettings: async () => ({ enabled: false }),
         getSchedule: async () => ({}), getRuleUpdateStatus: async () => ({})
@@ -119,7 +124,24 @@ async function run() {
     await page.getByRole('button', { name: /空间去哪了/ }).click()
     await page.getByRole('heading', { name: /空间去哪了/ }).waitFor()
     assert.equal(await page.locator('.space-row').first().locator('.space-item-title strong').textContent(), 'Windows')
-    await page.getByRole('button', { name: '返回主页', exact: true }).click()
+    await page.getByRole('button', { name: '查找重复文件', exact: true }).click()
+    await page.getByRole('heading', { name: '空间分析', exact: true }).waitFor()
+    const duplicateButton = page.getByRole('button', { name: 'AI 进一步识别', exact: true }).first()
+    await duplicateButton.waitFor()
+    const duplicateBox = await duplicateButton.boundingBox()
+    await page.getByRole('button', { name: /全局大文件/ }).click()
+    const largeButton = page.getByRole('button', { name: 'AI 进一步识别', exact: true }).first()
+    await largeButton.waitFor()
+    const largeBox = await largeButton.boundingBox()
+    assert.ok(duplicateBox && largeBox)
+    assert.ok(Math.abs(duplicateBox.width - largeBox.width) < 1 && Math.abs(duplicateBox.height - largeBox.height) < 1)
+    assert.ok(Math.abs(duplicateBox.x - largeBox.x) < 1)
+    await page.screenshot({ path: path.join(output, 'large-file-button.png'), fullPage: true })
+    await page.getByRole('button', { name: /报告导出/ }).click()
+    await page.getByText(/方便离线查看、前后对比或请他人协助判断/).waitFor()
+    assert.match(await page.locator('.advanced-panel').textContent(), /包含完整文件路径.*不会执行清理/)
+    await page.screenshot({ path: path.join(output, 'report-purpose.png'), fullPage: true })
+    await page.getByRole('button', { name: '返回空间清理', exact: true }).click()
     await page.getByRole('button', { name: '查看与选择清理内容' }).click()
     assert.match(await page.locator('.bucket-summary').first().textContent(), /网页临时缓存/)
     assert.match(await page.locator('.bucket-heading').first().textContent(), /2 项/)
@@ -144,7 +166,7 @@ async function run() {
     assert.deepEqual(requested.ids.sort(), ['cache-1', 'cache-2'])
     assert.equal(requested.allowCaution, false)
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ status: 'passed', tested: ['tiny file inspection', 'PE protection', 'ZIP partial download explanation', 'feedback UI removed', 'single AI switch', 'space sorting', 'group selection', 'risk gate', 'inline cleaning', 'responsive widths'], screenshots: output }))
+    console.log(JSON.stringify({ status: 'passed', tested: ['tiny file inspection', 'PE protection', 'ZIP partial download explanation', 'feedback UI removed', 'single AI switch', 'space sorting', 'matching AI button placement', 'report purpose copy', 'group selection', 'risk gate', 'inline cleaning', 'responsive widths'], screenshots: output }))
   } finally {
     await browser.close()
     await server.close()
