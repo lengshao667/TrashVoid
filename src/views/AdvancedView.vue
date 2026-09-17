@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AiSettings from '../components/AiSettings.vue'
 import AiExplainButton from '../components/AiExplainButton.vue'
+import ApplicationManager from '../components/ApplicationManager.vue'
 
 defineEmits(['back', 'replay-guide'])
 
@@ -16,7 +17,7 @@ const active = ref(props.initialFeature)
 
 const features = [
   { key: 'duplicates', name: '重复文件', icon: 'Files', desc: '找出内容一样的文件，只留一份。' },
-  { key: 'apps', name: '软件管理', icon: 'FolderDelete', desc: '查看桌面软件和下载的图形界面程序。' },
+  { key: 'apps', name: '应用管理', icon: 'FolderDelete', desc: '识别已安装应用，按用途和空间统一整理。' },
   { key: 'leftovers', name: '卸载残留', icon: 'CopyDocument', desc: '识别卸载后留下的可疑残留目录。' },
   { key: 'large', name: '全局大文件', icon: 'Search', desc: '全盘找最大的文件，按尺寸排个队。' },
   { key: 'recycle', name: '回收站', icon: 'Delete', desc: '按 7、30 或 60 天查看旧项目，确认后再永久删除。' },
@@ -36,8 +37,8 @@ const detailGroups = {
   large: { group: 'duplicates' },
   reports: { group: 'duplicates' },
   apps: {
-    title: '软件整理',
-    description: '已安装软件、便携软件和确认过的卸载残留统一按软件显示。',
+    title: '应用',
+    description: '查看电脑上的应用、实际用途和空间占用，并安全迁移或卸载。',
     features: ['apps']
   },
   leftovers: { group: 'apps' },
@@ -63,6 +64,13 @@ const detailGroups = {
 const activeGroupKey = computed(() => detailGroups[active.value]?.group || active.value)
 const activeGroup = computed(() => detailGroups[activeGroupKey.value] || detailGroups.duplicates)
 const visibleFeatures = computed(() => features.filter((feature) => activeGroup.value.features.includes(feature.key)))
+const pageTitle = computed(() => ({ duplicates: '重复文件', large: '大文件', reports: '报告导出' }[active.value] || activeGroup.value.title))
+const pageDescription = computed(() => ({
+  duplicates: '找出内容完全相同的文件，选择保留的一份后再处理其余副本。',
+  large: '按大小查看全盘大文件，先看位置和用途，再决定是否处理。',
+  reports: '导出本次大文件和重复文件分析，方便离线查看或请他人协助判断。'
+}[active.value] || activeGroup.value.description))
+const showFeatureGrid = computed(() => visibleFeatures.value.length > 1 && activeGroupKey.value !== 'duplicates')
 
 const mockDuplicates = [
   { id: 'dup1', name: '照片备份副本.jpg', sizeGb: 1.2, count: 3 },
@@ -71,9 +79,9 @@ const mockDuplicates = [
 ]
 
 const mockApps = [
-  { name: '微信', bytes: 3127848, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', purposeLabel: '聊天与会议', purposeSummary: '微信是用于聊天、语音视频和文件传输的通信软件。', location: 'C:\\Program Files\\Tencent\\Weixin\\Weixin.exe', uninstallAvailable: true },
-  { name: 'Steam', bytes: 5774488, source: 'desktop-shortcut', sourceLabel: '桌面快捷方式', purposeLabel: '游戏平台', purposeSummary: 'Steam 是用于购买、下载、更新和启动电脑游戏的游戏平台。', location: 'D:\\Steam\\Steam.exe', uninstallAvailable: true },
-  { name: '便携工具', bytes: 23456789, source: 'downloaded-portable', sourceLabel: '下载的便携程序', purposeLabel: '实用工具', purposeSummary: '便携工具是用于完成特定电脑操作的实用工具。', location: 'D:\\Download\\便携工具.exe', uninstallAvailable: false }
+  { id: 'mock-wechat', name: '微信', bytes: 3.1 * 1024 ** 3, purposeCategory: 'communication', purposeLabel: '聊天与会议', purposeSummary: '微信用于聊天、语音视频、文件传输和小程序。', publisher: 'Tencent', version: '4.0', installed: '20260901', location: 'C:\\Program Files\\Tencent\\Weixin\\Weixin.exe', uninstallAvailable: true },
+  { id: 'mock-steam', name: 'Steam', bytes: 10.3 * 1024 ** 3, purposeCategory: 'game-platform', purposeLabel: '游戏平台', purposeSummary: 'Steam 用于购买、下载、更新和启动电脑游戏。', publisher: 'Valve Corporation', version: '2.10', installed: '20260212', location: 'D:\\Steam\\Steam.exe', uninstallAvailable: true },
+  { id: 'mock-tool', name: '便携工具', bytes: 24 * 1024 ** 2, purposeCategory: 'utility', purposeLabel: '实用工具', purposeSummary: '这是用于完成特定电脑操作的便携应用。', location: 'D:\\Download\\便携工具.exe', uninstallAvailable: false }
 ]
 
 const mockLeftovers = [
@@ -112,6 +120,9 @@ const emptyingRecycleBin = ref(false)
 const expandedDuplicateIds = ref([])
 const duplicateKeepPaths = ref({})
 const transferDialogOpen = ref(false)
+const transferAssessmentOpen = ref(false)
+const transferAssessment = ref(null)
+const transferAssessmentItem = ref(null)
 const transferSource = ref(null)
 const transferPlan = ref(null)
 const transferToken = ref('')
@@ -128,17 +139,6 @@ const scheduleEnabled = ref(false)
 const scheduleFrequency = ref('每周')
 const scheduleMessage = ref('')
 const scheduleRegistered = ref(false)
-
-function itemBytes(item) {
-  if (item.bytes != null) return Number(item.bytes) || 0
-  if (item.sizeMb != null) return (Number(item.sizeMb) || 0) * 1024 ** 2
-  return 0
-}
-
-const softwareItems = computed(() => [
-  ...apps.value.map((item) => ({ ...item, itemKind: 'software' })),
-  ...leftovers.value.map((item) => ({ ...item, itemKind: 'leftover' }))
-].sort((a, b) => itemBytes(b) - itemBytes(a) || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')))
 
 function remind() {
   if (isElectronRuntime) ElMessage.error('桌面功能接口没有加载成功，请关闭 TrashVoid 后重新打开。')
@@ -164,18 +164,6 @@ function formatBytes(bytes) {
 function formatMb(value) {
   const size = Number(value) || 0
   return size >= 1024 ? `${(size / 1024).toFixed(2)} GB` : `${size.toFixed(1)} MB`
-}
-
-function appSummary(app) {
-  return app.purposeSummary || `${app.name || '这个程序'} 是已识别的软件，但暂时无法准确判断具体用途。`
-}
-
-function appSizeLabel(app) {
-  if (app.bytes == null) return app.sizeMb == null ? '大小未知' : formatMb(app.sizeMb)
-  if (app.sizeScope === 'executable-only') return `仅启动文件 ${formatBytes(app.bytes)}（总大小未知）`
-  if (app.sizePartial) return `已统计至少 ${formatBytes(app.bytes)}`
-  if (app.sizeScope === 'registry-estimate') return `约 ${formatBytes(app.bytes)}（系统登记）`
-  return `${formatBytes(app.bytes)}${app.sizeScope === 'shortcut-directory' ? '（软件文件夹）' : ''}`
 }
 
 function toggleDuplicate(group) {
@@ -221,32 +209,45 @@ async function explainBlockedTransfer(result) {
   })
 }
 
-async function chooseTransferSource() {
-  if (!window.trashVoidAPI?.selectTransferSource) return remind()
-  transferPreparing.value = true
+async function chooseSoftwareTransfer(item) {
+  if (!window.trashVoidAPI?.assessApplicationTransfer) return remind()
+  transferSoftwareLoading.value = item.id
   try {
-    const result = await window.trashVoidAPI.selectTransferSource()
-    if (result.status === 'ready') acceptTransferSource(result)
-    else if (result.status !== 'cancelled') await explainBlockedTransfer(result)
+    transferAssessment.value = await window.trashVoidAPI.assessApplicationTransfer(item.id)
+    transferAssessmentItem.value = item
+    transferAssessmentOpen.value = true
   } catch (error) {
-    ElMessage.error(error?.message || '无法读取所选内容。')
+    ElMessage.error(error?.message || '无法评估这个应用。')
   } finally {
-    transferPreparing.value = false
+    transferSoftwareLoading.value = ''
   }
 }
 
-async function chooseSoftwareTransfer(item) {
-  if (!window.trashVoidAPI?.selectSoftwareTransferSource) return remind()
+async function continueAssistedTransfer() {
+  const item = transferAssessmentItem.value
+  if (!item || transferAssessment.value?.status !== 'ready') return
+  transferAssessmentOpen.value = false
   transferSoftwareLoading.value = item.id
   try {
     const result = await window.trashVoidAPI.selectSoftwareTransferSource(item.id)
     if (result.status === 'ready') acceptTransferSource(result)
     else await explainBlockedTransfer(result)
   } catch (error) {
-    ElMessage.error(error?.message || '无法评估这个软件。')
+    ElMessage.error(error?.message || '无法检查这个应用的迁移范围。')
   } finally {
     transferSoftwareLoading.value = ''
   }
+}
+
+function openAssessmentLocation() {
+  const item = transferAssessmentItem.value
+  transferAssessmentOpen.value = false
+  showItemLocation(item?.location || item?.path)
+}
+
+function openAssessmentSystemSettings() {
+  transferAssessmentOpen.value = false
+  openUninstallSettings()
 }
 
 async function chooseTransferDestination() {
@@ -731,18 +732,18 @@ async function exportReport(format) {
 <template>
   <main class="page advanced-page">
     <header class="topbar">
-      <div class="brand"><span class="brand-mark">TV</span> {{ activeGroup.title }}</div>
+      <div class="brand"><span class="brand-mark">TV</span> {{ pageTitle }}</div>
       <div class="topbar-actions">
         <el-button text @click="$emit('back')">返回空间清理</el-button>
       </div>
     </header>
 
     <section class="advanced-body">
-      <h1>{{ activeGroup.title }}</h1>
-      <p class="muted">{{ activeGroup.description }}</p>
+      <h1 v-if="activeGroupKey !== 'apps'">{{ pageTitle }}</h1>
+      <p v-if="activeGroupKey !== 'apps'" class="muted">{{ pageDescription }}</p>
       <el-button v-if="activeGroupKey === 'schedule'" @click="$emit('replay-guide')">重新观看新手指引</el-button>
 
-      <div v-if="visibleFeatures.length > 1" class="feature-grid">
+      <div v-if="showFeatureGrid" class="feature-grid">
         <button
           v-for="f in visibleFeatures"
           :key="f.key"
@@ -815,51 +816,39 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'apps'">
-          <section class="transfer-strip" aria-labelledby="transfer-title">
-            <div class="transfer-copy">
-              <strong id="transfer-title">安全迁移</strong>
-              <span>先复制并逐个校验，成功后才切换位置；原内容会进入回收站。</span>
-            </div>
-            <div class="transfer-strip-actions">
-              <el-button type="primary" :loading="transferPreparing" @click="chooseTransferSource">选择文件夹</el-button>
-            </div>
-          </section>
+          <ApplicationManager
+            :apps="apps"
+            :leftovers="leftovers"
+            :loading="loading"
+            :transfer-loading-id="transferSoftwareLoading"
+            :transfer-busy="transferBusy"
+            @location="showItemLocation"
+            @transfer="chooseSoftwareTransfer"
+            @uninstall="openUninstallSettings"
+            @remove-leftover="removeLeftover"
+          />
 
-          <div class="panel-title">全部软件</div>
-          <p class="panel-note">软件会优先按实际用途说明；识别来源仅作为辅助信息，不再代替软件功能描述。</p>
-          <el-skeleton v-if="loading" :rows="4" animated />
-          <div v-else-if="softwareItems.length === 0" class="muted">没有找到符合当前定义的软件。</div>
-          <div v-for="a in softwareItems" v-else :key="`${a.itemKind}-${a.id || a.name}`" class="row-item">
-            <div class="advanced-item-main">
-              <strong>{{ a.name }}</strong>
-              <span class="item-path">{{ a.location || a.shortcutPath || a.path || '位置未知' }}</span>
-              <p class="advanced-summary">
-                {{ a.itemKind === 'leftover' ? (a.plainSummary || '这是已卸载软件留下的目录，确认软件已经卸载后再处理。') : appSummary(a) }}
+          <el-dialog v-model="transferAssessmentOpen" title="辅助迁移判断" width="540px">
+            <div v-if="transferAssessment" class="transfer-assessment">
+              <el-tag :type="transferAssessment.status === 'ready' ? 'success' : (transferAssessment.status === 'blocked' ? 'danger' : 'warning')">
+                {{ transferAssessment.method === 'portable' ? '便携应用' : transferAssessment.method === 'platform' ? '平台管理' : transferAssessment.method === 'windows' ? '系统管理' : transferAssessment.status === 'ready' ? '可辅助迁移' : '不建议迁移' }}
+              </el-tag>
+              <h3>{{ transferAssessment.title }}</h3>
+              <p>{{ transferAssessment.reason }}</p>
+              <ul v-if="transferAssessment.safeguards?.length">
+                <li v-for="item in transferAssessment.safeguards" :key="item">{{ item }}</li>
+              </ul>
+              <p v-if="transferAssessment.status === 'ready'" class="transfer-assessment-note">
+                TrashVoid 只能验证文件迁移过程，不能替代应用开发者验证全部注册表、服务和更新依赖。迁移后请先启动应用确认正常，再清空回收站。
               </p>
             </div>
-            <span
-              class="software-source-tag"
-              :class="{ portable: a.itemKind === 'leftover' }"
-              :title="a.sourceLabel ? `识别来源：${a.sourceLabel}` : ''"
-            >
-              {{ a.itemKind === 'leftover' ? '卸载残留' : (a.purposeLabel || '软件') }}
-            </span>
-            <span class="muted">
-              {{ appSizeLabel(a) }}
-            </span>
-            <el-button size="small" :disabled="!(a.location || a.path)" @click="showItemLocation(a.location || a.path)">查看位置</el-button>
-            <el-button
-              v-if="a.itemKind === 'software'"
-              size="small"
-              :loading="transferSoftwareLoading === a.id"
-              :disabled="transferBusy"
-              @click="chooseSoftwareTransfer(a)"
-            >
-              迁移
-            </el-button>
-            <el-button v-if="a.itemKind === 'software' && a.uninstallAvailable" size="small" @click="openUninstallSettings">打开卸载设置</el-button>
-            <el-button v-else-if="a.itemKind === 'leftover'" size="small" @click="removeLeftover(a)">移入回收站</el-button>
-          </div>
+            <template #footer>
+              <el-button @click="transferAssessmentOpen = false">关闭</el-button>
+              <el-button v-if="transferAssessment?.method === 'platform'" @click="openAssessmentLocation">查看应用位置</el-button>
+              <el-button v-if="transferAssessment?.action === 'open-uninstall-settings'" type="primary" @click="openAssessmentSystemSettings">打开 Windows 应用管理</el-button>
+              <el-button v-if="transferAssessment?.status === 'ready'" type="primary" @click="continueAssistedTransfer">继续检查并选择位置</el-button>
+            </template>
+          </el-dialog>
 
           <el-dialog
             v-model="transferDialogOpen"
@@ -1145,17 +1134,22 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'ai'">
+          <section class="ai-setup-guide" aria-labelledby="ai-guide-title">
+            <div id="ai-guide-title" class="panel-title">先了解怎么用</div>
+            <ol class="ai-guide-steps">
+              <li><strong>先用本地解释</strong><span>无需填写 API，常见软件、文件类型和路径会自动识别。</span></li>
+              <li><strong>看不懂时再用 AI</strong><span>开启 AI 并填写模型 API，可补充更自然、更具体的用途说明。</span></li>
+              <li><strong>陌生名称需要联网时</strong><span>再配置独立搜索服务；模型 API 和搜索 API 是两个不同的密钥。</span></li>
+            </ol>
+            <p class="ai-guide-note"><strong>日常建议：</strong>优先使用下方预设，保存后点击“测试已保存设置”。各服务的免费额度和收费方式以官网为准。</p>
+            <p class="ai-guide-note"><strong>隐私说明：</strong>只发送脱敏后的软件线索和文件类型，不发送完整路径、个人文件名或文件正文。</p>
+            <div class="ai-local-status">
+              <span>本地识别和清理风险保护无需 API，始终启用。</span>
+              <el-tag type="success" effect="dark">本机运行</el-tag>
+            </div>
+          </section>
+          <div class="ai-settings-divider" aria-hidden="true"></div>
           <AiSettings />
-          <div class="panel-title">智能解释与隐私</div>
-          <div class="row-item">
-            <span>文件名、扩展名与路径识别</span>
-            <el-tag type="success" effect="dark">已启用</el-tag>
-          </div>
-          <div class="row-item">
-            <span>清理规则来源与风险门禁</span>
-            <el-tag type="success" effect="dark">已启用</el-tag>
-          </div>
-          <p class="muted">默认解释在本机生成；可按需点击 AI 进一步识别，发送前会展示脱敏特征。</p>
         </template>
       </div>
     </section>
@@ -1238,41 +1232,82 @@ async function exportReport(format) {
   line-height: 1.5;
 }
 
-.transfer-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin: 0 0 20px;
-  padding: 15px 16px 15px 18px;
+.ai-setup-guide {
+  padding: 16px 18px;
   border: 1px solid #ccece4;
   border-left: 4px solid var(--green);
   border-radius: 8px;
-  background: #f1fbf8;
+  background: #f7fcfa;
 }
 
-.transfer-copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 4px;
+.ai-guide-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 22px;
 }
 
-.transfer-copy strong {
+.ai-guide-steps li {
+  padding-left: 3px;
   color: var(--text);
-  font-size: 15px;
 }
 
-.transfer-copy span {
+.ai-guide-steps span {
+  display: block;
+  margin-top: 2px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
-.transfer-strip-actions {
+.ai-guide-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ai-local-status {
   display: flex;
-  flex: 0 0 auto;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #dcece7;
+  font-size: 13px;
+}
+
+.ai-settings-divider {
+  height: 1px;
+  margin: 22px 0;
+  background: #e7edf4;
+}
+
+.transfer-assessment h3 {
+  margin: 12px 0 6px;
+  font-size: 18px;
+}
+
+.transfer-assessment p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.transfer-assessment ul {
+  display: grid;
+  gap: 7px;
+  margin: 14px 0;
+  padding-left: 22px;
+  color: var(--text);
+}
+
+.transfer-assessment-note {
+  padding: 11px 12px;
+  border-left: 3px solid var(--amber);
+  background: #fffaf0;
+  font-size: 12px;
 }
 
 .transfer-dialog-body {
@@ -1417,23 +1452,6 @@ async function exportReport(format) {
   font-size: 14px;
 }
 
-.software-source-tag {
-  padding: 3px 8px;
-  border: 1px solid rgba(98, 167, 255, 0.38);
-  border-radius: 999px;
-  background: rgba(98, 167, 255, 0.08);
-  color: #3978f6;
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.software-source-tag.portable {
-  border-color: rgba(255, 194, 75, 0.38);
-  background: rgba(255, 194, 75, 0.08);
-  color: var(--amber);
-}
-
 .item-path {
   overflow: hidden;
   color: var(--muted);
@@ -1572,6 +1590,11 @@ async function exportReport(format) {
     gap: 10px;
   }
 
+  .ai-local-status {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
   .schedule-frequency-row .el-select {
     flex: 1;
     min-width: 180px;
@@ -1579,15 +1602,6 @@ async function exportReport(format) {
 
   .advanced-item-main {
     flex-basis: 100%;
-  }
-
-  .transfer-strip {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .transfer-strip-actions .el-button {
-    flex: 1;
   }
 
   .transfer-route {

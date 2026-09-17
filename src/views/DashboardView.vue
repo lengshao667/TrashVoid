@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import TrashVoidMascot from '../components/TrashVoidMascot.vue'
+import TrashVoidMascot from '../components/HomeMascot.vue'
 import FileInspector from '../components/FileInspector.vue'
 import { spaceItems, summarizeCleanup } from '../utils/space-summary.mjs'
+import { createCleanupAnimationCounter } from '../utils/cleanup-animation.mjs'
 
 const props = defineProps({
   drives: { type: Array, required: true },
@@ -39,13 +40,15 @@ const cancelling = ref(false)
 const cleaning = ref(false)
 const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
 const cleanupOutcome = ref(null)
+const swallowedCount = ref(0)
+const animationCounter = createCleanupAnimationCounter()
 let previewTimer = null
 let stopScanProgress = null
 let stopCleanupProgress = null
 
 const phases = [
   '正在检查系统缓存',
-  '正在识别软件占用',
+  '正在识别应用占用',
   '正在统计文件夹',
   '正在核对安全规则',
   '正在整理清理结果'
@@ -79,24 +82,11 @@ const riskStats = computed(() => [
   { key: 'forbidden', label: '已保护', note: '始终保持只读', ...statsFor('forbidden') }
 ])
 
-const categoryByKey = computed(() => Object.fromEntries(props.categories.map((item) => [item.key, item])))
 const spaceReady = computed(() => currentScanReady.value || Boolean(props.capacitySnapshot))
 const spaceHighlights = computed(() => props.capacitySnapshot
   ? props.capacitySnapshot.roots.slice(0, 3).map(item => ({ ...item, id: item.path, sizePartial: item.unreadable > 0 || props.capacitySnapshot.cancelled }))
   : spaceItems(props.categories).slice(0, 3))
 const cleanupHighlights = computed(() => summarizeCleanup(props.groups).filter(group => group.risk === 'safe').slice(0, 3))
-const featureCards = computed(() => [
-  {
-    key: 'space',
-    icon: 'PieChart',
-    title: '空间去哪了',
-    description: '看懂软件和文件夹为什么占空间',
-    meta: currentScanReady.value
-      ? `${formatGb((categoryByKey.value.files?.sizeGb || 0) + (categoryByKey.value.junk?.sizeGb || 0))} GB 已归类`
-      : '扫描后查看空间去向'
-  }
-])
-
 const mascotState = computed(() => {
   if (cleaning.value) return 'cleaning'
   if (props.ruleError || errorMessage.value) return 'protected'
@@ -162,10 +152,6 @@ function formatBytes(bytes) {
   return `${value} B`
 }
 
-function formatGb(value) {
-  return Number(value || 0).toFixed(1)
-}
-
 function primaryAction() {
   if (busy.value) return
   if (cleanupOutcome.value) {
@@ -196,6 +182,7 @@ async function startQuickCleanup() {
   }
 
   cleaning.value = true
+  swallowedCount.value = animationCounter.reset()
   cleanupProgress.value = { completed: 0, total: itemIds.length, name: '' }
   try {
     let result
@@ -230,6 +217,8 @@ async function startQuickCleanup() {
       return
     }
 
+    for (const item of result.results || []) animationCounter.record(item)
+    swallowedCount.value = animationCounter.reconcile(result.count)
     cleanupProgress.value = {
       completed: itemIds.length,
       total: itemIds.length,
@@ -252,6 +241,7 @@ async function startQuickCleanup() {
 function startScan() {
   errorMessage.value = ''
   cleanupOutcome.value = null
+  swallowedCount.value = animationCounter.reset()
   if (!selectedDrive.value) {
     errorMessage.value = '没有读取到可扫描的磁盘，请重新打开 TrashVoid。'
     return
@@ -316,6 +306,7 @@ onMounted(() => {
   })
   stopCleanupProgress = window.trashVoidAPI?.onCleanupProgress?.((nextProgress) => {
     if (!cleaning.value) return
+    swallowedCount.value = animationCounter.record(nextProgress)
     cleanupProgress.value = {
       completed: Number(nextProgress?.completed) || 0,
       total: Number(nextProgress?.total) || safeItems.value.length,
@@ -349,7 +340,7 @@ watch(() => props.drive, () => {
 
       <div class="header-actions">
         <button class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'recycle')">回收站</button>
-        <button data-guide="search" class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'search')">搜索软件 / 文件</button>
+        <button data-guide="search" class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'search')">搜索应用 / 文件</button>
         <label class="drive-picker">
           <span>检查磁盘</span>
           <select :value="drive" :disabled="busy" @change="$emit('update:drive', $event.target.value)">
@@ -361,7 +352,6 @@ watch(() => props.drive, () => {
         <el-dropdown :disabled="busy" @command="$emit('feature', $event)">
           <button data-guide="more" class="header-button" type="button" :disabled="busy">更多工具</button>
           <template #dropdown><el-dropdown-menu>
-            <el-dropdown-item command="software">软件管理与迁移</el-dropdown-item>
             <el-dropdown-item command="memory">运行内存</el-dropdown-item>
             <el-dropdown-item command="settings">设置与定期清理</el-dropdown-item>
           </el-dropdown-menu></template>
@@ -376,7 +366,7 @@ watch(() => props.drive, () => {
     <section class="dashboard-content">
       <article class="clean-stage" :aria-busy="busy">
         <div class="mascot-stage">
-          <TrashVoidMascot :size="currentScanReady && !busy ? 175 : 220" :state="mascotState" :eating="cleaning" />
+          <TrashVoidMascot :size="220" :state="mascotState" :swallow-count="swallowedCount" />
           <div v-if="scanning" class="scan-ring" :style="{ '--scan-progress': `${progress * 3.6}deg` }"></div>
         </div>
 
@@ -422,15 +412,13 @@ watch(() => props.drive, () => {
         <FileInspector :disabled="busy" :initial-path="inspectionPath" @changed="$emit('inspection-changed')" @started="$emit('inspection-started')" />
       <div class="space-preview" data-guide="space" aria-label="空间去向">
         <button
-          v-for="feature in featureCards"
-          :key="feature.key"
           type="button"
-          class="feature-tile"
+          class="combined-space-entry"
           :disabled="busy"
-          @click="$emit('feature', feature.key)"
+          @click="$emit('feature', 'space')"
         >
-          <span><strong>{{ feature.title }}</strong><small>{{ feature.description }}</small></span>
-          <span class="space-link">{{ spaceReady ? '查看全部' : '查看空间' }}</span>
+          <span><strong>查看空间与应用</strong><small>查看磁盘占用、应用大小和用途，需要时进入应用管理</small></span>
+          <b>{{ spaceReady ? '打开管理' : '开始查看' }} <i aria-hidden="true">→</i></b>
         </button>
         <div v-if="spaceReady" class="space-highlights">
           <button v-for="item in spaceHighlights" :key="item.id" type="button" :disabled="busy" @click="$emit('feature', 'space')">
@@ -438,7 +426,6 @@ watch(() => props.drive, () => {
           </button>
         </div>
         <p v-else class="space-empty-note">扫描后，这里会告诉你哪些内容占空间最多，以及它们的作用。</p>
-        <button class="quiet-action" type="button" :disabled="busy" @click="$emit('feature', 'software')">管理软件或迁移到其他磁盘</button>
       </div>
       </div>
     </section>
@@ -572,8 +559,7 @@ watch(() => props.drive, () => {
   cursor: pointer;
 }
 
-.header-button:disabled,
-.feature-tile:disabled {
+.header-button:disabled {
   cursor: default;
   opacity: 0.58;
 }
@@ -606,8 +592,9 @@ watch(() => props.drive, () => {
   position: relative;
   display: grid;
   place-items: center;
-  width: 230px;
-  height: 225px;
+  width: 260px;
+  max-width: 100%;
+  height: 250px;
   margin-top: -8px;
 }
 
@@ -734,8 +721,8 @@ watch(() => props.drive, () => {
 
 .home-workbench{display:flex;flex-direction:column;gap:18px;min-width:0}
 .space-preview{padding:22px 25px;border:1px solid #dce5f0;border-radius:18px;background:#fff;flex:1}
-.feature-tile{display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;padding:0;width:100%;color:#17243a;background:transparent;text-align:left;cursor:pointer;font:inherit}
-.feature-tile strong{font-size:20px}.feature-tile small{display:block;margin-top:6px;color:#63758b;font-size:12px}.space-link{white-space:nowrap;color:#286e9b;font-size:12px}
+.combined-space-entry{display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;padding:16px 18px;border:1px solid #19bd92;border-radius:12px;background:#25d6a8;color:#07382e;text-align:left;cursor:pointer;font:inherit;box-shadow:0 9px 22px rgba(28,190,148,.2);transition:transform .18s ease,box-shadow .18s ease}
+.combined-space-entry:hover{transform:translateY(-1px);box-shadow:0 12px 27px rgba(28,190,148,.26)}.combined-space-entry:disabled{cursor:not-allowed;opacity:.62;transform:none}.combined-space-entry strong{display:block;font-size:19px}.combined-space-entry small{display:block;margin-top:5px;color:#176655;font-size:12px;line-height:1.5}.combined-space-entry b{white-space:nowrap;font-size:13px}.combined-space-entry i{margin-left:5px;font-style:normal;font-size:17px}
 .space-highlights{margin-top:14px}.space-highlights button{display:flex;width:100%;align-items:center;gap:20px;justify-content:space-between;padding:13px 0;background:none;border:0;border-top:1px solid #e4edf4;text-align:left;color:#17243a;cursor:pointer;font:inherit}.space-highlights button>span{min-width:0}.space-highlights strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.space-highlights small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#63758b;font-size:12px;margin-top:4px;line-height:1.6}.space-highlights b{white-space:nowrap;font-size:13px}.space-empty-note{color:#63758b;font-size:13px;line-height:1.7;margin:24px 0}
 .cleanup-preview{width:100%;text-align:left;margin-top:18px}.preview-title{font-size:12px;font-weight:700;color:#63758b}.cleanup-preview>div{padding:11px 0;border-top:1px solid #e4edf4}.cleanup-preview strong{display:flex;justify-content:space-between;gap:10px;font-size:12px}.cleanup-preview span{white-space:nowrap;color:#28705b}.cleanup-preview p:not(.preview-title){font-size:11px;line-height:1.6;margin:5px 0;color:#63758b}
 .settings-entry{display:none}
@@ -867,7 +854,7 @@ select:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .feature-tile,
+  .combined-space-entry,
   .compact-progress span {
     transition: none;
   }

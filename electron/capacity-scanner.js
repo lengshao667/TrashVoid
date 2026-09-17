@@ -23,10 +23,15 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   function buckets(target, kind) {
     const parts = path.relative(root, target).split(path.sep).filter(Boolean)
     if (!parts.length) return []
-    const top = record(roots, parts[0], path.join(root, parts[0]), parts.length > 1 ? 'folder' : kind)
-    if (parts.length === 1) return [top]
-    const child = record(top.children, parts[1], path.join(root, parts[0], parts[1]), parts.length > 2 ? 'folder' : kind)
-    return [top, child]
+    const rows = []
+    let map = roots
+    for (let index = 0; index < parts.length; index++) {
+      const currentPath = path.join(root, ...parts.slice(0, index + 1))
+      const row = record(map, parts[index], currentPath, index === parts.length - 1 ? kind : 'folder')
+      rows.push(row)
+      map = row.children
+    }
+    return rows
   }
   function issue(target, reason) {
     unreadable++

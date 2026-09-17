@@ -35,6 +35,18 @@ test('Hardlinks are counted once and directory links cannot duplicate or escape 
   assert.equal(result.linksSkipped, 1)
   assert.equal(result.files, 2)
 })
+
+test('Capacity directory tree keeps every nested level for continued browsing', async t => {
+  const root = await fixture(t)
+  const nested = path.join(root, 'Users', 'qsrgu', 'Documents', 'Project')
+  await fs.mkdir(nested, { recursive: true })
+  await fs.writeFile(path.join(nested, 'notes.txt'), Buffer.alloc(19))
+  const result = await scanCapacity(root)
+  const users = result.roots.find((item) => item.name === 'Users')
+  const qsrgu = users.children.find((item) => item.name === 'qsrgu')
+  const documents = qsrgu.children.find((item) => item.name === 'Documents')
+  assert.equal(documents.children.find((item) => item.name === 'Project').bytes, 19)
+})
 test('Stopping a capacity scan reports cancellation instead of claiming completion', async t => {
   const root = await fixture(t)
   await fs.writeFile(path.join(root, 'one.bin'), Buffer.alloc(2))

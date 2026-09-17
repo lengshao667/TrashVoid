@@ -20,6 +20,7 @@ const {
 const { getScheduleStatus, saveSchedule } = require('./schedule-manager')
 const { listRunningProcessNames, listRunningServiceNames } = require('./cleanup-rule-engine')
 const {
+  assessApplicationTransfer,
   executeTransfer,
   inspectTransferSource,
   prepareTransfer,
@@ -334,13 +335,36 @@ ipcMain.handle('trashvoid:find-duplicates', async (_event, drive) => {
   return { ...result, token }
 })
 ipcMain.handle('trashvoid:get-report-data', (_event, drive) => getReportData(drive))
+async function attachApplicationIcons(items) {
+  const enriched = new Array(items.length)
+  let cursor = 0
+  async function worker() {
+    while (cursor < items.length) {
+      const index = cursor++
+      const item = items[index]
+      const iconPath = item.executablePath || item.iconPath || ''
+      let iconDataUrl = ''
+      if (iconPath && path.extname(iconPath).toLowerCase() === '.exe') {
+        try {
+          const stat = await fs.stat(iconPath)
+          if (stat.isFile()) iconDataUrl = (await app.getFileIcon(iconPath, { size: 'small' })).toDataURL()
+        } catch {
+          // The application remains usable with its generated initial icon.
+        }
+      }
+      enriched[index] = iconDataUrl ? { ...item, iconDataUrl } : item
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(8, items.length) }, worker))
+  return enriched
+}
 ipcMain.handle('trashvoid:list-installed-apps', async (event) => {
   const items = await listInstalledApps()
   softwareManifests.set(event.sender.id, {
     expiresAt: Date.now() + 30 * 60 * 1000,
     items
   })
-  return items
+  return attachApplicationIcons(items)
 })
 ipcMain.handle('trashvoid:select-transfer-source', async (event) => {
   const selection = await dialog.showOpenDialog(mainWindow, {
@@ -361,12 +385,21 @@ ipcMain.handle('trashvoid:select-transfer-source', async (event) => {
     return { status: 'blocked', reason: error.message || '该内容不能安全迁移。' }
   }
 })
+ipcMain.handle('trashvoid:assess-application-transfer', (event, softwareId) => {
+  const manifest = softwareManifests.get(event.sender.id)
+  if (!manifest || manifest.expiresAt < Date.now()) {
+    return { status: 'blocked', method: 'blocked', title: '应用列表已过期', reason: '请刷新应用列表后重试。' }
+  }
+  return assessApplicationTransfer(manifest.items.find((item) => item.id === softwareId))
+})
 ipcMain.handle('trashvoid:select-software-transfer-source', async (event, softwareId) => {
   const manifest = softwareManifests.get(event.sender.id)
   if (!manifest || manifest.expiresAt < Date.now()) {
     return { status: 'blocked', reason: '软件列表已经过期，请刷新后重试。' }
   }
   const software = manifest.items.find((item) => item.id === softwareId)
+  const assessment = assessApplicationTransfer(software)
+  if (assessment.status !== 'ready') return assessment
   const resolved = resolveSoftwareTransferSource(software)
   if (resolved.status !== 'ready') return resolved
   try {

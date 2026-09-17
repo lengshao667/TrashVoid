@@ -727,6 +727,7 @@ async function listRegisteredApps() {
   if (process.platform !== 'win32') return []
   const registryRoots = [
     'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKCU\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
     'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
     'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
   ]
@@ -759,6 +760,7 @@ async function listRegisteredApps() {
           publisher: current.publisher || '',
           installed: current.installdate || '',
           location: locationFromRegistryRecord(current),
+          iconPath: executablePathFromRegistryValue(current.displayicon),
           estimatedBytes: estimatedSizeKb > 0 ? estimatedSizeKb * 1024 : null,
           sizeGb: estimatedSizeKb > 0 ? Number((estimatedSizeKb / 1024 / 1024).toFixed(2)) : null,
           systemComponent: parseRegistryNumber(current.systemcomponent) === 1,
@@ -775,22 +777,29 @@ async function listRegisteredApps() {
 }
 
 function mergeInstalledSoftware(userSoftware, registeredApps) {
-  const result = userSoftware.map((item) => ({
+  const startMenuFallbacks = userSoftware.filter((item) => item.source === 'start-menu')
+  const portableFallbacks = userSoftware.filter((item) => item.source === 'downloaded-portable')
+  const result = userSoftware.filter((item) => !['start-menu', 'downloaded-portable'].includes(item.source)).map((item) => ({
     ...item,
     ...describeSoftwarePurpose(item)
   }))
-  const knownTargets = result
-    .map((item) => String(item.executablePath || item.location || '').toLowerCase())
-    .filter(Boolean)
+  const knownTargets = []
   const knownNames = new Set(result.map((item) => normalizeProductName(item.name)).filter((name) => name.length >= 3))
+  const rememberTarget = (item) => {
+    const target = String(item.executablePath || item.sizePath || item.location || '').toLowerCase().replace(/[\\/]$/, '')
+    if (target) knownTargets.push(target)
+  }
+  const targetAlreadyListed = (target) => {
+    const normalized = String(target || '').toLowerCase().replace(/[\\/]$/, '')
+    return Boolean(normalized && knownTargets.some((known) =>
+      known === normalized || known.startsWith(`${normalized}\\`) || normalized.startsWith(`${known}\\`)))
+  }
+  result.forEach(rememberTarget)
 
   for (const app of registeredApps) {
     const productName = normalizeProductName(app.name)
     const location = String(app.location || '')
-    const normalizedLocation = location.toLowerCase().replace(/[\\/]$/, '')
-    const alreadyListed = knownTargets.some((target) =>
-      target === normalizedLocation ||
-      (normalizedLocation && (target.startsWith(`${normalizedLocation}\\`) || normalizedLocation.startsWith(`${target}\\`))))
+    const alreadyListed = targetAlreadyListed(location)
     if (alreadyListed || (productName.length >= 3 && knownNames.has(productName))) continue
 
     const bytes = Number.isFinite(app.estimatedBytes) ? app.estimatedBytes : null
@@ -799,12 +808,13 @@ function mergeInstalledSoftware(userSoftware, registeredApps) {
       publisher: app.publisher,
       location
     })
-    result.push({
+    const entry = {
       id: app.id,
       name: app.name,
       path: location,
       location,
       executablePath: '',
+      iconPath: app.iconPath || '',
       shortcutPath: '',
       bytes,
       sizeGb: bytes == null ? null : toGb(bytes),
@@ -823,8 +833,22 @@ function mergeInstalledSoftware(userSoftware, registeredApps) {
       version: app.version,
       publisher: app.publisher,
       installed: app.installed
-    })
+    }
+    result.push(entry)
+    rememberTarget(entry)
     if (productName.length >= 3) knownNames.add(productName)
+  }
+
+  for (const fallbacks of [portableFallbacks, startMenuFallbacks]) {
+    for (const item of fallbacks) {
+      const productName = normalizeProductName(item.name)
+      const target = item.executablePath || item.location
+      if (targetAlreadyListed(target) || (productName.length >= 3 && knownNames.has(productName))) continue
+      const entry = { ...item, ...describeSoftwarePurpose(item) }
+      result.push(entry)
+      rememberTarget(entry)
+      if (productName.length >= 3) knownNames.add(productName)
+    }
   }
 
   return result.sort((a, b) => {

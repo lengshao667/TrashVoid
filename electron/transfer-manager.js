@@ -209,6 +209,73 @@ function isDedicatedSoftwareFolder(folderPath, software) {
   })
 }
 
+function applicationPlatform(software) {
+  const text = [software.name, software.publisher, software.location, software.executablePath]
+    .filter(Boolean).join(' ').toLowerCase()
+  if (/steam|steamapps/.test(text)) return 'Steam'
+  if (/epic games|epicgames/.test(text)) return 'Epic Games'
+  if (/gog(?: galaxy| games)?/.test(text)) return 'GOG Galaxy'
+  if (/xboxgames|xbox app/.test(text)) return 'Xbox'
+  if (/mihoyo|hoyoplay|hoyoverse/.test(text)) return 'HoYoPlay'
+  return ''
+}
+
+function assessApplicationTransfer(software) {
+  if (!software || typeof software !== 'object') {
+    return { status: 'blocked', method: 'blocked', title: '无法判断迁移方式', reason: '应用信息已经失效，请刷新应用列表。' }
+  }
+  const identity = [software.name, software.publisher, software.location, software.executablePath, software.launchTarget]
+    .filter(Boolean).join(' ').toLowerCase()
+  const isStoreApplication = ['store-app', 'appx', 'msix'].includes(software.source) ||
+    /[/\\]windowsapps[/\\]|(?:^|\s)[\w.]+![\w.]+(?:\s|$)/i.test(identity)
+  if (isStoreApplication) {
+    return {
+      status: 'external', method: 'windows', title: '由 Windows 管理迁移',
+      reason: '这是 Windows 商店或系统托管应用。TrashVoid 不移动它的受保护文件，应由 Windows 处理权限、注册信息和应用路径。',
+      action: 'open-uninstall-settings'
+    }
+  }
+  if (software.purposeCategory === 'system-component' || software.purposeCategory === 'input-method' ||
+      /\b(driver|chipset|runtime|redistributable|framework)\b|驱动|运行库/i.test(identity)) {
+    return {
+      status: 'blocked', method: 'blocked', title: '不适合辅助迁移',
+      reason: '该应用可能包含系统组件、驱动、服务或固定路径依赖。移动后可能影响 Windows 或其他应用，因此本次不会迁移。'
+    }
+  }
+  const platform = applicationPlatform(software)
+  if (platform && (software.purposeCategory === 'game' || software.purposeCategory === 'game-platform')) {
+    return {
+      status: 'external', method: 'platform', platform, title: `建议使用 ${platform} 自带迁移`,
+      reason: `${platform} 会同步修改游戏库清单、更新路径和启动记录，比通用文件迁移更可靠。TrashVoid 不会绕过平台直接搬动。`
+    }
+  }
+  if (software.source === 'installed-registry') {
+    return {
+      status: 'external', method: 'windows', title: '建议由 Windows 或安装程序处理',
+      reason: '这是安装型应用，可能依赖注册表、服务和更新程序。请使用 Windows 的“移动”，或卸载后重新安装到目标磁盘。',
+      action: 'open-uninstall-settings'
+    }
+  }
+  const resolved = resolveSoftwareTransferSource(software)
+  if (resolved.status !== 'ready') {
+    return {
+      ...resolved,
+      status: resolved.action ? 'external' : 'blocked',
+      method: resolved.action ? 'windows' : 'blocked',
+      title: resolved.action ? '建议使用官方方式迁移' : '无法安全确认迁移范围'
+    }
+  }
+  return {
+    status: 'ready',
+    method: software.source === 'downloaded-portable' ? 'portable' : 'assisted',
+    title: software.source === 'downloaded-portable' ? '可由 TrashVoid 辅助迁移' : '可以尝试辅助迁移',
+    reason: software.source === 'downloaded-portable'
+      ? '这是可确认归属的便携应用。TrashVoid 会复制完整内容、逐项校验，再安全切换位置。'
+      : '已找到独立应用目录，但仍无法像开发者一样掌握全部注册表和服务依赖，迁移后需要确认应用能够正常启动。',
+    safeguards: ['复制完成后逐个校验', '失败时保留原位置', '原内容只移入回收站，不永久删除']
+  }
+}
+
 function resolveSoftwareTransferSource(software) {
   if (!software || typeof software !== 'object') {
     return { status: 'blocked', reason: '软件信息已经失效，请刷新软件列表。' }
@@ -579,6 +646,7 @@ async function runningProcessesInside(sourcePath) {
 }
 
 module.exports = {
+  assessApplicationTransfer,
   TransferError,
   collectManifest,
   executeTransfer,

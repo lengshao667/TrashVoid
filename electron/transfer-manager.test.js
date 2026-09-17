@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
 const {
+  assessApplicationTransfer,
   collectManifest,
   executeTransfer,
   inspectTransferSource,
@@ -120,6 +121,35 @@ test('unsafe sources and installed software are blocked before transfer', async 
   const installed = resolveSoftwareTransferSource({ source: 'installed-registry', name: 'Example' })
   assert.equal(installed.status, 'blocked')
   assert.equal(installed.action, 'open-uninstall-settings')
+})
+
+test('application transfer assessment routes managed apps and permits confirmed portable apps', () => {
+  assert.deepEqual(
+    assessApplicationTransfer({ source: 'store-app', name: 'Store App' }).method,
+    'windows'
+  )
+  const steam = assessApplicationTransfer({
+    source: 'desktop-shortcut', name: 'Hogwarts Legacy', purposeCategory: 'game',
+    executablePath: 'D:\\Steam\\steamapps\\common\\Hogwarts Legacy\\HogwartsLegacy.exe'
+  })
+  assert.equal(steam.status, 'external')
+  assert.equal(steam.method, 'platform')
+  assert.equal(steam.platform, 'Steam')
+  const hoyoplay = assessApplicationTransfer({
+    source: 'desktop-shortcut', name: '绝区零', publisher: 'miHoYo', purposeCategory: 'game',
+    executablePath: 'D:\\ZenlessZoneZero Game\\ZenlessZoneZero.exe'
+  })
+  assert.equal(hoyoplay.status, 'external')
+  assert.equal(hoyoplay.platform, 'HoYoPlay')
+  const driver = assessApplicationTransfer({ name: 'Example Driver', purposeCategory: 'system-component' })
+  assert.equal(driver.status, 'blocked')
+  const portable = assessApplicationTransfer({
+    source: 'downloaded-portable', name: 'PortableTool',
+    executablePath: 'D:\\Download\\PortableTool\\PortableTool.exe'
+  })
+  assert.equal(portable.status, 'ready')
+  assert.equal(portable.method, 'portable')
+  assert.match(portable.safeguards.join(' '), /校验.*原位置.*回收站/)
 })
 
 test('cross-drive directory transfer keeps content and compatibility path', {

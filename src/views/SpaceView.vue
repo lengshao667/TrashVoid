@@ -49,13 +49,15 @@ async function locate(item) {
         <p>{{ capacitySnapshot.cancelled ? '本次已停止，以下不是完整结果。' : '已遍历本盘可读取的目录。' }} 共检查 {{ Number(capacitySnapshot.files).toLocaleString() }} 个文件，{{ capacitySnapshot.unreadable }} 个位置无法读取，跳过 {{ capacitySnapshot.linksSkipped }} 个链接，去除 {{ capacitySnapshot.duplicateLinks }} 个硬链接重复项。</p>
         <p class="space-note">统计时间：{{ new Date(capacitySnapshot.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。文件发生变化后可重新统计。</p>
         <details><summary>查看统计差额与无法读取的位置</summary><p>文件容量按逻辑字节统计，同一硬链接只计一次并归入首次发现的目录。它与系统占用可能因文件系统元数据、权限、压缩、稀疏文件及扫描期间的文件变化而不同。当前差额（系统已用减去文件容量）：{{ capacitySnapshot.usedSpaceDifference < 0 ? '−' : '' }}{{ formatBytes(Math.abs(capacitySnapshot.usedSpaceDifference)) }}。</p><p v-for="issue in capacitySnapshot.issues" :key="issue.path" class="capacity-issue">{{ issue.path }} · {{ issue.reason }}</p></details>
-        <el-radio-group v-model="mode" class="capacity-modes" @change="limit = 30; selectedDirectory = null"><el-radio-button value="disk">磁盘目录</el-radio-button><el-radio-button value="largest">最大的 50 个文件</el-radio-button><el-radio-button v-if="ready" value="quick">软件与快速扫描</el-radio-button></el-radio-group>
+        <el-radio-group v-model="mode" class="capacity-modes" @change="limit = 30; selectedDirectory = null"><el-radio-button value="largest">最大的 50 个文件</el-radio-button><el-radio-button v-if="ready" value="quick">应用与快速扫描</el-radio-button></el-radio-group>
       </template>
     </section>
     <nav aria-label="空间整理功能">
-      <el-button :disabled="busy" @click="$emit('feature', 'software')">软件管理与迁移</el-button>
+      <el-button v-if="capacitySnapshot" :type="mode === 'disk' ? 'primary' : undefined" :disabled="busy" @click="mode = 'disk'; selectedDirectory = null; limit = 30">磁盘目录</el-button>
+      <el-button :disabled="busy" @click="$emit('feature', 'software')">进入应用管理</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'duplicates')">查找重复文件</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'large')">深入查找大文件</el-button>
+      <el-button :disabled="busy" @click="$emit('feature', 'reports')">导出分析报告</el-button>
     </nav>
     <template v-if="capacitySnapshot && mode !== 'quick'">
       <el-button v-if="selectedDirectory" size="small" @click="selectedDirectory = null; limit = 30">返回磁盘根目录</el-button>
@@ -69,13 +71,13 @@ async function locate(item) {
     </template>
     <template v-else-if="ready">
       <div class="space-categories"><div v-for="category in categories" :key="category.key"><span>{{ category.name }}{{ category.partial ? '（部分统计）' : '' }}</span><strong>{{ formatBytes(Number(category.sizeGb || 0) * 1024 ** 3) }}</strong></div></div>
-      <p class="space-note">{{ partial ? '部分目录未完整统计，以下为本次已识别的占用。' : '以下为本次扫描范围内的统计，按大小从大到小排列。' }} 软件总占用不等于可清理容量。</p>
+      <p class="space-note">{{ partial ? '部分目录未完整统计，以下为本次已识别的占用。' : '以下为本次扫描范围内的统计，按大小从大到小排列。' }} 应用总占用不等于可清理容量。</p>
       <details class="counting-note"><summary>为什么与其他清理软件的数字不同？</summary>
-        <p>这里统计的是已识别的软件和文件夹占用；主页“一键清理”仅计算已匹配清理规则的低风险文件。</p>
-        <p>软件文件夹可能同时包含游戏、数据或多个启动程序，同一目录在软件合计中只计一次。启动器放在磁盘根目录或公共目录时，仅显示启动文件大小；系统安装记录提供的容量会标为“系统登记”。</p>
+        <p>这里统计的是已识别的应用和文件夹占用；主页“一键清理”仅计算已匹配清理规则的低风险文件。</p>
+        <p>应用文件夹可能同时包含游戏、数据或多个启动程序，同一目录在应用合计中只计一次。启动器放在磁盘根目录或公共目录时，仅显示启动文件大小；系统安装记录提供的容量会标为“系统登记”。</p>
         <p>部分目录有读取权限或扫描时限限制，未读到的内容不会冒充完整统计。文件移入同一磁盘的回收站后，空间通常仍被占用，永久删除后才释放。</p>
       </details>
-      <div class="space-filters"><el-radio-group v-model="filter" @change="limit = 30"><el-radio-button value="all">全部</el-radio-button><el-radio-button value="software">软件</el-radio-button><el-radio-button value="folders">文件与文件夹</el-radio-button></el-radio-group></div>
+      <div class="space-filters"><el-radio-group v-model="filter" @change="limit = 30"><el-radio-button value="all">全部</el-radio-button><el-radio-button value="software">应用</el-radio-button><el-radio-button value="folders">文件与文件夹</el-radio-button></el-radio-group></div>
       <article v-for="item in items.slice(0, limit)" :key="item.id" class="space-row">
         <div class="space-description"><div class="space-item-title"><strong>{{ item.name }}</strong><span>{{ item.categoryName }}</span></div>
           <p>{{ item.summary || '用途暂未确认，可以查看具体位置。' }}</p>
@@ -87,7 +89,7 @@ async function locate(item) {
       <el-empty v-if="!items.length" description="本次未统计到这类内容" />
       <el-button v-if="items.length > limit" @click="limit += 30">显示更多</el-button>
     </template>
-    <div v-else class="space-empty"><h2>还没有容量统计</h2><p>点击上方“开始完整统计”，即可查看本盘目录占用；主页扫描则侧重日常清理和软件归类。</p></div>
+    <div v-else class="space-empty"><h2>还没有容量统计</h2><p>点击上方“开始完整统计”，即可查看本盘目录占用；主页扫描则侧重日常清理和应用归类。</p></div>
   </main>
 </template>
 <style scoped>

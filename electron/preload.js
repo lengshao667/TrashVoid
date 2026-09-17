@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   getReportData: (drive) => ipcRenderer.invoke('trashvoid:get-report-data', drive),
   listInstalledApps: () => ipcRenderer.invoke('trashvoid:list-installed-apps'),
   selectTransferSource: () => ipcRenderer.invoke('trashvoid:select-transfer-source'),
+  assessApplicationTransfer: (softwareId) => ipcRenderer.invoke('trashvoid:assess-application-transfer', softwareId),
   selectSoftwareTransferSource: (softwareId) => ipcRenderer.invoke('trashvoid:select-software-transfer-source', softwareId),
   selectTransferDestination: (sourceToken) => ipcRenderer.invoke('trashvoid:select-transfer-destination', sourceToken),
   executeTransfer: (transferToken) => ipcRenderer.invoke('trashvoid:execute-transfer', transferToken),

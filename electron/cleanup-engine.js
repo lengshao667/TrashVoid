@@ -47,7 +47,9 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
         total: items.length,
         itemId: item.id,
         name: item.name || path.basename(item.path),
-        status: detailedResult.status
+        status: detailedResult.status,
+        count: detailedResult.count,
+        bytes: detailedResult.bytes
       })
     } catch {
       // Progress feedback must never interrupt the cleanup itself.

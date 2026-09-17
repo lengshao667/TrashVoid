@@ -29,7 +29,7 @@ const PURPOSE_RULES = [
   },
   {
     category: 'game', label: '游戏', confidence: 0.93,
-    pattern: /hogwarts\s*legacy|霍格沃茨|elden ring|cyberpunk 2077|minecraft|原神|崩坏|英雄联盟|league of legends|valorant|绝地求生/,
+    pattern: /hogwarts\s*legacy|霍格沃茨|elden ring|cyberpunk 2077|minecraft|原神|崩坏|绝区零|zenless\s*zone\s*zero|英雄联盟|league of legends|valorant|绝地求生/,
     summary: (name) => `${name} 是安装在电脑上的游戏，用于本地游玩或连接游戏服务。`
   },
   {

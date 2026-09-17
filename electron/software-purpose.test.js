@@ -38,6 +38,7 @@ test('Unknown software stays honest without falling back to shortcut wording', (
 })
 
 test('Specific program identity wins over a game platform parent directory', () => {
+  assert.equal(describeSoftwarePurpose({ name: '绝区零', executablePath: 'D:\\ZenlessZoneZero Game\\ZenlessZoneZero.exe' }).purposeCategory, 'game')
   assert.equal(describeSoftwarePurpose({ name: '霍格沃茨之遗', executablePath: 'D:\\Steam\\steamapps\\common\\Hogwarts Legacy\\HogwartsLegacy.exe' }).purposeCategory, 'game')
   assert.equal(describeSoftwarePurpose({ name: 'Unknown Adventure', executablePath: 'D:\\Steam\\steamapps\\common\\Adventure\\play.exe' }).purposeCategory, 'game')
   assert.equal(describeSoftwarePurpose({ name: 'OBS Studio', executablePath: 'D:\\Games\\obs64.exe' }).purposeCategory, 'recording')

@@ -72,7 +72,7 @@ function plainSummaryFor(file) {
         <div class="detail-meta">
           <span v-if="category.key === 'system'" class="locked-label">只读</span>
           <span>{{ category.sizeGb }} GB</span>
-          <span>{{ category.count }} {{ category.key === 'apps' ? '个软件' : '个文件' }}</span>
+          <span>{{ category.count }} {{ category.key === 'apps' ? '个应用' : '个文件' }}</span>
         </div>
       </div>
 
