@@ -13,6 +13,171 @@ function normalizedText(value) {
 
 const PURPOSE_RULES = [
   {
+    category: 'design', label: '三维创作工具', confidence: 0.99,
+    pattern: /maxon cinema 4d|\bcinema 4d\b/,
+    summary: (name) => `${name} 是用于三维建模、动画、渲染和视觉效果制作的创作工具。`
+  },
+  {
+    category: 'database', label: '数据库工具', confidence: 0.99,
+    pattern: /\bmysql\b|mysql server|mysql workbench|mysql router|mysql documents|mysql examples|mysql documentation/,
+    summary: (name) => `${name} 是用于数据库服务、管理、连接或学习资料的 MySQL 工具。`
+  },
+  {
+    category: 'office', label: 'PDF 工具', confidence: 0.99,
+    pattern: /极光pdf|fastpdf|pdf阅读|pdf转换/,
+    summary: (name) => `${name} 是用于阅读、转换或处理 PDF 文档的工具。`
+  },
+  {
+    category: 'video-editor', label: '视频工具', confidence: 0.99,
+    pattern: /hgsvidconversion|hgsvideoconversion|视频转换/,
+    summary: (name) => `${name} 是用于转换、处理或导出视频文件的视频工具。`
+  },
+  {
+    category: 'development', label: '版本控制工具', confidence: 0.99,
+    pattern: /^git$|git development community/,
+    summary: (name) => `${name} 是用于管理代码版本、分支和协作记录的版本控制工具。`
+  },
+  {
+    category: 'media', label: '投屏工具', confidence: 0.99,
+    pattern: /傲软投屏|apowermirror/,
+    summary: (name) => `${name} 是用于将电脑或移动设备画面投放到其他屏幕的投屏工具。`
+  },
+  {
+    category: 'utility', label: '文件管理工具', confidence: 0.99,
+    pattern: /联想超级文件|lenovo super file|lefile/,
+    summary: (name) => `${name} 是用于浏览、整理和管理电脑文件的文件管理工具。`
+  },
+  {
+    category: 'system-component', label: 'Java 运行环境', confidence: 0.99,
+    pattern: /java 8 update|java runtime|\bjre\b|openjdk/,
+    summary: (name) => `${name} 是 Java 程序运行所需的运行环境，通常由其他软件调用。`
+  },
+  {
+    category: 'ai-creative', label: 'AI 创作工具', confidence: 0.99,
+    pattern: /comfyui/,
+    summary: (name) => `${name} 是用于搭建图像生成工作流和运行 AI 创作模型的工具。`
+  },
+  {
+    category: 'network', label: '网络代理工具', confidence: 0.99,
+    pattern: /clash verge|clash plus/,
+    summary: (name) => `${name} 是用于管理网络代理、规则和连接线路的工具。`
+  },
+  {
+    category: 'utility', label: '卸载工具', confidence: 0.99,
+    pattern: /hibit uninstaller|geek uninstaller|revo uninstaller/,
+    summary: (name) => `${name} 是用于卸载应用并清理相关残留的系统维护工具。`
+  },
+  {
+    category: 'media', label: '网页媒体工具', confidence: 0.99,
+    pattern: /flash中心|flashcenter|flash player|macromed|adobe flash/,
+    summary: (name) => `${name} 是用于运行或管理旧式网页媒体内容的组件或工具。`
+  },
+  {
+    category: 'network', label: '网络连接工具', confidence: 0.99,
+    pattern: /ssl vpn|inode client|vpn client/,
+    summary: (name) => `${name} 是用于连接单位或学校专用网络的 VPN 客户端。`
+  },
+  {
+    category: 'utility', label: '系统维护工具', confidence: 0.99,
+    pattern: /dll系统修复|sysfixmaster|系统修复/,
+    summary: (name) => `${name} 是用于检查或修复 Windows 程序组件问题的系统维护工具。`
+  },
+  {
+    category: 'app-store', label: '应用商店', confidence: 0.99,
+    pattern: /联想应用商店|lenovo app store|lenovoappstorenotify/,
+    summary: (name) => `${name} 是用于查找、安装和更新应用的应用商店。`
+  },
+  {
+    category: 'game-platform', label: '游戏平台', confidence: 0.99,
+    pattern: /米哈游启动器|mihoyo launcher|hoyoplay|star rail|hkrpg/,
+    summary: (name) => `${name} 是用于下载、更新和启动米哈游游戏的游戏平台。`
+  },
+  {
+    category: 'network', label: '网络分析工具', confidence: 0.99,
+    pattern: /\bethereal\b|wireshark/,
+    summary: (name) => `${name} 是用于捕获、分析和排查网络通信数据的网络工具。`
+  },
+  {
+    category: 'network', label: '网络模拟工具', confidence: 0.99,
+    pattern: /cisco packet tracer|packet tracer/,
+    summary: (name) => `${name} 是用于模拟路由器、交换机和网络拓扑的网络教学工具。`
+  },
+  {
+    category: 'graphics', label: '显卡管理工具', confidence: 0.99,
+    pattern: /nvidia app/,
+    summary: (name) => `${name} 是用于管理 NVIDIA 显卡驱动、设置和游戏功能的工具。`
+  },
+  {
+    category: 'media', label: '短视频应用', confidence: 0.99,
+    pattern: /抖音|douyin/,
+    summary: (name) => `${name} 是用于观看、创作和发布短视频内容的应用。`
+  },
+  {
+    category: 'utility', label: '软件管理工具', confidence: 0.99,
+    pattern: /adobe creative cloud/,
+    summary: (name) => `${name} 是用于管理 Adobe 应用安装、更新和账号服务的工具。`
+  },
+  {
+    category: 'system-component', label: '网络服务组件', confidence: 0.99,
+    pattern: /^bonjour$|apple bonjour/,
+    summary: (name) => `${name} 是用于局域网设备发现和连接的后台网络组件。`
+  },
+  {
+    category: 'game-network', label: '游戏网络工具', confidence: 0.99,
+    pattern: /uu加速器|网易 uu|netease.*uu|\buu\b|game accelerator/,
+    summary: (name) => `${name} 是用于优化电脑游戏网络连接的加速工具。`
+  },
+  {
+    category: 'system-component', label: '网络驱动组件', confidence: 0.99,
+    pattern: /^npcap$|packet capture/,
+    summary: (name) => `${name} 是供网络分析工具捕获数据包使用的系统驱动组件。`
+  },
+  {
+    category: 'communication', label: '邮件组件', confidence: 0.99,
+    pattern: /qqmail plugin|qqmailplugin/,
+    summary: (name) => `${name} 是与 QQ 邮箱或邮件功能配套使用的插件组件。`
+  },
+  {
+    category: 'utility', label: '游戏管理工具', confidence: 0.99,
+    pattern: /legion zone|legionzone|联想游戏中心|电脑管家迁移|迁移文件/,
+    summary: (name) => `${name} 是用于管理游戏、性能设置和游戏设备功能的工具。`
+  },
+  {
+    category: 'personalization', label: '桌面美化工具', confidence: 0.99,
+    pattern: /wallpaper engine|壁纸引擎/,
+    summary: (name) => `${name} 是用于设置动态桌面壁纸和桌面效果的工具。`
+  },
+  {
+    category: 'system-component', label: '系统维护组件', confidence: 0.99,
+    pattern: /microsoft update health tools|update health tools/,
+    summary: (name) => `${name} 是 Windows 更新维护组件，用于帮助系统保持更新和修复更新问题。`
+  },
+  {
+    category: 'game-security', label: '游戏安全组件', confidence: 0.99,
+    pattern: /punkbuster|anticheatexpert|easy anti.?cheat|battleye/,
+    summary: (name) => `${name} 是游戏使用的反作弊或安全组件，用于检查游戏运行环境。`
+  },
+  {
+    category: 'development', label: '开发组件', confidence: 0.99,
+    pattern: /vs[_ ]coreeditorfonts|windows sdk addon|windows software development kit|python launcher/,
+    summary: (name) => `${name} 是开发环境组件，用于支持程序开发、调试或构建。`
+  },
+  {
+    category: 'system-component', label: '系统兼容组件', confidence: 0.99,
+    pattern: /application compatibility fix database|microsoft gameinput|windows desktop runtime|adobe genuine service|adobegcclient|package cache|(?:intel|英特尔)(?:.*bluetooth)?|nvidia corporation|nvidia .*驱动|nvidia .*sdk|nvidia physx|nvidia usbc|nvidia hd 音频|nvidia frameview|wemeet|frameviewsdk|hdaudio\.driver/,
+    summary: (name) => `${name} 是系统或软件运行组件，用于兼容性、运行支持或软件授权检查。`
+  },
+  {
+    category: 'ai-assistant', label: 'AI 助手', confidence: 0.99,
+    pattern: /豆包|doubao|小云雀|xiaoyunque/,
+    summary: (name) => `${name} 是用于 AI 对话、内容处理或工作辅助的智能助手。`
+  },
+  {
+    category: 'utility', label: '应用管理工具', confidence: 0.99,
+    pattern: /windsoul软件管家|软件管家|pcmanager|winmanager/,
+    summary: (name) => `${name} 是用于管理、安装或维护电脑应用的工具。`
+  },
+  {
     category: 'science', label: '数据分析与绘图', confidence: 0.98,
     pattern: /\borigin\s*pro\b|\boriginlab\b/,
     summary: (name) => `${name} 是用于分析实验数据、拟合曲线和绘制科研图表的工具。`
@@ -34,7 +199,7 @@ const PURPOSE_RULES = [
   },
   {
     category: 'music-platform', label: '音乐平台', confidence: 0.99,
-    pattern: /网易云音乐|cloudmusic|netease music|qq音乐|qqmusic|酷狗|kugou|酷我|kuwo|spotify|apple music|foobar2000|musicbee/,
+    pattern: /网易云音乐|cloudmusic|netease music|wangyiyunyinle|qq音乐|qqmusic|酷狗|kugou|酷我|kuwo|spotify|apple music|foobar2000|musicbee/,
     summary: (name) => `${name} 是用于播放、搜索和管理音乐的音乐平台。`
   },
   {
@@ -54,12 +219,12 @@ const PURPOSE_RULES = [
   },
   {
     category: 'browser', label: '浏览器', confidence: 0.99,
-    pattern: /google chrome|\bchrome\b|microsoft edge|\bmsedge\b|firefox|brave|vivaldi|opera|360安全浏览器|360极速浏览器|夸克浏览器/,
+    pattern: /google chrome|\bchrome\b|microsoft edge|microsoft edge application|\bmsedge\b|firefox|brave|vivaldi|opera|360安全浏览器|360极速浏览器|夸克浏览器/,
     summary: (name) => `${name} 是用于访问网站和使用网页应用的浏览器。`
   },
   {
     category: 'development', label: '开发工具', confidence: 0.99,
-    pattern: /微信开发者工具|wechat devtools|miniprogram devtools/,
+    pattern: /微信.*开发者工具|wechat devtools|miniprogram devtools/,
     summary: (name) => `${name} 是用于开发、调试和预览微信小程序的开发工具。`
   },
   {
@@ -74,7 +239,7 @@ const PURPOSE_RULES = [
   },
   {
     category: 'development', label: '开发工具', confidence: 0.97,
-    pattern: /visual studio code|\bvscode\b|\bcode exe\b|visual studio|intellij idea|pycharm|webstorm|android studio|eclipse|netbeans|trae|\bcodex\b|github desktop|gitkraken|postman|docker desktop|微信开发者工具|anaconda|python|node js|jetbrains|cc switch/,
+    pattern: /visual studio code|microsoft vs code|\bvscode\b|\bcode exe\b|visual studio|intellij idea|pycharm|webstorm|android studio|eclipse|netbeans|trae|\bcodex\b|github desktop|githubdesktop|gitkraken|postman|docker desktop|微信开发者工具|anaconda|python|node js|jetbrains|cc switch/,
     summary: (name) => `${name} 是用于编程、调试、接口测试或管理开发环境的开发工具。`
   },
   {

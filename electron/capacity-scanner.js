@@ -10,7 +10,6 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   const start = Date.now()
   const roots = new Map()
   const hardlinks = new Set()
-  const largestFiles = []
   const issues = []
   const queue = [root]
   const active = new Set()
@@ -69,11 +68,6 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
           if (identity) hardlinks.add(identity)
           bytes += size
           for (const row of rows) row.bytes += size
-          if (largestFiles.length < 50 || size > largestFiles[largestFiles.length - 1].bytes) {
-            largestFiles.push({ name: entry.name, path: target, bytes: size })
-            largestFiles.sort((a, b) => b.bytes - a.bytes)
-            if (largestFiles.length > 50) largestFiles.pop()
-          }
         } catch (error) { issue(target, error.code || 'unreadable') }
         progress()
       }
@@ -96,7 +90,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     .sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
   return {
     root, bytes, files, directories, unreadable, linksSkipped, duplicateLinks, issues,
-    roots: serialize(roots), largestFiles: largestFiles.map(row => ({ ...row, summary: describe(row) })), cancelled: signal?.aborted === true,
+    roots: serialize(roots), cancelled: signal?.aborted === true,
     partial: Boolean(signal?.aborted || unreadable), scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
     measurement: 'logical-file-bytes-hardlinks-deduplicated'
   }

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import TrashVoidMascot from '../components/HomeMascot.vue'
 import FileInspector from '../components/FileInspector.vue'
 import { spaceItems, summarizeCleanup } from '../utils/space-summary.mjs'
@@ -150,6 +151,22 @@ function formatBytes(bytes) {
   if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
   if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
   return `${value} B`
+}
+
+async function openQuickCacheApp(name) {
+  try {
+    const result = await window.trashVoidAPI?.openApplicationByName?.(name)
+    if (result?.status === 'opened') {
+      const pathText = name === '微信' ? '设置 → 存储空间管理' : '设置 → 文件管理或缓存清理'
+      await ElMessageBox.alert(`已打开${result.name || name}\n\n请在应用内进入${pathText}。`, `${result.name || name}已打开`, {
+        type: 'success', confirmButtonText: '知道了', closeOnClickModal: false
+      })
+    } else {
+      ElMessage.warning(`没有找到${name}，请先确认应用已经安装。`)
+    }
+  } catch {
+    ElMessage.error(`无法打开${name}，请手动启动应用。`)
+  }
 }
 
 function primaryAction() {
@@ -340,6 +357,8 @@ watch(() => props.drive, () => {
 
       <div class="header-actions">
         <button class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'recycle')">回收站</button>
+        <button class="header-button" type="button" :disabled="busy" @click="openQuickCacheApp('微信')">微信清理</button>
+        <button class="header-button" type="button" :disabled="busy" @click="openQuickCacheApp('QQ')">QQ 清理</button>
         <button data-guide="search" class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'search')">搜索应用 / 文件</button>
         <label class="drive-picker">
           <span>检查磁盘</span>

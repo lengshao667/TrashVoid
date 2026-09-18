@@ -91,6 +91,10 @@ const PROTECTED_RULE_PREFIXES = [
   '%APPDATA%\\TENCENT\\QQ',
   '%APPDATA%\\TENCENT\\WXWORK'
 ]
+const REVIEWED_APP_CACHE_PREFIXES = new Set([
+  '%APPDATA%\\TENCENT\\XWECHAT\\RADIUM\\CACHE',
+  '%APPDATA%\\TENCENT\\QQ\\WEBKIT_CACHE'
+])
 
 function normalize(targetPath) {
   return path.win32.normalize(targetPath).replace(/[\\/]$/, '').toLowerCase()
@@ -110,7 +114,12 @@ function validateRuleTargetScope(rule, normalizedTemplate) {
   const protectedPrefix = PROTECTED_RULE_PREFIXES.find((prefix) => (
     normalizedTemplate === prefix || normalizedTemplate.startsWith(`${prefix}\\`)
   ))
-  if (protectedPrefix) {
+  const reviewedAppCache = REVIEWED_APP_CACHE_PREFIXES.has(normalizedTemplate)
+    && rule.category === 'app-cache'
+    && rule.risk === 'caution'
+    && rule.target.operation === 'delete-children'
+    && Number(rule.minAgeHours) >= 24
+  if (protectedPrefix && !reviewedAppCache) {
     throw new Error(`Cleanup rule targets a protected application data area: ${rule.id}`)
   }
 

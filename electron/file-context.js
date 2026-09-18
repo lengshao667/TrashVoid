@@ -120,6 +120,7 @@ function enrichExplanation(input, original) {
   if (context.role?.kind === 'database' && original.kind === 'thumbnail-cache' && /\\microsoft\\windows\\explorer\\thumbcache_[^\\]+\.db$/i.test(input?.path || '')) return original
   // A generic archive format must not hide a more precise update-cache rule.
   if (context.role?.kind === 'archive' && original.kind === 'windows-update-cache') return original
+  if (original.kind === 'application-folder') return original
   if (context.role) {
     const ownerPrefix = context.owner && !context.role.what.toLowerCase().startsWith(context.owner.toLowerCase()) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
     return { kind: context.role.kind, owner: context.owner, what: `${ownerPrefix}${context.role.what}。`,
@@ -127,12 +128,12 @@ function enrichExplanation(input, original) {
       confidence: context.role.confidence ?? (original.kind === context.role.kind ? Math.max(0.85, original.confidence || 0) : 0.85),
       evidence: [context.owner && `路径包含已知软件名称：${context.owner}`, context.evidence].filter(Boolean) }
   }
-  if (context.translation && (original.kind === 'unknown' || (input?.type === 'folder' && !['known-directory', 'parent-context'].includes(original.kind)))) return {
+  if (context.translation && (original.kind === 'unknown' || (input?.type === 'folder' && !['known-directory', 'parent-context', 'application-folder'].includes(original.kind)))) return {
     ...original, kind: 'unknown', result: '具体内容需结合所属软件确认，建议先保留。', owner: context.owner, what: `${context.translation.text}相关${input?.type === 'folder' ? '文件夹' : '文件'}，具体内容需结合所属软件确认。`,
     localTranslation: context.translation.text, preserve: true, source: 'local-translation', confidence: 0.45,
     evidence: ['本地英文术语翻译，不代表已验证内容']
   }
-  if (input?.type === 'folder' && !['known-directory', 'parent-context', 'unknown'].includes(original.kind)) {
+  if (input?.type === 'folder' && !['known-directory', 'parent-context', 'unknown', 'application-folder'].includes(original.kind)) {
     return { kind: 'unknown', what: '文件夹，不能仅凭文件夹名称确定其中内容。', result: '不建议直接删除，请先查看里面的文件。', source: 'context-rule', confidence: 0.3, evidence: ['对象类型为文件夹'] }
   }
   if (!context.owner) return original

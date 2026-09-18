@@ -21,6 +21,30 @@ test('Known software is described by purpose rather than discovery source', () =
   }
 })
 
+test('Recognized maintenance and development components get direct function explanations', () => {
+  const examples = [
+    ['Microsoft Update Health Tools', /Windows 更新维护组件/],
+    ['PunkBuster Services', /反作弊或安全组件/],
+    ['vs_CoreEditorFonts', /开发环境组件/],
+    ['Windows SDK AddOn', /程序开发、调试或构建/],
+    ['Microsoft Windows Application Compatibility Fix Database', /兼容性/]
+  ]
+  for (const [name, wording] of examples) assert.match(describeSoftwarePurpose({ name }).purposeSummary, wording)
+})
+
+test('Recognized application catalog entries get direct function explanations', () => {
+  const examples = [
+    ['Maxon Cinema 4D 2024', /三维建模/],
+    ['MySQL Server 8.0', /数据库/],
+    ['Git', /版本控制/],
+    ['ComfyUI', /AI 创作/],
+    ['Clash Verge', /网络代理/],
+    ['Wallpaper Engine：壁纸引擎', /动态桌面壁纸/]
+    ,['豆包', /AI 对话/], ['英特尔(R) 无线 Bluetooth(R)', /系统或软件运行组件/], ['NVIDIA PhysX 系统软件 9.26.0703', /系统或软件运行组件/]
+  ]
+  for (const [name, wording] of examples) assert.match(describeSoftwarePurpose({ name }).purposeSummary, wording)
+})
+
 test('A program inside a game library is recognized as a game', () => {
   const result = describeSoftwarePurpose({
     name: 'Unknown Adventure',

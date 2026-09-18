@@ -43,7 +43,7 @@ function installDate(value) {
 function initials(name) { return String(name || '应用').trim().slice(0, 1).toUpperCase() }
 function moreAction(command, app) {
   if (command === 'transfer') emit('transfer', app)
-  if (command === 'uninstall') emit('uninstall')
+  if (command === 'uninstall') emit('uninstall', app)
 }
 
 const purposeOptions = computed(() => {

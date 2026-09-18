@@ -258,6 +258,40 @@
       "source": { "name": "腾讯 CloudBase 微信开发者工具技能文档：debug_clear_cache", "url": "https://github.com/TencentCloudBase/skills/blob/main/skills/miniprogram-development/references/devtools-debug-preview.md", "license": "TrashVoid rule; Tencent CloudBase documentation referenced" },
       "tested": { "platform": "Windows 11 x64", "product": "微信开发者工具", "versionRange": "1.06.2504030 本机 Chromium User Data 布局", "method": "精确 GPUCache 子目录只读核对、32 位账户目录限制、正反路径样本、软件关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
       "samples": { "positive": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Service Worker\\Database\\CURRENT", "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\WeappSimulator\\WeappStorage\\data"] }
+    },
+    {
+      "id": "wechat.desktop-web-cache",
+      "revision": 1,
+      "label": "微信网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": { "template": "%APPDATA%\\Tencent\\xwechat\\radium\\cache", "operation": "delete-children" },
+      "processNames": ["WeChat.exe", "Weixin.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "微信桌面版保存的网页资源缓存。",
+      "result": "只处理精确的网页缓存目录，不处理聊天记录、附件、登录状态、账号资料或个人文件。",
+      "plainSummary": "这是微信至少一天前的网页缓存；关闭微信后可以确认删除，聊天记录、附件和登录状态不会受影响。",
+      "source": { "name": "微信桌面版 Chromium 缓存目录（精确路径本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
+      "tested": { "platform": "Windows 11 x64", "product": "微信桌面版", "versionRange": "xwechat radium cache 布局", "method": "精确 Cache 目录只读核对、敏感目录反向样本、微信进程关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-18" },
+      "samples": { "positive": ["%APPDATA%\\Tencent\\xwechat\\radium\\cache\\data_0"], "negative": ["%APPDATA%\\Tencent\\xwechat\\radium\\Local Storage\\leveldb\\CURRENT", "%PROFILE%\\Documents\\WeChat Files\\wxid\\FileStorage"] }
+    },
+    {
+      "id": "qq.desktop-web-cache",
+      "revision": 1,
+      "label": "QQ 网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": { "template": "%APPDATA%\\Tencent\\QQ\\webkit_cache", "operation": "delete-children" },
+      "processNames": ["QQ.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "QQ 桌面版保存的网页资源缓存。",
+      "result": "只处理精确的网页缓存目录，不处理聊天记录、附件、登录状态、账号资料或个人文件。",
+      "plainSummary": "这是 QQ 至少一天前的网页缓存；关闭 QQ 后可以确认删除，聊天记录、附件和登录状态不会受影响。",
+      "source": { "name": "QQ 桌面版 WebKit 缓存目录（精确路径本机验证）", "url": "https://support.qq.com/", "license": "TrashVoid rule; vendor support reference" },
+      "tested": { "platform": "Windows 11 x64", "product": "QQ Windows 桌面版", "versionRange": "Tencent QQ webkit_cache 布局", "method": "精确 webkit_cache 目录只读核对、敏感目录反向样本、QQ 进程关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-18" },
+      "samples": { "positive": ["%APPDATA%\\Tencent\\QQ\\webkit_cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Tencent\\QQ\\Cookies", "%APPDATA%\\Tencent\\QQ\\Msg2.0"] }
     }
   ]
 }

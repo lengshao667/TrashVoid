@@ -10,7 +10,7 @@ const scanId = ref('')
 const mode = ref(props.capacitySnapshot ? 'disk' : 'quick')
 const selectedDirectory = ref(null)
 const api = window.trashVoidAPI
-const capacityRows = computed(() => mode.value === 'largest' ? props.capacitySnapshot?.largestFiles || [] : selectedDirectory.value?.children || props.capacitySnapshot?.roots || [])
+const capacityRows = computed(() => selectedDirectory.value?.children || props.capacitySnapshot?.roots || [])
 const stopProgress = api?.onCapacityProgress?.(value => { if (value.scanId === scanId.value) progress.value = value })
 async function startCapacity() {
   if (busy.value) return
@@ -49,11 +49,11 @@ async function locate(item) {
         <p>{{ capacitySnapshot.cancelled ? '本次已停止，以下不是完整结果。' : '已遍历本盘可读取的目录。' }} 共检查 {{ Number(capacitySnapshot.files).toLocaleString() }} 个文件，{{ capacitySnapshot.unreadable }} 个位置无法读取，跳过 {{ capacitySnapshot.linksSkipped }} 个链接，去除 {{ capacitySnapshot.duplicateLinks }} 个硬链接重复项。</p>
         <p class="space-note">统计时间：{{ new Date(capacitySnapshot.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。文件发生变化后可重新统计。</p>
         <details><summary>查看统计差额与无法读取的位置</summary><p>文件容量按逻辑字节统计，同一硬链接只计一次并归入首次发现的目录。它与系统占用可能因文件系统元数据、权限、压缩、稀疏文件及扫描期间的文件变化而不同。当前差额（系统已用减去文件容量）：{{ capacitySnapshot.usedSpaceDifference < 0 ? '−' : '' }}{{ formatBytes(Math.abs(capacitySnapshot.usedSpaceDifference)) }}。</p><p v-for="issue in capacitySnapshot.issues" :key="issue.path" class="capacity-issue">{{ issue.path }} · {{ issue.reason }}</p></details>
-        <el-radio-group v-model="mode" class="capacity-modes" @change="limit = 30; selectedDirectory = null"><el-radio-button value="largest">最大的 50 个文件</el-radio-button><el-radio-button v-if="ready" value="quick">应用与快速扫描</el-radio-button></el-radio-group>
       </template>
     </section>
     <nav aria-label="空间整理功能">
       <el-button v-if="capacitySnapshot" :type="mode === 'disk' ? 'primary' : undefined" :disabled="busy" @click="mode = 'disk'; selectedDirectory = null; limit = 30">磁盘目录</el-button>
+      <el-button v-if="capacitySnapshot && ready" :type="mode === 'quick' ? 'primary' : undefined" :disabled="busy" @click="mode = 'quick'; selectedDirectory = null; limit = 30">应用与快速扫描</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'software')">进入应用管理</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'duplicates')">查找重复文件</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'large')">深入查找大文件</el-button>

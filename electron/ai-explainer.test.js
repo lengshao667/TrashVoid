@@ -85,6 +85,7 @@ test('AI keeps keys private, sends only public features, and reuses results', as
   assert.ok(!JSON.stringify(publicFeatures(target)).includes('secret'))
   const result = await service.analyze(target)
   assert.equal(result.grounded, true)
+  assert.match(result.text, /仅供参考，最终请以软件自身功能和官方信息为准/)
   assert.equal(result.sources.length, 1)
   assert.equal((await service.analyze(target)).cached, true)
   assert.equal(calls, 1)

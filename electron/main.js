@@ -17,7 +17,7 @@ const {
   isRecycleManifestValid,
   listMemoryProcesses
 } = require('./advanced-tools')
-const { getScheduleStatus, saveSchedule } = require('./schedule-manager')
+const { getScheduleStatus, getScheduleHistory, recordScheduleRun, saveSchedule } = require('./schedule-manager')
 const { listRunningProcessNames, listRunningServiceNames } = require('./cleanup-rule-engine')
 const {
   assessApplicationTransfer,
@@ -146,7 +146,7 @@ const scanManifests = new Map()
   const execFileAsync = promisify(execFile)
   let mainWindow = null
   const scanCacheFilename = 'last-scan.json'
-  const scanCacheVersion = 18
+  const scanCacheVersion = 19
 
   function getScanCachePath() {
     return path.join(app.getPath('userData'), scanCacheFilename)
@@ -342,12 +342,12 @@ async function attachApplicationIcons(items) {
     while (cursor < items.length) {
       const index = cursor++
       const item = items[index]
-      const iconPath = item.executablePath || item.iconPath || ''
+      const iconPath = String(item.executablePath || item.iconPath || '').replace(/,\d+$/, '')
       let iconDataUrl = ''
-      if (iconPath && path.extname(iconPath).toLowerCase() === '.exe') {
+      if (iconPath && ['.exe', '.ico', '.dll'].includes(path.extname(iconPath).toLowerCase())) {
         try {
           const stat = await fs.stat(iconPath)
-          if (stat.isFile()) iconDataUrl = (await app.getFileIcon(iconPath, { size: 'small' })).toDataURL()
+          if (stat.isFile()) iconDataUrl = (await app.getFileIcon(iconPath, { size: 'large' })).toDataURL()
         } catch {
           // The application remains usable with its generated initial icon.
         }
@@ -557,6 +557,7 @@ ipcMain.handle('trashvoid:trash-leftover', async (_event, { token, itemId }) => 
     return result
 })
 ipcMain.handle('trashvoid:get-schedule', () => getScheduleStatus(app.getPath('userData')))
+ipcMain.handle('trashvoid:get-schedule-history', () => getScheduleHistory(app.getPath('userData')))
 ipcMain.handle('trashvoid:set-schedule', (_event, config) => saveSchedule({
   userDataPath: app.getPath('userData'),
   appPath: app.getAppPath(),
@@ -569,6 +570,21 @@ ipcMain.handle('trashvoid:show-item-in-folder', (_event, targetPath) => {
   return true
 })
 ipcMain.handle('trashvoid:open-uninstall-settings', () => shell.openExternal('ms-settings:appsfeatures'))
+ipcMain.handle('trashvoid:open-application-by-name', async (_event, name) => {
+  const wanted = String(name || '').toLowerCase()
+  const apps = await listInstalledApps({ measureDirectories: false })
+  const candidates = apps.filter((item) => {
+    const text = `${item.name || ''} ${item.productName || ''}`.toLowerCase()
+    return wanted === '微信'
+      ? (/微信|weixin|wechat/.test(text) && !/企业微信|开发者工具|wechat.?devtools/.test(text))
+      : /^(qq|腾讯qq)(\s|$)/i.test(text)
+  })
+  const match = candidates.find((item) => wanted === '微信' ? /^微信$|^weixin$|^wechat$/i.test(String(item.name || '').trim()) : /^qq$|^腾讯qq$/i.test(String(item.name || '').trim())) || candidates[0]
+  const target = match?.executablePath || (/\.exe$/i.test(String(match?.location || '')) ? match.location : '')
+  if (!target) return { status: 'not-found' }
+  const error = await shell.openPath(target)
+  return error ? { status: 'failed', reason: error } : { status: 'opened', name: match.name }
+})
 ipcMain.handle('trashvoid:open-recycle-bin', async () => {
   if (process.platform !== 'win32') return false
   const explorerPath = process.env.SystemRoot
@@ -722,6 +738,13 @@ app.whenReady().then(async () => {
         runningProcessNames: await listRunningProcessNames(),
         runningServiceNames: await listRunningServiceNames(items.flatMap((item) => item.serviceNames || []))
       }))
+      .then(async (result) => {
+        await recordScheduleRun(app.getPath('userData'), { ...result, drive: driveArg })
+        return result
+      })
+      .catch(async (error) => {
+        await recordScheduleRun(app.getPath('userData'), { status: 'failed', drive: driveArg, error: error.message })
+      })
       .finally(() => app.quit())
     return
   }

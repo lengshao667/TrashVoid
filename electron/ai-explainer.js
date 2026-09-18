@@ -254,7 +254,9 @@ function createAiService({ directory, encryption, request = requestJson, search 
       if (!text) {
         throw new Error('服务未返回解释，当前保留本地说明，请稍后重试。')
       }
-      const result = { text, sources, grounded, features, cached: false, searchProvider: configuredSearch, search: { status: grounded ? 'completed' : 'disabled', sourceCount: sources.length } }
+      const referenceNote = '（仅供参考，最终请以软件自身功能和官方信息为准）'
+      const displayText = grounded && !/仅供参考|官方信息/.test(text) ? `${text}${referenceNote}` : text
+      const result = { text: displayText, sources, grounded, features, cached: false, searchProvider: configuredSearch, search: { status: grounded ? 'completed' : 'disabled', sourceCount: sources.length } }
       if (!test) {
         const current = await targetContext(target)
         if (JSON.stringify(current.identity) !== JSON.stringify(context.identity) || JSON.stringify(current.features) !== JSON.stringify(context.features)) throw new Error('文件在分析期间发生变化，请重新分析。')

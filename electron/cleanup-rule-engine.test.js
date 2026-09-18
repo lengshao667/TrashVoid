@@ -25,7 +25,7 @@ const {
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
-  assert.equal(rules.length, 58)
+  assert.equal(rules.length, 60)
   for (const rule of rules) {
     assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
     assert.ok(['safe', 'caution'].includes(rule.risk))
@@ -255,8 +255,8 @@ test('Sensitive user, account, project and messaging areas are rejected globally
     '%APPDATA%\\Example\\Service Worker\\CacheStorage',
     '%APPDATA%\\Editor\\User\\workspaceStorage\\Cache',
     '%LOCALAPPDATA%\\Packages\\TencentWeChat\\LocalCache',
-    '%APPDATA%\\Tencent\\xwechat\\radium\\cache',
-    '%APPDATA%\\Tencent\\QQ\\webkit_cache'
+    '%APPDATA%\\Tencent\\xwechat\\radium\\Local Storage',
+    '%APPDATA%\\Tencent\\QQ\\Cookies'
   ]
 
   for (const [index, template] of targets.entries()) {
@@ -273,6 +273,18 @@ test('Sensitive user, account, project and messaging areas are rejected globally
     target: { template: '%APPDATA%\\Tencent\\*\\Cache', operation: 'delete-children' },
     profilePattern: '^[^\\\\/]+$'
   }), /wildcard scope/)
+})
+
+test('WeChat and QQ dedicated caches are caution-only and require closed apps', () => {
+  const rules = loadCleanupRules()
+  for (const id of ['wechat.desktop-web-cache', 'qq.desktop-web-cache']) {
+    const rule = rules.find((item) => item.id === id)
+    assert.equal(rule.risk, 'caution')
+    assert.equal(rule.minAgeHours, 24)
+    assert.equal(rule.requiresSoftwareClosed, true)
+    assert.ok(rule.processNames.length > 0)
+    assert.equal(rule.target.operation, 'delete-children')
+  }
 })
 
 test('Resolved targets cannot enter personal folders even if validation is bypassed', () => {

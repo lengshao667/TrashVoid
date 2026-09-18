@@ -24,7 +24,6 @@ const features = [
   { key: 'memory', name: '内存占用', icon: 'Odometer', desc: '查看占用最高的进程，不做强制清空。' },
   { key: 'reports', name: '报告导出', icon: 'Document', desc: '把分析结果导出成 HTML 或 CSV。' },
   { key: 'schedule', name: '定期清理', icon: 'Clock', desc: '到点自动清理，用户可选开启。' },
-  { key: 'rules', name: '规则更新', icon: 'Refresh', desc: '验签、预览并回滚清理规则。' },
   { key: 'ai', name: '智能解释', icon: 'MagicStick', desc: '查看解释依据和本地隐私边界。' }
 ]
 
@@ -54,10 +53,9 @@ const detailGroups = {
   },
   schedule: {
     title: '设置',
-    description: '管理定时清理、安全规则与 AI 解释边界。',
-    features: ['schedule', 'rules', 'ai']
+    description: '管理定时清理与 AI 解释边界。',
+    features: ['schedule', 'ai']
   },
-  rules: { group: 'schedule' },
   ai: { group: 'schedule' }
 }
 
@@ -139,6 +137,7 @@ const scheduleEnabled = ref(false)
 const scheduleFrequency = ref('每周')
 const scheduleMessage = ref('')
 const scheduleRegistered = ref(false)
+const scheduleHistory = ref({ runs: [], totalCount: 0, totalBytes: 0 })
 
 function remind() {
   if (isElectronRuntime) ElMessage.error('桌面功能接口没有加载成功，请关闭 TrashVoid 后重新打开。')
@@ -172,7 +171,31 @@ function toggleDuplicate(group) {
     : [...expandedDuplicateIds.value, group.id]
 }
 
-function openUninstallSettings() {
+async function openUninstallSettings(app) {
+  const name = String(app?.name || '').trim()
+  let copied = false
+  if (name) {
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(name)
+      else throw new Error('clipboard unavailable')
+      copied = true
+    } catch {
+      try {
+        const input = document.createElement('textarea')
+        input.value = name; input.setAttribute('readonly', ''); input.style.position = 'fixed'; input.style.opacity = '0'
+        document.body.appendChild(input); input.select(); copied = document.execCommand('copy'); input.remove()
+      } catch {}
+    }
+  }
+  try {
+    await ElMessageBox.alert(
+      copied
+        ? `已复制应用名称：${name}\n\n打开 Windows 设置后，在搜索框中粘贴或输入这个名称，再点击“卸载”。`
+        : `请在 Windows 设置中搜索“${name || '这个应用'}”，再点击“卸载”。`,
+      copied ? '应用名称已复制' : '请搜索应用后卸载',
+      { type: copied ? 'success' : 'info', confirmButtonText: '打开系统卸载页面', closeOnClickModal: false, closeOnPressEscape: false }
+    )
+  } catch {}
   if (window.trashVoidAPI?.openUninstallSettings) window.trashVoidAPI.openUninstallSettings()
   else remind()
 }
@@ -199,7 +222,7 @@ async function explainBlockedTransfer(result) {
         confirmButtonText: '打开卸载设置',
         cancelButtonText: '我知道了'
       })
-      openUninstallSettings()
+      openUninstallSettings(transferAssessmentItem.value)
     } catch {}
     return
   }
@@ -247,7 +270,7 @@ function openAssessmentLocation() {
 
 function openAssessmentSystemSettings() {
   transferAssessmentOpen.value = false
-  openUninstallSettings()
+  openUninstallSettings(transferAssessmentItem.value)
 }
 
 async function chooseTransferDestination() {
@@ -623,7 +646,17 @@ async function rollbackRuleUpdate() {
 watch(() => props.initialFeature, (feature) => {
   if (feature && feature !== active.value) active.value = feature
 })
-watch(active, loadAnalysis, { immediate: true })
+async function loadScheduleHistory() {
+  try {
+    scheduleHistory.value = await window.trashVoidAPI?.getScheduleHistory?.() || { runs: [], totalCount: 0, totalBytes: 0 }
+  } catch {
+    scheduleHistory.value = { runs: [], totalCount: 0, totalBytes: 0 }
+  }
+}
+watch(active, () => {
+  loadAnalysis()
+  if (active.value === 'schedule') loadScheduleHistory()
+}, { immediate: true })
 watch(recycleRetentionDays, () => {
   if (active.value === 'recycle') loadAnalysis()
 })
@@ -653,6 +686,7 @@ onMounted(async () => {
     scheduleEnabled.value = schedule.enabled
     scheduleFrequency.value = schedule.frequency
     scheduleRegistered.value = schedule.registered === true
+    await loadScheduleHistory()
     if (schedule.enabled && !schedule.registered) {
       scheduleMessage.value = '配置显示已开启，但系统计划任务不存在，请重新关闭后开启。'
     }
@@ -776,9 +810,10 @@ async function exportReport(format) {
               已检查 {{ duplicateAnalysis.scannedFiles }} 个文件；
               {{ duplicateAnalysis.partial ? '达到时间或数量上限，当前结果为部分统计。' : '本次扫描已完成。' }}
             </p>
-          <div v-for="d in duplicates" :key="d.id" class="advanced-entry">
-            <div class="row-item">
-              <div class="advanced-item-main">
+            <div v-for="d in duplicates" :key="d.id" class="advanced-entry">
+              <div class="row-item">
+                <span class="analysis-risk-dot" aria-hidden="true"></span>
+                <div class="advanced-item-main">
                 <strong>{{ d.name }}</strong>
                 <span class="muted">{{ d.count }} 份 · 每份 {{ formatBytes(d.bytes) }} · 可释放 {{ formatBytes(d.reclaimableBytes) }}</span>
               </div>
@@ -802,6 +837,7 @@ async function exportReport(format) {
               class="duplicate-copies"
             >
               <div v-for="copy in d.copies" :key="copy.id" class="duplicate-copy">
+                <span class="analysis-risk-dot" aria-hidden="true"></span>
                 <el-radio :value="copy.path">保留这份</el-radio>
                 <div class="advanced-item-main">
                   <span class="item-path">{{ copy.path }}</span>
@@ -936,6 +972,7 @@ async function exportReport(format) {
             </p>
             <div v-for="f in largeFiles" :key="f.id" class="advanced-entry large-file-entry">
               <div class="row-item">
+                <span class="analysis-risk-dot" aria-hidden="true"></span>
                 <div class="advanced-item-main">
                   <strong>{{ f.name }}</strong>
                   <span class="item-path">{{ f.path }}</span>
@@ -1056,6 +1093,27 @@ async function exportReport(format) {
             </el-select>
           </div>
           <p v-if="scheduleMessage" class="muted">{{ scheduleMessage }}</p>
+          <section class="schedule-journal" aria-labelledby="schedule-journal-title">
+            <div class="schedule-journal-head">
+              <div>
+                <strong id="schedule-journal-title">清理日记</strong>
+                <span>只记录主页低风险日常清理</span>
+              </div>
+              <el-button size="small" @click="loadScheduleHistory">刷新记录</el-button>
+            </div>
+            <div class="schedule-journal-stats">
+              <span>累计处理 <strong>{{ scheduleHistory.totalCount }}</strong> 项</span>
+              <span>累计释放 <strong>{{ formatBytes(scheduleHistory.totalBytes) }}</strong></span>
+            </div>
+            <el-empty v-if="!scheduleHistory.runs.length" description="还没有定期清理记录" />
+            <div v-else class="schedule-journal-list">
+              <div v-for="run in scheduleHistory.runs.slice(0, 8)" :key="`${run.completedAt}-${run.drive}`" class="schedule-journal-row">
+                <span>{{ new Date(run.completedAt).toLocaleString('zh-CN', { hour12: false }) }}</span>
+                <span>{{ run.drive }} · {{ run.status === 'failed' ? '执行失败' : `处理 ${run.count} 项` }}</span>
+                <strong>{{ run.status === 'failed' ? run.error : formatBytes(run.bytes) }}</strong>
+              </div>
+            </div>
+          </section>
         </template>
 
         <template v-else-if="active === 'rules'">
@@ -1415,6 +1473,15 @@ async function exportReport(format) {
   border-top: 1px solid #e7edf4;
 }
 
+.analysis-risk-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 3px rgba(242, 170, 55, 0.14);
+}
+
 .row-item:first-of-type {
   border-top: 0;
 }
@@ -1422,6 +1489,11 @@ async function exportReport(format) {
 .row-item > span:first-child {
   flex: 1;
   min-width: 0;
+}
+
+.row-item > span.analysis-risk-dot {
+  flex: 0 0 8px;
+  min-width: 8px;
 }
 
 .schedule-frequency-row {
@@ -1434,6 +1506,66 @@ async function exportReport(format) {
 
 .schedule-frequency-row .el-select {
   width: 180px;
+}
+
+.schedule-journal {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e7edf4;
+}
+
+.schedule-journal-head,
+.schedule-journal-row,
+.schedule-journal-stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.schedule-journal-head {
+  justify-content: space-between;
+}
+
+.schedule-journal-head div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.schedule-journal-head span,
+.schedule-journal-stats,
+.schedule-journal-row {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.schedule-journal-stats {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: #f7f9fc;
+}
+
+.schedule-journal-stats strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.schedule-journal-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.schedule-journal-row {
+  justify-content: space-between;
+  padding: 9px 0;
+  border-top: 1px solid #e7edf4;
+  gap: 14px;
+}
+
+.schedule-journal-row strong {
+  color: var(--text);
+  white-space: nowrap;
 }
 
 .advanced-entry + .advanced-entry {

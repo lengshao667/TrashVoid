@@ -1,5 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const path = require('node:path')
 const { explainFile, buildPlainSummary } = require('./file-explainer')
 
 const cases = [
@@ -111,6 +112,31 @@ test('Parent explanation is preserved when no stronger signal exists', () => {
   assert.equal(explanation.kind, 'parent-context')
   assert.equal(explanation.source, 'directory-rule')
   assert.equal(explanation.what, '已知软件的数据目录。')
+})
+
+test('Application recognition complements folder explanation', () => {
+  const cases = [
+    ['D:\\ZenlessZoneZero Game', /游戏安装目录/],
+    ['D:\\迅雷云盘', /迅雷云盘的本地文件目录/],
+    ['D:\\微信web开发者工具', /开发者工具/],
+    ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application', /Microsoft Edge 浏览器/],
+    ['C:\\Program Files\\Cisco Packet Tracer 7.1.1', /网络模拟工具/]
+  ]
+  for (const [target, wording] of cases) {
+    const explanation = explainFile({ name: path.win32.basename(target), path: target, type: 'folder' })
+    assert.equal(explanation.kind, 'application-folder')
+    assert.match(explanation.what, wording)
+    assert.match(explanation.result, /不建议整夹删除|需要移除请使用(?:系统)?卸载入口/)
+  }
+})
+
+test('Download and migration folders use their specific folder meaning', () => {
+  const baidu = explainFile({ name: 'BaiduNetdiskDownload', path: 'D:\\BaiduNetdiskDownload', type: 'folder' })
+  const migration = explainFile({ name: '电脑管家迁移文件', path: 'D:\\电脑管家迁移文件', type: 'folder' })
+  assert.match(baidu.what, /百度网盘的本地下载目录/)
+  assert.match(baidu.result, /已下载到本机的资料/)
+  assert.match(migration.what, /应用迁移工作目录/)
+  assert.match(migration.what, /不是游戏管理目录/)
 })
 
 test('Safe temporary files get one direct, everyday recommendation', () => {

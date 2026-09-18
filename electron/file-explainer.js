@@ -1,4 +1,5 @@
 const path = require('node:path')
+const { describeSoftwarePurpose } = require('./software-purpose')
 
 const winPath = path.win32
 
@@ -28,6 +29,54 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   const extensionEvidence = extension ? `扩展名为 ${extension}` : ''
   const inTempDirectory = /\\(temp|tmp)(\\|$)/i.test(lowerPath)
   const hasNameToken = (pattern) => pattern.test(lowerName)
+
+  if (type === 'folder') {
+    const folderSpecific = lowerName.includes('baidunetdiskdownload') || /\\baidunetdiskdownload(?:\\|$)/i.test(lowerPath)
+      ? {
+          what: '百度网盘的本地下载目录，用来保存下载到电脑的文件，不是普通浏览器缓存。',
+          result: '删除会移除已下载到本机的资料，先确认文件是否仍需要；不建议整夹删除。',
+          evidence: '目录名称匹配百度网盘下载目录'
+        }
+      : lowerName.includes('迅雷云盘') || /\\迅雷云盘(?:\\|$)/i.test(lowerPath)
+        ? {
+            what: '迅雷云盘的本地文件目录，用来保存下载或同步到电脑的资料。',
+            result: '删除可能移除本地下载或同步文件，先确认资料是否已备份；不建议整夹删除。',
+            evidence: '目录名称匹配迅雷云盘目录'
+          }
+        : lowerName.includes('电脑管家迁移文件') || /\\电脑管家迁移文件(?:\\|$)/i.test(lowerPath)
+          ? {
+              what: '电脑管家的应用迁移工作目录，用来暂存迁移过程中的应用文件，不是游戏管理目录。',
+              result: '迁移完成并确认不需要回退后再处理；迁移进行中不要删除，不建议整夹删除。',
+              evidence: '目录名称匹配电脑管家迁移目录'
+            }
+          : lowerName.includes('微信web开发者工具') || /\\微信web开发者工具(?:\\|$)/i.test(lowerPath)
+            ? {
+                what: '微信开发者工具的程序或工作目录，用于小程序开发、调试和预览。',
+                result: '删除可能导致开发工具或项目工作环境无法使用；需要移除请使用卸载入口。',
+                evidence: '目录名称匹配微信开发者工具'
+              }
+            : /\\microsoft\\edge\\application(?:\\|$)/i.test(lowerPath)
+              ? {
+                  what: 'Microsoft Edge 浏览器的程序目录，用于保存浏览器本体和运行组件。',
+                  result: '删除可能导致浏览器无法运行；需要移除请使用系统卸载入口。',
+                  evidence: '路径匹配 Microsoft Edge Application 目录'
+                }
+            : null
+    if (folderSpecific) {
+      return createExplanation({ kind: 'application-folder', ...folderSpecific, evidence: [folderSpecific.evidence], confidence: 0.99 })
+    }
+    const folderPurpose = describeSoftwarePurpose({ name: resolvedName, location: targetPath })
+    if (folderPurpose.purposeConfidence >= 0.9) {
+      const folderKind = folderPurpose.purposeCategory === 'game' ? '游戏安装目录' : '应用数据目录'
+      return createExplanation({
+        kind: 'application-folder',
+        what: `${resolvedName}是${folderPurpose.purposeLabel}，这是它的${folderKind}，用于保存程序、资源或运行数据。`,
+        result: '这里可能包含应用程序、资源和设置，不建议整夹删除；需要移除应用时请使用系统卸载入口。',
+        confidence: Math.min(0.98, folderPurpose.purposeConfidence),
+        evidence: ['目录名称与已识别应用功能匹配', `应用分类为${folderPurpose.purposeLabel}`]
+      })
+    }
+  }
 
   if (lowerPath.includes('\\windows\\softwaredistribution\\download')) {
     return createExplanation({

@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import DashboardView from './views/DashboardView.vue'
 import SearchView from './views/SearchView.vue'
 import CleanupView from './views/CleanupView.vue'
@@ -32,6 +32,10 @@ const selectedFeature = ref('duplicates')
 const inspectionPath = ref('')
 const capacityResults = ref({})
 const guideActive = ref(false)
+function startAiAnalysis(event) {
+  const target = event.detail?.path
+  if (target) inspectPath(target)
+}
 function closeGuide() {
   guideActive.value = false
   try { localStorage.setItem('trashvoid-onboarding-v1', 'done') } catch {}
@@ -39,7 +43,9 @@ function closeGuide() {
 async function replayGuide() { view.value = 'dashboard'; await nextTick(); guideActive.value = true }
 onMounted(() => {
   try { guideActive.value = localStorage.getItem('trashvoid-onboarding-v1') !== 'done' } catch { guideActive.value = true }
+  window.addEventListener('trashvoid-ai-analysis-start', startAiAnalysis)
 })
+onBeforeUnmount(() => window.removeEventListener('trashvoid-ai-analysis-start', startAiAnalysis))
 
 onMounted(async () => {
   if (!window.trashVoidAPI?.listDrives) return
