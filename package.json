@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "electron": "electron .",
     "start": "electron .",
+    "test": "node --test \"electron/**/*.test.js\"",
     "test:explanations": "node --test electron/file-explainer.test.js",
     "rules:keygen": "node scripts/create-rule-signing-key.js",
     "rules:sign": "node scripts/sign-rule-package.js",
@@ -38,6 +39,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "!electron/**/*.test.js",
       "package.json"
     ],
     "win": {

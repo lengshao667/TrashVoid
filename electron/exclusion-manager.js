@@ -15,10 +15,12 @@ function normalizeTarget(targetPath) {
 async function listCleanupExclusions(userDataPath) {
   try {
     const document = JSON.parse(await fsp.readFile(exclusionFilePath(userDataPath), 'utf8'))
-    if (document?.version !== 1 || !Array.isArray(document.items)) return []
-    return document.items.filter((item) => typeof item?.path === 'string' && path.isAbsolute(item.path))
-  } catch {
-    return []
+    if (document?.version !== 1 || !Array.isArray(document.items)) throw new Error('invalid-format')
+    if (document.items.some(item => typeof item?.path !== 'string' || !path.isAbsolute(item.path))) throw new Error('invalid-item')
+    return document.items
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw new Error('忽略清单无法读取，为避免误清理已停止本次操作。')
   }
 }
 

@@ -19,6 +19,7 @@ const {
 } = require('./advanced-tools')
 const { getScheduleStatus, getScheduleHistory, recordScheduleRun, saveSchedule } = require('./schedule-manager')
 const { listRunningProcessNames, listRunningServiceNames } = require('./cleanup-rule-engine')
+const { reviewCleanupCandidates, partitionCleanupCandidates } = require('./cleanup-semantic-guard')
 const {
   assessApplicationTransfer,
   executeTransfer,
@@ -268,6 +269,37 @@ const scanManifests = new Map()
         fallbackError.cause = primaryError
         throw fallbackError
       }
+    }
+  }
+
+  async function trashReviewedItems(items, onProgress, { allowCaution = false } = {}) {
+    const review = await reviewCleanupCandidates(items)
+    const { allowedItems, reviewResults } = partitionCleanupCandidates(items, review)
+    const result = await trashSafeItems(allowedItems, trashItem, progress => {
+      onProgress?.({ ...progress, total: items.length })
+    }, {
+      allowCaution,
+      runningProcessNames: await listRunningProcessNames(),
+      runningServiceNames: await listRunningServiceNames(allowedItems.flatMap(item => item.serviceNames || []))
+    })
+    for (let index = 0; index < reviewResults.length; index += 1) {
+      const row = reviewResults[index]
+      onProgress?.({
+        completed: result.results.length + index + 1,
+        total: items.length,
+        itemId: row.id,
+        name: row.name,
+        status: row.status,
+        count: 0,
+        bytes: 0
+      })
+    }
+    return {
+      count: result.count,
+      bytes: result.bytes,
+      failed: result.failed + reviewResults.length,
+      results: [...result.results, ...reviewResults],
+      status: reviewResults.length ? (result.count ? 'partial' : 'needs-review') : 'done'
     }
   }
 
@@ -570,7 +602,9 @@ ipcMain.handle('trashvoid:show-item-in-folder', (_event, targetPath) => {
   return true
 })
 ipcMain.handle('trashvoid:open-uninstall-settings', () => shell.openExternal('ms-settings:appsfeatures'))
-ipcMain.handle('trashvoid:open-application-by-name', async (_event, name) => {
+ipcMain.handle('trashvoid:open-application-by-name', async (_event, request) => {
+  const payload = typeof request === 'string' ? { name: request, open: true } : (request || {})
+  const name = payload.name
   const wanted = String(name || '').toLowerCase()
   const apps = await listInstalledApps({ measureDirectories: false })
   const candidates = apps.filter((item) => {
@@ -582,6 +616,7 @@ ipcMain.handle('trashvoid:open-application-by-name', async (_event, name) => {
   const match = candidates.find((item) => wanted === '微信' ? /^微信$|^weixin$|^wechat$/i.test(String(item.name || '').trim()) : /^qq$|^腾讯qq$/i.test(String(item.name || '').trim())) || candidates[0]
   const target = match?.executablePath || (/\.exe$/i.test(String(match?.location || '')) ? match.location : '')
   if (!target) return { status: 'not-found' }
+  if (payload.open === false) return { status: 'ready', name: match.name }
   const error = await shell.openPath(target)
   return error ? { status: 'failed', reason: error } : { status: 'opened', name: match.name }
 })
@@ -652,11 +687,7 @@ ipcMain.handle('trashvoid:cleanup', async (event, { scanToken, itemIds, allowCau
       }
     }
     sendProgress({ completed: 0, total: items.length, name: '', status: 'running' })
-    const result = await trashSafeItems(items, trashItem, sendProgress, {
-      allowCaution: allowCaution === true,
-      runningProcessNames: await listRunningProcessNames(),
-      runningServiceNames: await listRunningServiceNames(items.flatMap((item) => item.serviceNames || []))
-    })
+    const result = await trashReviewedItems(items, sendProgress, { allowCaution: allowCaution === true })
     await clearScanCache()
     return {
       count: Number(result.count) || 0,
@@ -734,10 +765,7 @@ app.whenReady().then(async () => {
         result.cleanupGroups.find((group) => group.key === 'safe')?.items || [],
         await listCleanupExclusions(app.getPath('userData'))
       ))
-      .then(async (items) => trashSafeItems(items, trashItem, undefined, {
-        runningProcessNames: await listRunningProcessNames(),
-        runningServiceNames: await listRunningServiceNames(items.flatMap((item) => item.serviceNames || []))
-      }))
+      .then(async (items) => trashReviewedItems(items))
       .then(async (result) => {
         await recordScheduleRun(app.getPath('userData'), { ...result, drive: driveArg })
         return result

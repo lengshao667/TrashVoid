@@ -26,6 +26,7 @@ const statusLabels = {
   'software-running': '已安全跳过',
   'service-running': '系统更新中，已跳过',
   blocked: '已安全拦截',
+  'needs-review': '需要确认',
   'unsafe-path': '路径已安全拦截',
   'too-new': '暂时保留',
   unreadable: '无法读取',
@@ -41,11 +42,12 @@ function formatBytes(bytes) {
 }
 
 function resultMessage(item) {
-  if (item.status === 'trashed') return `已移动 ${item.count || 0} 项，共 ${formatBytes(item.bytes)}，需要时可从回收站恢复。`
+  if (item.status === 'trashed') return `已移动 ${item.count || 0} 项，共 ${formatBytes(item.bytes)}。可打开系统回收站查看；若项目仍存在，可由 Windows 恢复。`
   if (item.status === 'partial') return `已移动 ${item.count || 0} 项，另有 ${item.failed || 0} 项正在使用或权限不足。`
   if (item.status === 'software-running') return '相关软件仍在运行，为避免损坏缓存或会话，本次没有清理。'
   if (item.status === 'service-running') return 'Windows 更新或模块安装服务正在运行，或暂时无法确认服务状态；本次没有清理。'
   if (item.status === 'blocked') return '这项内容没有通过本次安全确认，因此没有清理。'
+  if (item.status === 'needs-review') return item.reason || '本地检查发现它可能不是普通缓存，本次没有清理。'
   if (item.status === 'unsafe-path') return '文件已经不在原规则范围内，或路径包含链接；为避免误删，本次没有清理。'
   if (item.status === 'too-new') return '这个文件还没有达到规则设定的保留期，本次没有清理。'
   if (item.status === 'unreadable') return '文件可能已被移动、正在使用，或当前账户没有读取权限。'
@@ -83,7 +85,7 @@ async function openRecycleBin() {
       <TrashVoidMascot :size="results.length ? 180 : 250" :state="count ? 'success' : 'protected'" />
       <h1 v-if="count">本次已放入回收站 {{ freedSize }}</h1>
       <h1 v-else>这次没有移动任何文件</h1>
-      <p v-if="count" class="muted">{{ count }} 个项目已成功处理，需要时仍可从回收站恢复。</p>
+      <p v-if="count" class="muted">{{ count }} 个项目已成功放入回收站，可打开系统回收站查看。</p>
       <p v-else class="muted">TrashVoid 保留了无法安全处理的内容，请查看下面的具体原因。</p>
       <p v-if="failed" class="result-warning">另有 {{ failed }} 个文件或项目被跳过，电脑里的原文件仍然保留。</p>
 
@@ -162,6 +164,7 @@ async function openRecycleBin() {
 .result-item.status-software-running,
 .result-item.status-service-running,
 .result-item.status-blocked,
+.result-item.status-needs-review,
 .result-item.status-unsafe-path,
 .result-item.status-too-new,
 .result-item.status-unreadable,

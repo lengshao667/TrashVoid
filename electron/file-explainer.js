@@ -1,7 +1,13 @@
 const path = require('node:path')
 const { describeSoftwarePurpose } = require('./software-purpose')
+const { formats } = require('./file-knowledge')
 
 const winPath = path.win32
+const knownFileExtensions = new Set(formats.flatMap(([, , extensions]) => extensions.split(' ').map(extension => '.' + extension)))
+const REGENERABLE_CACHE_EXTENSIONS = new Set([
+  '', '.tmp', '.temp', '.cache', '.log', '.dmp', '.etl', '.pid',
+  '.lck', '.lock', '.idx', '.bin', '.db'
+])
 
 function createExplanation({ kind, what, result, source = 'local-rule', confidence, evidence }) {
   return {
@@ -12,6 +18,20 @@ function createExplanation({ kind, what, result, source = 'local-rule', confiden
     confidence: Number(confidence.toFixed(2)),
     evidence: [...new Set(evidence.filter(Boolean))]
   }
+}
+
+function isProvenRegenerable(extension) {
+  return REGENERABLE_CACHE_EXTENSIONS.has(extension)
+}
+
+function unprovenCacheExplanation(extension, evidence) {
+  return createExplanation({
+    kind: 'unknown',
+    what: '所在位置看起来是缓存或临时目录，但这个文件本身无法证明只是可再生内容。',
+    result: '不要只按所在目录删除；先确认它属于哪个软件，或先复制一份备份再处理。',
+    confidence: 0.32,
+    evidence: [...evidence, extension ? `扩展名 ${extension} 不能证明这是可再生缓存` : '没有扩展名']
+  })
 }
 
 function browserNameFor(targetPath) {
@@ -33,7 +53,7 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   if (type === 'folder') {
     const folderSpecific = lowerName.includes('baidunetdiskdownload') || /\\baidunetdiskdownload(?:\\|$)/i.test(lowerPath)
       ? {
-          what: '百度网盘的本地下载目录，用来保存下载到电脑的文件，不是普通浏览器缓存。',
+          what: '百度网盘的本地下载目录，用来保存下载到电脑的文件，不是普通缓存。',
           result: '删除会移除已下载到本机的资料，先确认文件是否仍需要；不建议整夹删除。',
           evidence: '目录名称匹配百度网盘下载目录'
         }
@@ -63,10 +83,17 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
                 }
             : null
     if (folderSpecific) {
-      return createExplanation({ kind: 'application-folder', ...folderSpecific, evidence: [folderSpecific.evidence], confidence: 0.99 })
+      return createExplanation({ kind: 'application-folder', ...folderSpecific, source: 'narrow-folder-rule', evidence: [folderSpecific.evidence], confidence: 0.99 })
     }
     const folderPurpose = describeSoftwarePurpose({ name: resolvedName, location: targetPath })
-    if (folderPurpose.purposeConfidence >= 0.9) {
+    const fileLikeSuffix = knownFileExtensions.has(extension)
+    const stemPurpose = fileLikeSuffix
+      ? describeSoftwarePurpose({ name: winPath.basename(resolvedName, extension), location: winPath.dirname(targetPath) })
+      : folderPurpose
+    const purposeExistsWithoutSuffix = !fileLikeSuffix || (
+      stemPurpose.purposeConfidence >= 0.9 && stemPurpose.purposeCategory === folderPurpose.purposeCategory
+    )
+    if (folderPurpose.purposeConfidence >= 0.9 && purposeExistsWithoutSuffix) {
       const folderKind = folderPurpose.purposeCategory === 'game' ? '游戏安装目录' : '应用数据目录'
       return createExplanation({
         kind: 'application-folder',
@@ -128,7 +155,11 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
     })
   }
 
+  const shaderTokenInName = /shader.?cache|ushaderprecache|shaderprecache/i.test(lowerName)
   if (/shader.?cache|ushaderprecache|shaderprecache/i.test(lowerPath)) {
+    if (!isProvenRegenerable(extension) && !shaderTokenInName) {
+      return unprovenCacheExplanation(extension, ['所在目录包含 shader cache'])
+    }
     return createExplanation({
       kind: 'shader-cache',
       what: '游戏或图形程序生成的着色器缓存，用于减少画面编译等待。',
@@ -141,6 +172,7 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   const browserName = browserNameFor(lowerPath)
   const inBrowserDirectory = browserName !== '浏览器'
   if (inBrowserDirectory && /\\(gpu.?cache)(\\|$)/i.test(lowerPath)) {
+    if (!isProvenRegenerable(extension)) return unprovenCacheExplanation(extension, [`位于 ${browserName} GPUCache`])
     return createExplanation({
       kind: 'browser-gpu-cache',
       what: `${browserName} 的图形渲染缓存，用于加快网页图形内容显示。`,
@@ -151,6 +183,7 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   }
 
   if (inBrowserDirectory && /\\code cache(\\|$)/i.test(lowerPath)) {
+    if (!isProvenRegenerable(extension)) return unprovenCacheExplanation(extension, [`位于 ${browserName} Code Cache`])
     return createExplanation({
       kind: 'browser-code-cache',
       what: `${browserName} 保存的网页脚本编译缓存，用于加快网页运行。`,
@@ -161,6 +194,7 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   }
 
   if (inBrowserDirectory && (/\\cache(\\|$)/i.test(lowerPath) || /\\cache2(\\|$)/i.test(lowerPath))) {
+    if (!isProvenRegenerable(extension)) return unprovenCacheExplanation(extension, [`位于 ${browserName} 缓存目录`])
     return createExplanation({
       kind: 'browser-cache',
       what: `${browserName} 保存的网页临时缓存，用于加快网页再次打开。`,
@@ -171,6 +205,7 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   }
 
   if (/thumb(cache|nail)|thumbnail/i.test(lowerPath)) {
+    if (!isProvenRegenerable(extension)) return unprovenCacheExplanation(extension, ['名称或路径包含 thumb 或 thumbnail'])
     return createExplanation({
       kind: 'thumbnail-cache',
       what: '图片或视频的缩略图缓存，用于快速显示预览。',
@@ -223,6 +258,9 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   }
 
   if (/\\cache(d)?(\\|$)/i.test(lowerPath) || hasNameToken(/(^|[._ -])cache([._ -]|$)/i)) {
+    if (!isProvenRegenerable(extension)) {
+      return unprovenCacheExplanation(extension, ['名称或路径包含 cache'])
+    }
     return createExplanation({
       kind: 'application-cache',
       what: '软件缓存数据，用于减少重复加载或计算。',
@@ -283,6 +321,9 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
   }
 
   if (inTempDirectory) {
+    if (!isProvenRegenerable(extension)) {
+      return unprovenCacheExplanation(extension, ['位于 Temp 或 tmp 临时目录'])
+    }
     return createExplanation({
       kind: 'temporary-directory-item',
       what: '位于临时目录中的软件工作数据，具体来源无法仅凭名称确认。',

@@ -711,6 +711,7 @@ module.exports = {
   removeSoftwareOverlap,
   matchesFilePattern,
   ruleAllowsFile,
+  adjustRiskForExplanation,
   determineBaseRisk,
   collectCleanupEntries,
   loadRuleCandidatesFailClosed,

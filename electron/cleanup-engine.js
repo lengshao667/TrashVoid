@@ -127,6 +127,10 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     for (const entry of entries) {
       const childPath = path.join(item.path, entry.name)
       try {
+        if (!await validateCleanupTarget({ ...item, path: childPath })) {
+          failed += 1
+          continue
+        }
         const stat = await fsp.stat(childPath)
         await trashItem(childPath)
         count += 1

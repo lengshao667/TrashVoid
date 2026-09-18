@@ -214,7 +214,7 @@ const PURPOSE_RULES = [
   },
   {
     category: 'office', label: '办公软件', confidence: 0.98,
-    pattern: /microsoft office|office 家庭|\bwinword\b|microsoft word|microsoft excel|powerpoint|\bwps\b|libreoffice|openoffice|adobe acrobat|foxit|福昕/,
+    pattern: /microsoft office|office 家庭|\bwinword\b|microsoft word|microsoft excel|powerpoint|\bwps(?: office| writer| spreadsheets| presentation| exe)\b|kingsoft|wpsoffice|libreoffice|openoffice|adobe acrobat|foxit|福昕/,
     summary: (name) => `${name} 是用于文档、表格、演示文稿或 PDF 处理的办公软件。`
   },
   {

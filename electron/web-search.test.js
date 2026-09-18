@@ -44,3 +44,17 @@ test('Tavily and Brave requests follow their documented auth and response contra
   })
   assert.equal(brave.length, 1)
 })
+
+test('Search adapters forward cancellation to the active transport', async () => {
+  const controller = new AbortController()
+  const pending = searchWeb('tavily', 'search-key', 'ImHex file purpose', async (_url, options) => {
+    assert.equal(options.signal, controller.signal)
+    return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => {
+      const error = new Error('search replaced')
+      error.code = 'AI_REQUEST_REPLACED'
+      reject(error)
+    }, { once: true }))
+  }, controller.signal)
+  controller.abort()
+  await assert.rejects(pending, error => error.code === 'AI_REQUEST_REPLACED')
+})

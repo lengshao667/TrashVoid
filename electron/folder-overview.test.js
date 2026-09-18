@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 const { explainFile } = require('./file-explainer')
 const { publicFeatures } = require('./ai-features')
@@ -8,7 +9,7 @@ const { createFileInspector } = require('./file-inspector')
 const { createAiService } = require('./ai-explainer')
 const { readFolderOverview } = require('./folder-overview')
 async function fixture(t) {
-  const root = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'folder-qa-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-folder-qa-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   return root
 }

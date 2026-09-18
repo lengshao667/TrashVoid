@@ -7,7 +7,8 @@ const owners = [...software].sort((a, b) => b[0].length - a[0].length)
 const roles = [
   { kind: 'system-data', pattern: /^[a-z]:\\windows\\(winsxs|installer|system32|syswow64|servicing|assembly|prefetch)(\\|$)/i, what: 'Windows 系统组件或维护数据', result: advice['system-data'] },
   { kind: 'system-data', pattern: /\\(system volume information|\$recycle\.bin|windows defender\\quarantine)(\\|$)|^[a-z]:\\(pagefile\.sys|swapfile\.sys|hiberfil\.sys)$/i, what: '系统管理的数据', result: advice['system-data'] },
-  { kind: 'security-data', pattern: /\\(\.ssh|\.gnupg|\.aws|\.azure)(\\|$)|\\(id_rsa|id_ed25519|\.env(?:\.[^\\]+)?)$/i, what: '凭据、密钥或私密环境配置', result: advice['security-data'] },
+  { kind: 'security-data', pattern: /\\(\.ssh|\.gnupg|\.aws|\.azure|\.kube)(\\|$)|\\(id_rsa|id_ed25519|\.netrc|_netrc|\.git-credentials|\.env(?:\.[^\\]+)?)$/i, what: '凭据、密钥或私密环境配置', result: advice['security-data'] },
+  { kind: 'security-data', pattern: /\\[^\\]+\.(opvault|agilekeychain)(\\|$)/i, what: '密码库目录或其中的数据', result: advice['security-data'] },
   { kind: 'account-data', pattern: /\\(cookies|login data|local storage|indexeddb|session storage|sessions)(\\|$)/i, what: '账号、会话或网站本地数据', result: '建议保留，删除可能丢失登录状态或本地资料。' },
   { kind: 'account-data', pattern: /\\(service worker|webstorage|network\\cookies)(\\|$)/i, what: '网站离线功能或账号数据', result: '建议保留，删除可能影响登录、离线功能或本地资料。' },
   { kind: 'chat-data', pattern: /\\(wechat files|xwechat_files|tencent files|telegram desktop\\tdata)(\\|$)/i, what: '聊天软件的本地资料，可能包含聊天记录和附件', result: '不建议直接删除，请在聊天软件内查看和管理。' },
@@ -40,7 +41,8 @@ const namedRoles = new Map([
   ['makefile', ['development-source', '项目构建说明']],
   ['ntuser.dat', ['system-data', 'Windows 用户设置数据库']],
   ['usrclass.dat', ['system-data', 'Windows 用户文件关联和界面设置']],
-  ['desktop.ini', ['software-config', 'Windows 文件夹显示设置']]
+  ['desktop.ini', ['software-config', 'Windows 文件夹显示设置']],
+  ['wallet.dat', ['security-data', '加密钱包数据文件，删除可能永久失去其中的资产']]
 ])
 for (const [name, kind, what] of [
   ['containerfile', 'development-source', '容器镜像构建说明'],
@@ -120,11 +122,12 @@ function enrichExplanation(input, original) {
   if (context.role?.kind === 'database' && original.kind === 'thumbnail-cache' && /\\microsoft\\windows\\explorer\\thumbcache_[^\\]+\.db$/i.test(input?.path || '')) return original
   // A generic archive format must not hide a more precise update-cache rule.
   if (context.role?.kind === 'archive' && original.kind === 'windows-update-cache') return original
-  if (original.kind === 'application-folder') return original
+  if (original.kind === 'application-folder' && !context.role) return original
   if (context.role) {
     const ownerPrefix = context.owner && !context.role.what.toLowerCase().startsWith(context.owner.toLowerCase()) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
-    return { kind: context.role.kind, owner: context.owner, what: `${ownerPrefix}${context.role.what}。`,
-      result: context.role.result, source: 'context-rule', domain: context.role.domain, preserve: context.role.preserve === true,
+    const keepNarrowDownloadWording = original.source === 'narrow-folder-rule' && context.role.kind === 'personal-data'
+    return { kind: context.role.kind, owner: context.owner, what: keepNarrowDownloadWording ? original.what : `${ownerPrefix}${context.role.what}。`,
+      result: keepNarrowDownloadWording ? original.result : context.role.result, source: 'context-rule', domain: context.role.domain, preserve: context.role.preserve === true,
       confidence: context.role.confidence ?? (original.kind === context.role.kind ? Math.max(0.85, original.confidence || 0) : 0.85),
       evidence: [context.owner && `路径包含已知软件名称：${context.owner}`, context.evidence].filter(Boolean) }
   }

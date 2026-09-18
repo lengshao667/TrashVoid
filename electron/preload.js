@@ -62,7 +62,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   setSchedule: (config) => ipcRenderer.invoke('trashvoid:set-schedule', config),
   showItemInFolder: (targetPath) => ipcRenderer.invoke('trashvoid:show-item-in-folder', targetPath),
   openUninstallSettings: () => ipcRenderer.invoke('trashvoid:open-uninstall-settings'),
-  openApplicationByName: name => ipcRenderer.invoke('trashvoid:open-application-by-name', name),
+  openApplicationByName: (name, options = {}) => ipcRenderer.invoke('trashvoid:open-application-by-name', { name, ...options }),
   loadScanCache: () => ipcRenderer.invoke('trashvoid:load-scan-cache'),
   listCleanupExclusions: () => ipcRenderer.invoke('trashvoid:list-cleanup-exclusions'),
   addCleanupExclusion: (targetPath) => ipcRenderer.invoke('trashvoid:add-cleanup-exclusion', targetPath),

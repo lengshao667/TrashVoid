@@ -10,24 +10,23 @@ const busy = ref(false)
 const error = ref('')
 const searchTerm = ref('')
 let lastItemId
-let epoch = 0, queue = Promise.resolve()
-function analyze() {
+let epoch = 0
+async function analyze() {
   const token = ++epoch, id = props.item.id
   if (lastItemId !== id) { lastItemId = id; searchTerm.value = '' }
   const requestedTerm = searchTerm.value
   emit('answer', null); error.value = ''; busy.value = false
   if (props.disabled || !config.value.enabled || !config.value.autoExplain) return
   busy.value = true
-  // Wait for the prior request; never let an old file's reply appear under the new file.
-  queue = queue.catch(() => {}).then(async () => {
-    if (token !== epoch) return
-    try {
-      if (!api?.aiAutoExplain) throw new Error('桌面接口不可用，请更新后重试。')
-      const answer = await api.aiAutoExplain(id, { searchTerm: requestedTerm })
-      if (token === epoch) emit('answer', { id, text: answer.text })
-    } catch (e) { if (token === epoch) error.value = e.message || 'AI 暂未完成，本地说明仍可使用。' }
-    finally { if (token === epoch) busy.value = false }
-  })
+  try {
+    if (!api?.aiAutoExplain) throw new Error('桌面接口不可用，请更新后重试。')
+    const answer = await api.aiAutoExplain(id, { searchTerm: requestedTerm })
+    if (token === epoch) emit('answer', { id, text: answer.text })
+  } catch (e) {
+    if (token === epoch && !/请求已被新的请求替换/.test(e.message || '')) error.value = e.message || 'AI 暂未完成，本地说明仍可使用。'
+  } finally {
+    if (token === epoch) busy.value = false
+  }
 }
 async function refineSearch() {
   const id = props.item.id
@@ -41,6 +40,10 @@ async function refineSearch() {
     lastItemId = id; searchTerm.value = value.trim(); analyze()
   } catch (e) { if (e !== 'cancel' && e !== 'close') error.value = '未能开始查找，请重试。' }
 }
+function retry() {
+  if (/搜索词|关键词|相关网页/.test(error.value)) return refineSearch()
+  analyze()
+}
 watch([() => props.item.id, () => props.disabled, () => config.value.enabled, () => config.value.autoExplain], analyze)
 onBeforeUnmount(() => { epoch++ })
 </script>
@@ -48,7 +51,7 @@ onBeforeUnmount(() => { epoch++ })
   <div class="inline-ai">
     <AiExplanationSwitch @change="config = $event" />
     <p v-if="busy" class="inline-ai-status" role="status">正在解释…</p>
-    <p v-if="error" class="inline-ai-error" role="alert">{{ error }} <button type="button" :disabled="disabled" @click="analyze">重试</button></p>
+    <p v-if="error" class="inline-ai-error" role="alert">{{ error }} <button type="button" :disabled="disabled || busy" @click="retry">{{ /搜索词|关键词|相关网页/.test(error) ? '补充关键词' : '重试' }}</button></p>
     <button v-if="config.enabled && config.autoExplain && (item.roleKind === 'unknown' || /搜索词|关键词|相关网页/.test(error))" class="refine-search" :disabled="busy || disabled" @click="refineSearch">补充搜索词</button>
   </div>
 </template>

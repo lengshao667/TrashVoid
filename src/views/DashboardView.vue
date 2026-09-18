@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import TrashVoidMascot from '../components/HomeMascot.vue'
 import FileInspector from '../components/FileInspector.vue'
@@ -153,14 +153,44 @@ function formatBytes(bytes) {
   return `${value} B`
 }
 
+const cacheGuides = {
+  微信: {
+    title: '微信清理指引',
+    text: '请点击微信左下角的“三横线”菜单，打开“设置”，找到“文件管理”或“存储空间”里的缓存清理入口。',
+    caution: '这里只建议清理明确标记的缓存和临时文件，不要删除聊天记录、未备份的图片视频或 WeChat Files 文件。'
+  },
+  QQ: {
+    title: 'QQ 清理指引',
+    text: '请点击 QQ 左下角的主菜单（三横线），打开“设置”，找到“文件管理”或“存储空间”里的缓存清理入口。',
+    caution: '只清理缓存、临时文件和日志；不要勾选聊天记录，也不要删除自定义保存路径中的重要文件。'
+  }
+}
+
 async function openQuickCacheApp(name) {
   try {
-    const result = await window.trashVoidAPI?.openApplicationByName?.(name)
-    if (result?.status === 'opened') {
-      const pathText = name === '微信' ? '设置 → 存储空间管理' : '设置 → 文件管理或缓存清理'
-      await ElMessageBox.alert(`已打开${result.name || name}\n\n请在应用内进入${pathText}。`, `${result.name || name}已打开`, {
-        type: 'success', confirmButtonText: '知道了', closeOnClickModal: false
-      })
+    const result = await window.trashVoidAPI?.openApplicationByName?.(name, { open: false })
+    if (result?.status === 'ready') {
+      const guide = cacheGuides[name] || cacheGuides.微信
+      await ElMessageBox.alert(
+        h('div', { style: 'line-height: 1.7;' }, [
+          h('p', { style: 'margin: 0 0 12px;' }, `点击“知道了”后将打开${result.name || name}。`),
+          h('p', { style: 'margin: 0 0 12px;' }, guide.text),
+          h('p', { style: 'margin: 0; color: #d93025; font-weight: 600;' }, [
+            h('span', '注意：'),
+            h('span', { style: 'font-weight: 400;' }, guide.caution)
+          ])
+        ]),
+        guide.title,
+        {
+          type: 'success',
+          confirmButtonText: '知道了',
+          closeOnClickModal: false,
+          closeOnPressEscape: false,
+          showClose: false
+        }
+      )
+      const opened = await window.trashVoidAPI?.openApplicationByName?.(name, { open: true })
+      if (opened?.status !== 'opened') ElMessage.error(`无法打开${name}，请手动启动应用。`)
     } else {
       ElMessage.warning(`没有找到${name}，请先确认应用已经安装。`)
     }
@@ -357,10 +387,12 @@ watch(() => props.drive, () => {
 
       <div class="header-actions">
         <button class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'recycle')">回收站</button>
-        <button class="header-button" type="button" :disabled="busy" @click="openQuickCacheApp('微信')">微信清理</button>
-        <button class="header-button" type="button" :disabled="busy" @click="openQuickCacheApp('QQ')">QQ 清理</button>
+        <span class="quick-cache-actions" data-guide="cache">
+          <button class="header-button" type="button" :disabled="busy" @click="openQuickCacheApp('微信')">微信清理</button>
+          <button class="header-button" type="button" :disabled="busy" @click="openQuickCacheApp('QQ')">QQ 清理</button>
+        </span>
         <button data-guide="search" class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'search')">搜索应用 / 文件</button>
-        <label class="drive-picker">
+        <label class="drive-picker" data-guide="drive">
           <span>检查磁盘</span>
           <select :value="drive" :disabled="busy" @change="$emit('update:drive', $event.target.value)">
             <option v-for="item in drives" :key="item.letter" :value="item.letter">
@@ -546,6 +578,12 @@ watch(() => props.drive, () => {
 .header-actions,
 .drive-picker {
   display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.quick-cache-actions {
+  display: inline-flex;
   align-items: center;
   gap: 10px;
 }

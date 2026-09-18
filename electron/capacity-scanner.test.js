@@ -1,10 +1,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 const { scanCapacity } = require('./capacity-scanner')
 async function fixture(t) {
-  const root = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'capacity-test-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-capacity-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   return root
 }

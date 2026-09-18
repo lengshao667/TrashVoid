@@ -46,40 +46,52 @@ function normalizeResults(provider, data) {
   return [...new Map(results.map(row => [row.url, row])).values()].slice(0, MAX_RESULTS)
 }
 
-function requestJson(url, { method = 'GET', headers = {}, body } = {}) {
+function requestCancelledError() {
+  const error = new Error('搜索请求已被新的请求替换')
+  error.code = 'AI_REQUEST_REPLACED'
+  return error
+}
+
+function requestJson(url, { method = 'GET', headers = {}, body, signal } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(requestCancelledError())
     const request = https.request(url, { method, headers: { Accept: 'application/json', ...headers } }, response => {
       let raw = ''
       response.setEncoding('utf8')
       response.on('data', chunk => { raw += chunk; if (raw.length > 1024 * 1024) request.destroy(new Error('搜索结果过大')) })
-      response.on('error', () => reject(new Error('搜索响应中断')))
+      response.on('error', () => reject(signal?.aborted ? requestCancelledError() : new Error('搜索响应中断')))
       response.on('end', () => {
         if (response.statusCode < 200 || response.statusCode >= 300) return reject(new Error(`搜索服务失败（HTTP ${response.statusCode}）`))
         try { resolve(JSON.parse(raw)) } catch { reject(new Error('搜索服务返回格式无效')) }
       })
     })
+    const abort = () => request.destroy(requestCancelledError())
+    signal?.addEventListener('abort', abort, { once: true })
     const timer = setTimeout(() => request.destroy(new Error('搜索请求超时')), 20000)
-    request.on('close', () => clearTimeout(timer))
-    request.on('error', error => reject(error.message.includes('搜索') ? error : new Error('搜索网络请求失败')))
+    request.on('close', () => { clearTimeout(timer); signal?.removeEventListener('abort', abort) })
+    request.on('error', error => reject(error?.code === 'AI_REQUEST_REPLACED' || error.message.includes('搜索') ? error : new Error('搜索网络请求失败')))
     if (body) request.write(JSON.stringify(body))
     request.end()
   })
 }
 
-async function searchWeb(provider, key, query, transport = requestJson) {
+async function searchWeb(provider, key, query, transportOrSignal = requestJson, signal) {
+  const transport = typeof transportOrSignal === 'function' ? transportOrSignal : requestJson
+  const requestSignal = typeof transportOrSignal === 'function' ? signal : transportOrSignal
   if (!['tavily', 'brave'].includes(provider)) throw new Error('未选择外部搜索服务')
   if (!key) throw new Error(`请填写 ${provider === 'tavily' ? 'Tavily' : 'Brave Search'} 搜索 API Key`)
   if (typeof query !== 'string' || !query.trim() || query.length > MAX_QUERY) throw new Error('没有可用于联网查找的关键词')
   if (provider === 'tavily') {
     const data = await transport(new URL('https://api.tavily.com/search'), {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: { query, search_depth: 'basic', max_results: MAX_RESULTS, include_answer: false, include_raw_content: false }
+      body: { query, search_depth: 'basic', max_results: MAX_RESULTS, include_answer: false, include_raw_content: false },
+      signal: requestSignal
     })
     return normalizeResults(provider, data)
   }
   const url = new URL('https://api.search.brave.com/res/v1/web/search')
   url.searchParams.set('q', query); url.searchParams.set('count', String(MAX_RESULTS)); url.searchParams.set('safesearch', 'moderate')
-  const data = await transport(url, { headers: { 'X-Subscription-Token': key } })
+  const data = await transport(url, { headers: { 'X-Subscription-Token': key }, signal: requestSignal })
   return normalizeResults(provider, data)
 }
 

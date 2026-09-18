@@ -6,3 +6,4 @@ release-*/
 *.log
 .trashvoid-private/
 build/trashvoid.ico
+build/**-qa/

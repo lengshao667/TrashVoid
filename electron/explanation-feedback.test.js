@@ -1,10 +1,11 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 const { createFeedbackStore, csvCell } = require('./explanation-feedback')
 async function fixture(t) {
-  const directory = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'feedback-test-'))
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-feedback-'))
   t.after(() => fs.rm(directory, { recursive: true, force: true }))
   return { directory, store: createFeedbackStore(directory) }
 }

@@ -350,7 +350,7 @@ async function submit() {
         <ul>
           <li><el-icon><CircleCheck /></el-icon> 只清理规则明确的缓存、日志和临时文件</li>
           <li><el-icon><Lock /></el-icon> 不碰个人文件、聊天记录、登录状态和系统核心内容</li>
-          <li><el-icon><RefreshLeft /></el-icon> 全部进入回收站，误删时仍可恢复</li>
+          <li><el-icon><RefreshLeft /></el-icon> 清理项目会进入系统回收站，可在那里查看和尝试恢复</li>
         </ul>
         <button type="button" class="quick-detail-toggle" @click="quickDetails = !quickDetails">
           {{ quickDetails ? '收起清理明细' : `查看 ${safeItems.length} 项清理解释和位置` }}

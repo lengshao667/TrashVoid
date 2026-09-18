@@ -26,7 +26,8 @@ test('Extension-like folders are never explained as files', () => {
     for (const extension of extensions.split(' ')) {
       const target = `D:\\Personal\\archive.${extension}`
       assert.equal(contextFor(target, 'folder').extension, '')
-      assert.equal(explainFile({ path: target, type: 'folder' }).kind, 'unknown', extension)
+      const expectedKind = ['opvault', 'agilekeychain'].includes(extension) ? 'security-data' : 'unknown'
+      assert.equal(explainFile({ path: target, type: 'folder' }).kind, expectedKind, extension)
     }
   }
 })

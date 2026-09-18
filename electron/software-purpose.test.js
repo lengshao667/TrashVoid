@@ -21,6 +21,11 @@ test('Known software is described by purpose rather than discovery source', () =
   }
 })
 
+test('WPS product names are recognized without treating a .wps folder suffix as software', () => {
+  assert.equal(describeSoftwarePurpose({ name: 'WPS Office' }).purposeCategory, 'office')
+  assert.notEqual(describeSoftwarePurpose({ name: 'archive.wps' }).purposeCategory, 'office')
+})
+
 test('Recognized maintenance and development components get direct function explanations', () => {
   const examples = [
     ['Microsoft Update Health Tools', /Windows 更新维护组件/],
