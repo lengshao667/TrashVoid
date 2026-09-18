@@ -19,7 +19,7 @@ const {
 } = require('./advanced-tools')
 const { getScheduleStatus, getScheduleHistory, recordScheduleRun, saveSchedule } = require('./schedule-manager')
 const { listRunningProcessNames, listRunningServiceNames } = require('./cleanup-rule-engine')
-const { reviewCleanupCandidates, partitionCleanupCandidates } = require('./cleanup-semantic-guard')
+const { trashReviewedItems } = require('./cleanup-orchestrator')
 const {
   assessApplicationTransfer,
   executeTransfer,
@@ -269,37 +269,6 @@ const scanManifests = new Map()
         fallbackError.cause = primaryError
         throw fallbackError
       }
-    }
-  }
-
-  async function trashReviewedItems(items, onProgress, { allowCaution = false } = {}) {
-    const review = await reviewCleanupCandidates(items)
-    const { allowedItems, reviewResults } = partitionCleanupCandidates(items, review)
-    const result = await trashSafeItems(allowedItems, trashItem, progress => {
-      onProgress?.({ ...progress, total: items.length })
-    }, {
-      allowCaution,
-      runningProcessNames: await listRunningProcessNames(),
-      runningServiceNames: await listRunningServiceNames(allowedItems.flatMap(item => item.serviceNames || []))
-    })
-    for (let index = 0; index < reviewResults.length; index += 1) {
-      const row = reviewResults[index]
-      onProgress?.({
-        completed: result.results.length + index + 1,
-        total: items.length,
-        itemId: row.id,
-        name: row.name,
-        status: row.status,
-        count: 0,
-        bytes: 0
-      })
-    }
-    return {
-      count: result.count,
-      bytes: result.bytes,
-      failed: result.failed + reviewResults.length,
-      results: [...result.results, ...reviewResults],
-      status: reviewResults.length ? (result.count ? 'partial' : 'needs-review') : 'done'
     }
   }
 
@@ -687,7 +656,12 @@ ipcMain.handle('trashvoid:cleanup', async (event, { scanToken, itemIds, allowCau
       }
     }
     sendProgress({ completed: 0, total: items.length, name: '', status: 'running' })
-    const result = await trashReviewedItems(items, sendProgress, { allowCaution: allowCaution === true })
+    const result = await trashReviewedItems(items, {
+      trashSafeItems,
+      trashItem,
+      listRunningProcessNames,
+      listRunningServiceNames
+    }, { allowCaution: allowCaution === true, onProgress: sendProgress })
     await clearScanCache()
     return {
       count: Number(result.count) || 0,
@@ -765,7 +739,12 @@ app.whenReady().then(async () => {
         result.cleanupGroups.find((group) => group.key === 'safe')?.items || [],
         await listCleanupExclusions(app.getPath('userData'))
       ))
-      .then(async (items) => trashReviewedItems(items))
+      .then(async (items) => trashReviewedItems(items, {
+        trashSafeItems,
+        trashItem,
+        listRunningProcessNames,
+        listRunningServiceNames
+      }))
       .then(async (result) => {
         await recordScheduleRun(app.getPath('userData'), { ...result, drive: driveArg })
         return result
