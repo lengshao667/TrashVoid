@@ -46,7 +46,8 @@ function normalizeResults(provider, data) {
   return [...new Map(results.map(row => [row.url, row])).values()].slice(0, MAX_RESULTS)
 }
 
-function requestCancelledError() {
+function requestCancelledError(signal) {
+  if (['AI_REQUEST_TIMEOUT', 'AI_SETTINGS_CHANGED'].includes(signal?.reason?.code)) return signal.reason
   const error = new Error('搜索请求已被新的请求替换')
   error.code = 'AI_REQUEST_REPLACED'
   return error
@@ -54,18 +55,18 @@ function requestCancelledError() {
 
 function requestJson(url, { method = 'GET', headers = {}, body, signal } = {}) {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(requestCancelledError())
+    if (signal?.aborted) return reject(requestCancelledError(signal))
     const request = https.request(url, { method, headers: { Accept: 'application/json', ...headers } }, response => {
       let raw = ''
       response.setEncoding('utf8')
       response.on('data', chunk => { raw += chunk; if (raw.length > 1024 * 1024) request.destroy(new Error('搜索结果过大')) })
-      response.on('error', () => reject(signal?.aborted ? requestCancelledError() : new Error('搜索响应中断')))
+      response.on('error', () => reject(signal?.aborted ? requestCancelledError(signal) : new Error('搜索响应中断')))
       response.on('end', () => {
         if (response.statusCode < 200 || response.statusCode >= 300) return reject(new Error(`搜索服务失败（HTTP ${response.statusCode}）`))
         try { resolve(JSON.parse(raw)) } catch { reject(new Error('搜索服务返回格式无效')) }
       })
     })
-    const abort = () => request.destroy(requestCancelledError())
+    const abort = () => request.destroy(requestCancelledError(signal))
     signal?.addEventListener('abort', abort, { once: true })
     const timer = setTimeout(() => request.destroy(new Error('搜索请求超时')), 20000)
     request.on('close', () => { clearTimeout(timer); signal?.removeEventListener('abort', abort) })

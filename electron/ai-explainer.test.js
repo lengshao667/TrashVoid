@@ -95,10 +95,10 @@ test('AI keeps keys private, sends only public features, and reuses results', as
   await assert.rejects(service.analyze(target))
 })
 
-async function aiFixture(t, request, now) {
+async function aiFixture(t, request, now, options = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-fix-'))
   t.after(() => fs.rm(directory, { recursive: true, force: true }))
-  const service = createAiService({ directory, encryption: { isEncryptionAvailable: () => false }, request, now })
+  const service = createAiService({ directory, encryption: { isEncryptionAvailable: () => false }, request, now, ...options })
   const config = { enabled: true, provider: 'compatible', baseUrl: 'http://127.0.0.1:11434/v1', model: 'test-fixture', searchProvider: 'none' }
   await service.save(config)
   return { directory, service, config }
@@ -151,6 +151,18 @@ test('A newer automatic explanation cancels and replaces the active automatic re
   assert.equal(firstSignal.aborted, true)
   assert.equal(result.text, '回答 2')
   assert.equal(calls, 2)
+})
+
+test('Automatic explanation releases the busy state when the overall request times out', async t => {
+  let calls = 0
+  const { service } = await aiFixture(t, async (_config, _key, _body, _mode, signal) => {
+    calls++
+    if (calls === 1) return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    return { choices: [{ message: { content: '恢复成功' } }] }
+  }, undefined, { analysisTimeoutMs: 20 })
+  await service.setEnabled(true, (await service.settings()).consentScope)
+  await assert.rejects(service.analyzeAutomatic('C:\\slow.txt'), error => error.code === 'AI_REQUEST_TIMEOUT')
+  assert.equal((await service.analyzeAutomatic('C:\\next.txt')).text, '恢复成功')
 })
 
 test('The built-in AI HTTP request closes when its signal is aborted', async t => {

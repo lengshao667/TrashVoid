@@ -52,7 +52,7 @@ onBeforeUnmount(() => { epoch++ })
     <AiExplanationSwitch @change="config = $event" />
     <p v-if="busy" class="inline-ai-status" role="status">正在解释…</p>
     <p v-if="error" class="inline-ai-error" role="alert">{{ error }} <button type="button" :disabled="disabled || busy" @click="retry">{{ /搜索词|关键词|相关网页/.test(error) ? '补充关键词' : '重试' }}</button></p>
-    <template v-if="config.enabled && config.autoExplain && (item.roleKind === 'unknown' || /搜索词|关键词|相关网页/.test(error))">
+    <template v-if="config.enabled && config.autoExplain">
       <button class="refine-search" :disabled="busy || disabled" @click="refineSearch">补充搜索词</button>
       <span class="refine-search-hint">找不到时试试去掉后缀再搜</span>
     </template>
