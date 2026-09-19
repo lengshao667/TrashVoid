@@ -275,7 +275,9 @@ async function startQuickCleanup() {
       bytes: Number(result.bytes) || 0,
       count: Number(result.count) || 0,
       failed: Number(result.failed) || 0,
-      results: Array.isArray(result.results) ? result.results : []
+      results: Array.isArray(result.results) ? result.results : [],
+      restoreToken: result.restoreToken || null,
+      restoreCount: Number(result.restoreCount) || 0
     }
     emit('quick-cleanup-done', cleanupOutcome.value)
   } catch {

@@ -66,7 +66,8 @@ test('Cleanup reports which children were moved when a container is only partly 
     status: 'partial',
     count: 1,
     bytes: 5,
-    failed: 1
+    failed: 1,
+    trashedPaths: [path.join(tempRoot, 'movable.tmp')]
   })
 })
 

@@ -20,6 +20,8 @@ const freedBytes = ref(0)
 const eatenCount = ref(0)
 const failedCount = ref(0)
 const cleanupResults = ref([])
+const lastRestoreToken = ref(null)
+const lastRestoreCount = ref(0)
 const scanPartial = ref(false)
 const cleanupScanTruncations = ref([])
 const cleanupRuleAudit = ref(null)
@@ -112,12 +114,14 @@ function inspectPath(target) {
   view.value = 'dashboard'
 }
 
-function recordCleanupResult({ bytes, count, failed = 0, results = [] }) {
+function recordCleanupResult({ bytes, count, failed = 0, results = [], restoreToken = null, restoreCount = 0 }) {
   capacityResults.value = {}
   freedBytes.value = bytes
   eatenCount.value = count
   failedCount.value = failed
   cleanupResults.value = results
+  lastRestoreToken.value = restoreToken
+  lastRestoreCount.value = restoreCount
   scanReady.value = false
   scanToken.value = null
 }
@@ -210,9 +214,12 @@ function goHome() {
       :count="eatenCount"
       :failed="failedCount"
       :results="cleanupResults"
+      :restore-token="lastRestoreToken"
+      :restore-count="lastRestoreCount"
       @again="goHome"
       @advanced="openFeature('space')"
       @home="goHome"
+      @restore-finished="lastRestoreToken = null; lastRestoreCount = 0"
     />
     <AdvancedView
       v-else-if="view === 'advanced'"

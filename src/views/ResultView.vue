@@ -1,16 +1,20 @@
 <script setup>
-import { computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import TrashVoidMascot from '../components/TrashVoidMascot.vue'
 
 const props = defineProps({
   freedBytes: { type: Number, default: 0 },
   count: { type: Number, default: 0 },
   failed: { type: Number, default: 0 },
-  results: { type: Array, default: () => [] }
+  results: { type: Array, default: () => [] },
+  restoreToken: { type: String, default: null },
+  restoreCount: { type: Number, default: 0 }
 })
 
-const emit = defineEmits(['again', 'advanced', 'home'])
+const emit = defineEmits(['again', 'advanced', 'home', 'restore-finished'])
+const restoring = ref(false)
+const restoredCount = ref(0)
 
 const freedSize = computed(() => {
   const bytes = Math.max(0, Number(props.freedBytes) || 0)
@@ -72,6 +76,36 @@ async function openRecycleBin() {
     ElMessage.info('桌面版会直接打开系统回收站，浏览器预览中请手动打开。')
   }
 }
+
+async function restoreLastCleanup() {
+  if (restoring.value || !props.restoreToken || !window.trashVoidAPI?.restoreLastCleanup) return
+  try {
+    await ElMessageBox.confirm(
+      `将尝试把本次清理中已匹配的 ${props.restoreCount} 项还原到原位置。原位置已有同名内容时会安全跳过，不会覆盖。`,
+      '还原本次清理',
+      { type: 'warning', confirmButtonText: '还原到原位置', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  restoring.value = true
+  try {
+    const result = await window.trashVoidAPI.restoreLastCleanup(props.restoreToken)
+    if (result.status === 'expired') {
+      ElMessage.warning('本次还原记录已过期，请打开系统回收站查看。')
+      emit('restore-finished')
+      return
+    }
+    restoredCount.value += Number(result.count) || 0
+    if (result.failed) ElMessage.warning(`已还原 ${result.count} 项，另有 ${result.failed} 项因位置冲突、已被移动或状态变化而跳过。`)
+    else ElMessage.success(`已还原 ${result.count} 项到原位置。`)
+    if (!result.remaining) emit('restore-finished')
+  } catch {
+    ElMessage.error('还原没有完成，请打开系统回收站手动查看。')
+  } finally {
+    restoring.value = false
+  }
+}
 </script>
 
 <template>
@@ -86,6 +120,8 @@ async function openRecycleBin() {
       <h1 v-if="count">本次已放入回收站 {{ freedSize }}</h1>
       <h1 v-else>这次没有移动任何文件</h1>
       <p v-if="count" class="muted">{{ count }} 个项目已成功放入回收站，可打开系统回收站查看。</p>
+      <p v-if="restoreToken && restoreCount && !restoredCount" class="restore-note">其中 {{ restoreCount }} 项已建立本次还原记录，30 分钟内可以尝试还原到原位置。</p>
+      <p v-else-if="restoredCount" class="restore-note is-restored">已还原 {{ restoredCount }} 项到原位置。</p>
       <p v-else class="muted">TrashVoid 保留了无法安全处理的内容，请查看下面的具体原因。</p>
       <p v-if="failed" class="result-warning">另有 {{ failed }} 个文件或项目被跳过，电脑里的原文件仍然保留。</p>
 
@@ -103,6 +139,7 @@ async function openRecycleBin() {
         </div>
       </section>
       <div class="result-actions">
+        <el-button v-if="restoreToken && restoreCount" type="primary" size="large" :loading="restoring" @click="restoreLastCleanup">还原本次清理</el-button>
         <el-button size="large" @click="openRecycleBin">打开回收站</el-button>
         <el-button type="primary" size="large" @click="$emit('again')">再扫一轮</el-button>
         <el-button size="large" class="advanced-entry" @click="$emit('advanced')">查看空间分析</el-button>
@@ -135,6 +172,16 @@ async function openRecycleBin() {
 
 .result-warning {
   color: #f5c46b;
+}
+
+.restore-note {
+  margin: 10px 0 0;
+  color: #9a6614;
+  font-size: 13px;
+}
+
+.restore-note.is-restored {
+  color: #168166;
 }
 
 .result-details {

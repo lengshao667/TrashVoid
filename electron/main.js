@@ -14,6 +14,9 @@ const {
   findLeftovers,
   getRecycleBinSnapshot,
   deleteRecycleBinItems,
+  captureRecycleBinState,
+  findNewRecycleItems,
+  restoreRecycleBinItems,
   isRecycleManifestValid,
   listMemoryProcesses
 } = require('./advanced-tools')
@@ -139,6 +142,7 @@ const scanManifests = new Map()
   const duplicateManifests = new Map()
   const leftoverManifests = new Map()
   const recycleManifests = new Map()
+  const restoreManifests = new Map()
   const pendingRuleUpdates = new Map()
   const softwareManifests = new Map()
   const transferSources = new Map()
@@ -611,6 +615,18 @@ ipcMain.handle('trashvoid:open-recycle-bin', async () => {
     return false
   }
 })
+ipcMain.handle('trashvoid:restore-last-cleanup', async (event, token) => {
+  const manifest = restoreManifests.get(token)
+  if (!manifest || manifest.ownerId !== event.sender.id || manifest.expiresAt < Date.now()) {
+    restoreManifests.delete(token)
+    return { count: 0, failed: 0, results: [], status: 'expired' }
+  }
+  const result = await restoreRecycleBinItems(manifest.items)
+  const restoredIds = new Set(result.results.filter(item => ['restored', 'partial'].includes(item.status)).map(item => item.id))
+  manifest.items = manifest.items.filter(item => !restoredIds.has(item.id))
+  if (!manifest.items.length) restoreManifests.delete(token)
+  return { ...result, remaining: manifest.items.length }
+})
 ipcMain.handle('trashvoid:scan-drive', async (event, drive, scanId) => {
   const controller = new AbortController()
   if (scanId) activeScans.set(scanId, controller)
@@ -650,6 +666,8 @@ ipcMain.handle('trashvoid:cleanup', async (event, { scanToken, itemIds, allowCau
     await listCleanupExclusions(app.getPath('userData'))
   )
   try {
+    const cleanupStartedAt = Date.now()
+    const recycleBefore = await captureRecycleBinState().catch(() => null)
     const sendProgress = (progress) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('trashvoid:cleanup-progress', progress)
@@ -662,12 +680,29 @@ ipcMain.handle('trashvoid:cleanup', async (event, { scanToken, itemIds, allowCau
       listRunningProcessNames,
       listRunningServiceNames
     }, { allowCaution: allowCaution === true, onProgress: sendProgress })
+    let restoreToken = null
+    let restoreCount = 0
+    if (recycleBefore) {
+      const trashedPaths = result.results.flatMap(item => Array.isArray(item.trashedPaths) ? item.trashedPaths : [])
+      const restorableItems = await findNewRecycleItems(trashedPaths, recycleBefore, { deletedAfterMs: cleanupStartedAt }).catch(() => [])
+      if (restorableItems.length) {
+        restoreToken = randomUUID()
+        restoreCount = restorableItems.length
+        restoreManifests.set(restoreToken, {
+          ownerId: event.sender.id,
+          expiresAt: Date.now() + 30 * 60 * 1000,
+          items: restorableItems
+        })
+      }
+    }
     await clearScanCache()
     return {
       count: Number(result.count) || 0,
       bytes: Number(result.bytes) || 0,
       failed: Number(result.failed) || 0,
-      results: Array.isArray(result.results) ? result.results : [],
+      results: Array.isArray(result.results) ? result.results.map(({ trashedPaths, ...item }) => item) : [],
+      restoreToken,
+      restoreCount,
       status: typeof result.status === 'string' ? result.status : 'done'
     }
   } catch (error) {

@@ -15,7 +15,9 @@
     "rules:keygen": "node scripts/create-rule-signing-key.js",
     "rules:sign": "node scripts/sign-rule-package.js",
     "build:icon": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/generate-icon.ps1",
-    "dist": "pnpm build:icon && electron-builder"
+    "dist": "pnpm build:icon && electron-builder",
+    "dist:signed": "pnpm build:icon && electron-builder --config.win.signAndEditExecutable=true --config.forceCodeSigning=true",
+    "verify:signature": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-windows-signature.ps1"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

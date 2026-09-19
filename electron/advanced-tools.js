@@ -356,18 +356,22 @@ function parseRecycleMetadataBuffer(buffer) {
 
   const deletedAtMs = Number((deletedFileTime / 10000n) - WINDOWS_FILETIME_EPOCH_MS)
   if (!Number.isSafeInteger(deletedAtMs) || deletedAtMs <= 0 || deletedAtMs > Date.now() + 24 * 60 * 60 * 1000) return null
-  return { bytes: Number(originalBytes), deletedAtMs }
+  let originalPath = ''
+  if (version === 1n && buffer.length > 24) {
+    originalPath = buffer.subarray(24, Math.min(buffer.length, 24 + 520)).toString('utf16le').split('\0')[0]
+  } else if (version === 2n && buffer.length >= 28) {
+    const characterCount = buffer.readUInt32LE(24)
+    const end = 28 + characterCount * 2
+    if (characterCount < 1 || characterCount > 32768 || end > buffer.length) return null
+    originalPath = buffer.subarray(28, end).toString('utf16le').replace(/\0+$/g, '')
+  }
+  return { bytes: Number(originalBytes), deletedAtMs, originalPath }
 }
 
 async function readRecycleMetadata(metadataPath) {
-  const handle = await fsp.open(metadataPath, 'r')
-  try {
-    const buffer = Buffer.alloc(24)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    return bytesRead === buffer.length ? parseRecycleMetadataBuffer(buffer) : null
-  } finally {
-    await handle.close()
-  }
+  const stat = await fsp.stat(metadataPath)
+  if (!stat.isFile() || stat.size < 24 || stat.size > 64 * 1024) return null
+  return parseRecycleMetadataBuffer(await fsp.readFile(metadataPath))
 }
 
 async function listCurrentUserRecycleRoots() {
@@ -553,6 +557,143 @@ async function verifyNoRecycleLinks(payloadPath) {
     }
   }
   return true
+}
+
+function isSafeRecycleOriginalPath(originalPath, recycleRoot) {
+  if (typeof originalPath !== 'string' || !path.isAbsolute(originalPath) || /^\\\\/.test(originalPath)) return false
+  const originalRoot = path.parse(originalPath).root.toLowerCase()
+  const recycleDrive = path.parse(recycleRoot).root.toLowerCase()
+  if (!originalRoot || originalRoot !== recycleDrive) return false
+  const original = normalizeRecyclePath(originalPath)
+  const recycle = normalizeRecyclePath(recycleRoot)
+  return original !== recycle && !original.startsWith(`${recycle}\\`)
+}
+
+async function listPairedRecycleEntries(roots) {
+  const items = []
+  for (const recycleRoot of roots) {
+    let entries
+    try {
+      entries = await fsp.readdir(recycleRoot, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^\$I.+/i.test(entry.name)) continue
+      const metadataPath = path.join(recycleRoot, entry.name)
+      const payloadPath = path.join(recycleRoot, `$R${entry.name.slice(2)}`)
+      try {
+        const [metadata, payloadStat] = await Promise.all([
+          readRecycleMetadata(metadataPath),
+          fsp.lstat(payloadPath)
+        ])
+        if (!metadata?.originalPath || payloadStat.isSymbolicLink()) continue
+        items.push({
+          id: crypto.createHash('sha256').update(`${recycleRoot}\0${entry.name}\0${metadata.deletedAtMs}`).digest('hex').slice(0, 24),
+          recycleRoot: path.resolve(recycleRoot),
+          metadataPath,
+          payloadPath,
+          metadataName: entry.name,
+          originalPath: path.resolve(metadata.originalPath),
+          bytes: metadata.bytes,
+          deletedAtMs: metadata.deletedAtMs
+        })
+      } catch {
+        // The Recycle Bin can change while it is being inspected.
+      }
+    }
+  }
+  return items
+}
+
+async function captureRecycleBinState(roots) {
+  const allowedRoots = roots || await listCurrentUserRecycleRoots()
+  const entries = await listPairedRecycleEntries(allowedRoots)
+  return {
+    roots: allowedRoots,
+    metadataPaths: entries.map(item => normalizeRecyclePath(item.metadataPath))
+  }
+}
+
+async function findNewRecycleItems(originalPaths, beforeState, { deletedAfterMs = 0, nowMs = Date.now() } = {}) {
+  if (!beforeState?.roots?.length || !Array.isArray(originalPaths)) return []
+  const before = new Set(beforeState.metadataPaths || [])
+  const wanted = new Set(originalPaths.filter(value => typeof value === 'string' && path.isAbsolute(value)).map(normalizeRecyclePath))
+  const matches = new Map()
+  for (const item of await listPairedRecycleEntries(beforeState.roots)) {
+    const original = normalizeRecyclePath(item.originalPath)
+    if (before.has(normalizeRecyclePath(item.metadataPath)) || !wanted.has(original)) continue
+    if (item.deletedAtMs < deletedAfterMs - 5000 || item.deletedAtMs > nowMs + 5000) continue
+    if (!isSafeRecycleOriginalPath(item.originalPath, item.recycleRoot)) continue
+    const previous = matches.get(original)
+    if (!previous || previous.deletedAtMs < item.deletedAtMs) matches.set(original, item)
+  }
+  return [...matches.values()]
+}
+
+async function verifyRestoreParent(originalPath) {
+  let current = path.dirname(originalPath)
+  while (true) {
+    const stat = await fsp.lstat(current)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false
+    const parent = path.dirname(current)
+    if (parent === current) return true
+    current = parent
+  }
+}
+
+async function restoreRecycleBinItems(items, { allowedRoots } = {}) {
+  const roots = (allowedRoots || await listCurrentUserRecycleRoots()).map(normalizeRecyclePath)
+  const results = []
+  let count = 0
+  let bytes = 0
+  for (const item of Array.isArray(items) ? items : []) {
+    let status = 'error'
+    try {
+      const recycleRoot = normalizeRecyclePath(item.recycleRoot)
+      const metadataPath = path.resolve(item.metadataPath)
+      const payloadPath = path.resolve(item.payloadPath)
+      const metadataName = path.basename(metadataPath)
+      const expectedPayloadName = `$R${metadataName.slice(2)}`
+      const immediateChildren = normalizeRecyclePath(path.dirname(metadataPath)) === recycleRoot
+        && normalizeRecyclePath(path.dirname(payloadPath)) === recycleRoot
+      if (!roots.includes(recycleRoot) || !immediateChildren || !/^\$I.+/i.test(metadataName)
+        || path.basename(payloadPath) !== expectedPayloadName || !isSafeRecycleOriginalPath(item.originalPath, item.recycleRoot)) {
+        status = 'unsafe-path'
+      } else {
+        const [metadataStat, payloadStat, metadata] = await Promise.all([
+          fsp.lstat(metadataPath),
+          fsp.lstat(payloadPath),
+          readRecycleMetadata(metadataPath)
+        ])
+        const unchanged = metadata
+          && normalizeRecyclePath(metadata.originalPath) === normalizeRecyclePath(item.originalPath)
+          && metadata.deletedAtMs === item.deletedAtMs
+        if (!metadataStat.isFile() || metadataStat.isSymbolicLink() || payloadStat.isSymbolicLink() || !unchanged) {
+          status = 'changed'
+        } else if (await fsp.lstat(item.originalPath).then(() => true, error => error.code === 'ENOENT' ? false : Promise.reject(error))) {
+          status = 'conflict'
+        } else if (!await verifyRestoreParent(item.originalPath) || !await verifyNoRecycleLinks(payloadPath)) {
+          status = 'unsafe-path'
+        } else {
+          await fsp.rename(payloadPath, item.originalPath)
+          try {
+            await fsp.unlink(metadataPath)
+            status = 'restored'
+          } catch {
+            status = 'partial'
+          }
+          count += 1
+          bytes += Number(item.bytes) || 0
+        }
+      }
+    } catch (error) {
+      status = error?.code === 'ENOENT' ? 'missing' : 'error'
+    }
+    results.push({ id: item.id, originalPath: item.originalPath, status, bytes: ['restored', 'partial'].includes(status) ? item.bytes : 0 })
+  }
+  const failed = results.filter(item => !['restored', 'partial'].includes(item.status)).length
+  return { count, bytes, failed, results, status: failed ? 'partial' : 'done' }
 }
 
 async function deleteRecycleBinItems(items, {
@@ -946,6 +1087,9 @@ module.exports = {
   deleteRecycleBinItems,
   scanRecycleBinRoots,
   parseRecycleMetadataBuffer,
+  captureRecycleBinState,
+  findNewRecycleItems,
+  restoreRecycleBinItems,
   normalizeRecycleRetentionDays,
   isRecycleManifestValid,
   listMemoryProcesses,

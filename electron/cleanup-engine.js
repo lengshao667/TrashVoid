@@ -104,7 +104,8 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
           id: item.id,
           status: 'trashed',
           count: 1,
-          bytes: stat.isFile() ? stat.size : item.bytes || 0
+          bytes: stat.isFile() ? stat.size : item.bytes || 0,
+          trashedPaths: [item.path]
         })
       } catch {
         pushResult(item, { id: item.id, status: 'unreadable', count: 0, bytes: 0 })
@@ -123,6 +124,7 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     let count = 0
     let bytes = 0
     let failed = 0
+    const trashedPaths = []
 
     for (const entry of entries) {
       const childPath = path.join(item.path, entry.name)
@@ -135,6 +137,7 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
         await trashItem(childPath)
         count += 1
         bytes += stat.isFile() ? stat.size : 0
+        trashedPaths.push(childPath)
       } catch {
         failed += 1
       }
@@ -145,7 +148,8 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
       status: failed > 0 ? 'partial' : 'trashed',
       count,
       bytes,
-      failed
+      failed,
+      trashedPaths
     })
   }
 

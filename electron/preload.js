@@ -88,5 +88,6 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     ipcRenderer.on('trashvoid:cleanup-progress', listener)
     return () => ipcRenderer.removeListener('trashvoid:cleanup-progress', listener)
   },
-  openRecycleBin: () => ipcRenderer.invoke('trashvoid:open-recycle-bin')
+  openRecycleBin: () => ipcRenderer.invoke('trashvoid:open-recycle-bin'),
+  restoreLastCleanup: token => ipcRenderer.invoke('trashvoid:restore-last-cleanup', token)
 })

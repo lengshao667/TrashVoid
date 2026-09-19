@@ -260,7 +260,9 @@ async function submit() {
       bytes: result.bytes,
       count: result.count,
       failed: result.failed || 0,
-      results: Array.isArray(result.results) ? result.results : []
+      results: Array.isArray(result.results) ? result.results : [],
+      restoreToken: result.restoreToken || null,
+      restoreCount: Number(result.restoreCount) || 0
     })
   } catch {
     errorMessage.value = '清理没有完成，请检查回收站权限后再试。'
