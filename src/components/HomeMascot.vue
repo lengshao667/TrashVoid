@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import mascotImage from '../assets/trashvoid-mascot-pearl.jpg'
 import frogImage from '../assets/trashvoid-mascot-frog.png'
+import frogClosedImage from '../assets/trashvoid-mascot-frog-closed.png'
 import bagImage from '../assets/trashvoid-bag-state.jpg'
 
 const props = defineProps({ size: { type: Number, default: 220 }, state: { type: String, default: 'idle' }, swallowCount: { type: Number, default: 0 }, variant: { type: String, default: 'pearl' } })
@@ -9,11 +10,13 @@ const labels = { idle: '等待开始', scanning: '正在扫描文件', ready: '�
 const label = computed(() => labels[props.state] || labels.idle)
 const isFrog = computed(() => props.variant === 'frog')
 const characterImage = computed(() => isFrog.value ? frogImage : mascotImage)
+const blinkClosed = ref(false)
+const visibleCharacterImage = computed(() => isFrog.value && blinkClosed.value ? frogClosedImage : characterImage.value)
 const bagSrc = ref(bagImage)
 const meal = ref(null)
 const pending = ref(0)
 const reduced = ref(false)
-let timer, media, batchId = 0, mounted = false
+let timer, blinkTimer, blinkOpenTimer, media, batchId = 0, mounted = false
 const MEAL_MS = 1250
 
 function clearMeals() {
@@ -42,6 +45,19 @@ function pieceStyle(piece) {
     '--angle': `${piece.side * -18}deg`, '--delay': `${piece.delay}ms`
   }
 }
+function clearBlink() {
+  clearTimeout(blinkTimer); clearTimeout(blinkOpenTimer)
+  blinkTimer = null; blinkOpenTimer = null; blinkClosed.value = false
+}
+function scheduleBlink() {
+  clearTimeout(blinkTimer); clearTimeout(blinkOpenTimer)
+  blinkTimer = null; blinkOpenTimer = null
+  if (!mounted || reduced.value || !isFrog.value) { blinkClosed.value = false; return }
+  blinkTimer = setTimeout(() => {
+    blinkClosed.value = true
+    blinkOpenTimer = setTimeout(() => { blinkClosed.value = false; scheduleBlink() }, 135)
+  }, 3600 + Math.random() * 2200)
+}
 watch([() => props.state, () => props.swallowCount], ([state, count], old = []) => {
   const [previousState, previousCount = 0] = old
   if (!['cleaning', 'success'].includes(state)) { clearMeals(); return }
@@ -54,8 +70,9 @@ watch([() => props.state, () => props.swallowCount], ([state, count], old = []) 
     startMeal()
   }
 }, { immediate: true })
+watch([isFrog, () => reduced.value], scheduleBlink)
 
-function motionPreference(event) { reduced.value = event.matches; if (event.matches) clearMeals() }
+function motionPreference(event) { reduced.value = event.matches; if (event.matches) clearMeals(); scheduleBlink() }
 async function loadBag() {
   // Remove only white pixels connected to the image border, preserving the bag's
   // opaque white body. This is the same edge mask used by the existing mascot.
@@ -90,7 +107,7 @@ onMounted(() => {
   motionPreference(media); media.addEventListener('change', motionPreference)
   loadBag().catch(() => {})
 })
-onBeforeUnmount(() => { mounted = false; clearMeals(); media?.removeEventListener('change', motionPreference) })
+onBeforeUnmount(() => { mounted = false; clearMeals(); clearBlink(); media?.removeEventListener('change', motionPreference) })
 </script>
 
 <template>
@@ -99,12 +116,11 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); media?.removeEventListene
     <div class="mascot-ground" aria-hidden="true"></div>
     <div class="character-float">
       <div class="character-pose">
-        <img class="mascot-image" :src="characterImage" alt="" draggable="false" />
+        <img class="mascot-image" :src="visibleCharacterImage" alt="" draggable="false" />
         <svg v-if="!isFrog" class="eye-lids" viewBox="0 0 100 100" aria-hidden="true">
           <g transform="rotate(17 43 33)"><ellipse cx="43" cy="33" rx="4.7" ry="8.2" fill="#e8f5fc" /><path d="M39.6 33 Q43 35 46.5 33" fill="none" stroke="#062640" stroke-width="1.15" stroke-linecap="round" /></g>
           <g transform="rotate(14 61.7 36)"><ellipse cx="61.7" cy="36" rx="4.8" ry="8.4" fill="#e8f5fc" /><path d="M58.2 36 Q61.7 38 65.1 36" fill="none" stroke="#062640" stroke-width="1.15" stroke-linecap="round" /></g>
         </svg>
-
         <svg v-if="!isFrog && (state === 'cleaning' || meal)" class="suction-lines" viewBox="0 0 100 100" aria-hidden="true">
           <path d="M3 58 C16 46 28 46 44 58 M97 65 C82 76 67 76 56 62 M8 72 C24 72 33 61 45 60" />
         </svg>
