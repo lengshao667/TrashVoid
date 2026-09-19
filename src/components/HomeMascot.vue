@@ -1,11 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import mascotImage from '../assets/trashvoid-mascot-pearl.jpg'
+import frogImage from '../assets/trashvoid-mascot-frog.png'
 import bagImage from '../assets/trashvoid-bag-state.jpg'
 
-const props = defineProps({ size: { type: Number, default: 220 }, state: { type: String, default: 'idle' }, swallowCount: { type: Number, default: 0 } })
+const props = defineProps({ size: { type: Number, default: 220 }, state: { type: String, default: 'idle' }, swallowCount: { type: Number, default: 0 }, variant: { type: String, default: 'pearl' } })
 const labels = { idle: '等待开始', scanning: '正在扫描文件', ready: '扫描完成，等待清理', cleaning: '正在清理垃圾', success: '清理完成', protected: '文件已保留' }
 const label = computed(() => labels[props.state] || labels.idle)
+const isFrog = computed(() => props.variant === 'frog')
+const characterImage = computed(() => isFrog.value ? frogImage : mascotImage)
 const bagSrc = ref(bagImage)
 const meal = ref(null)
 const pending = ref(0)
@@ -91,21 +94,25 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); media?.removeEventListene
 </script>
 
 <template>
-  <div class="trashvoid-mascot home-mascot" :class="[`is-${state}`, { 'is-feeding': !!meal }]"
+  <div class="trashvoid-mascot home-mascot" :class="[`is-${state}`, { 'is-feeding': !!meal, 'is-frog': isFrog }]"
     :style="{ width: size + 'px', height: size + 'px', '--piece-size': size * 0.125 + 'px' }" role="img" :aria-label="label">
     <div class="mascot-ground" aria-hidden="true"></div>
     <div class="character-float">
       <div class="character-pose">
-        <img class="mascot-image" :src="mascotImage" alt="" draggable="false" />
-        <svg class="eye-lids" viewBox="0 0 100 100" aria-hidden="true">
+        <img class="mascot-image" :src="characterImage" alt="" draggable="false" />
+        <svg v-if="!isFrog" class="eye-lids" viewBox="0 0 100 100" aria-hidden="true">
           <g transform="rotate(17 43 33)"><ellipse cx="43" cy="33" rx="4.7" ry="8.2" fill="#e8f5fc" /><path d="M39.6 33 Q43 35 46.5 33" fill="none" stroke="#062640" stroke-width="1.15" stroke-linecap="round" /></g>
           <g transform="rotate(14 61.7 36)"><ellipse cx="61.7" cy="36" rx="4.8" ry="8.4" fill="#e8f5fc" /><path d="M58.2 36 Q61.7 38 65.1 36" fill="none" stroke="#062640" stroke-width="1.15" stroke-linecap="round" /></g>
         </svg>
 
-        <svg v-if="state === 'cleaning' || meal" class="suction-lines" viewBox="0 0 100 100" aria-hidden="true">
+        <svg v-if="!isFrog && (state === 'cleaning' || meal)" class="suction-lines" viewBox="0 0 100 100" aria-hidden="true">
           <path d="M3 58 C16 46 28 46 44 58 M97 65 C82 76 67 76 56 62 M8 72 C24 72 33 61 45 60" />
         </svg>
-        <img v-if="state === 'cleaning' || meal" class="portal-detail" :src="mascotImage" alt="" draggable="false" aria-hidden="true" />
+        <svg v-if="isFrog && (state === 'cleaning' || meal)" class="frog-lick" viewBox="0 0 100 100" aria-hidden="true">
+          <path d="M47 53 C56 56 63 61 69 66 C76 72 80 77 83 83" />
+          <path d="M48 54 C57 57 64 62 70 67 C76 73 80 78 82 82" />
+        </svg>
+        <img v-if="!isFrog && (state === 'cleaning' || meal)" class="portal-detail" :src="mascotImage" alt="" draggable="false" aria-hidden="true" />
         <div v-if="meal" :key="meal.id" class="meal" aria-hidden="true">
           <div v-for="piece in meal.pieces" :key="piece.id" class="debris-flight" :style="pieceStyle(piece)">
             <svg class="debris-icon" viewBox="0 0 40 40">
@@ -158,6 +165,11 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); media?.removeEventListene
 .is-feeding .eye-lids{animation:savor 1.25s linear both}
 .suction-lines{position:absolute;inset:0;width:100%;height:100%;z-index:4;fill:none;stroke:#38cdec;stroke-width:.7;stroke-linecap:round;stroke-dasharray:3 6;opacity:.28;animation:air-flow .65s linear infinite}
 .is-feeding .suction-lines{opacity:.65}
+.frog-lick{position:absolute;inset:0;width:100%;height:100%;z-index:4;overflow:visible;fill:none;stroke:#b5fff0;stroke-linecap:round;stroke-width:1.2;stroke-dasharray:12 25;filter:drop-shadow(0 0 3px #15d8b8);opacity:.8;animation:tongue-lick 1.25s ease-in-out both}
+.frog-lick path+path{stroke:#4de6c5;stroke-width:2.4;stroke-dasharray:none;opacity:.65}
+.is-frog .mascot-image{filter:drop-shadow(0 9px 12px #2aa88d33)}
+.is-frog.is-scanning .mascot-image{animation:frog-scan-look 2.8s ease-in-out infinite}
+.is-frog.is-cleaning .mascot-image,.is-frog.is-feeding .mascot-image{animation:frog-lick-body 1.25s ease-in-out infinite}
 .portal-detail{position:absolute;inset:7%;width:86%;height:86%;z-index:3;object-fit:contain;border-radius:42%;clip-path:ellipse(17% 14% at 50.5% 61%);transform-origin:50.5% 61%;animation:mouth-breathe 1.8s ease-in-out infinite}
 .is-feeding .portal-detail{animation:mouth-gulp 1.25s linear both}
 .meal{position:absolute;inset:0;z-index:5;overflow:hidden}
@@ -185,7 +197,10 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); media?.removeEventListene
 @keyframes mouth-gulp{0%{transform:rotate(-18deg) scale(1)}24%{transform:rotate(-24deg) scale(.84)}66%{transform:rotate(-5deg) scale(1.17)}83%{transform:rotate(-18deg) scale(.87)}100%{transform:rotate(-18deg) scale(1)}}
 @keyframes debris-in{0%{opacity:0;transform:translate(var(--sx),var(--sy)) rotate(var(--angle)) scale(.75)}10%{opacity:1;transform:translate(var(--sx),var(--sy)) rotate(var(--angle)) scale(1)}26%{opacity:1;transform:translate(var(--jx),var(--jy)) rotate(-12deg) scale(1.08)}48%{opacity:1;transform:translate(var(--mx),var(--my)) rotate(50deg) scale(.97)}72%{opacity:1;transform:translate(var(--nx),var(--ny)) rotate(165deg) scale(.8,1.04)}91%{opacity:1;transform:translate(0,0) rotate(265deg) scale(.13,.28)}100%{opacity:0;transform:translate(0,0) rotate(300deg) scale(0)}}
 @keyframes gulp-ripple{0%,67%{opacity:0;transform:translate(-50%,-50%) rotate(-18deg) scale(.4)}76%{opacity:.95}100%{opacity:0;transform:translate(-50%,-50%) rotate(-18deg) scale(2.25)}}
+@keyframes tongue-lick{0%{opacity:0;stroke-dashoffset:34;transform:translate(-2px,1px) scale(.92)}24%{opacity:.25}58%{opacity:.95;stroke-dashoffset:0;transform:translate(1px,-1px) scale(1.03)}82%{opacity:.45}100%{opacity:0;stroke-dashoffset:-30;transform:translate(-1px,1px) scale(.96)}}
+@keyframes frog-lick-body{0%,100%{transform:translateY(0) rotate(0deg) scale(1)}24%{transform:translateY(2px) rotate(-1deg) scale(1.015,.99)}55%{transform:translateY(-2px) rotate(1deg) scale(.99,1.015)}78%{transform:translateY(1px) rotate(0deg) scale(1.01,.995)}}
+@keyframes frog-scan-look{0%,100%{transform:translate(0,0) rotate(0)}24%,36%{transform:translate(-3px,-2px) rotate(-1deg)}64%,76%{transform:translate(3px,-1px) rotate(1deg)}}
 @keyframes happy-bounce{0%{transform:scale(1)}25%{transform:translateY(-9px) scale(.98,1.04)}52%{transform:translateY(2px) scale(1.04,.97)}78%{transform:translateY(-3px)}100%{transform:scale(1)}}
 @keyframes complete-pop{0%{opacity:0;transform:scale(.3) rotate(-15deg)}25%,65%{opacity:1;transform:scale(1) rotate(0)}100%{opacity:0;transform:translateY(-9px) scale(.85)}}
-@media(prefers-reduced-motion:reduce){.home-mascot *{animation:none!important;transition:none!important}.eye-lids,.meal,.suction-lines{display:none}.completion-mark{opacity:1}}
+@media(prefers-reduced-motion:reduce){.home-mascot *{animation:none!important;transition:none!important}.eye-lids,.meal,.suction-lines,.frog-lick{display:none}.completion-mark{opacity:1}}
 </style>

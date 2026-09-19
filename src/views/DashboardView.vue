@@ -42,6 +42,7 @@ const cleaning = ref(false)
 const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
 const cleanupOutcome = ref(null)
 const swallowedCount = ref(0)
+const mascotVariant = ref('pearl')
 const animationCounter = createCleanupAnimationCounter()
 let previewTimer = null
 let stopScanProgress = null
@@ -151,6 +152,11 @@ function formatBytes(bytes) {
   if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
   if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
   return `${value} B`
+}
+
+function toggleMascot() {
+  mascotVariant.value = mascotVariant.value === 'frog' ? 'pearl' : 'frog'
+  try { localStorage.setItem('trashvoid-mascot-v1', mascotVariant.value) } catch {}
 }
 
 const cacheGuides = {
@@ -348,6 +354,9 @@ function cancelScan() {
 }
 
 onMounted(() => {
+  try {
+    if (localStorage.getItem('trashvoid-mascot-v1') === 'frog') mascotVariant.value = 'frog'
+  } catch {}
   stopScanProgress = window.trashVoidAPI?.onScanProgress?.((scanProgress) => {
     if (!scanning.value || scanProgress?.scanId !== activeScanId.value) return
     progress.value = Math.max(progress.value, Number(scanProgress.progress) || 0)
@@ -419,8 +428,11 @@ watch(() => props.drive, () => {
     <section class="dashboard-content">
       <article class="clean-stage" :aria-busy="busy">
         <div class="mascot-stage">
-          <TrashVoidMascot :size="220" :state="mascotState" :swallow-count="swallowedCount" />
+          <TrashVoidMascot :size="220" :state="mascotState" :swallow-count="swallowedCount" :variant="mascotVariant" />
           <div v-if="scanning" class="scan-ring" :style="{ '--scan-progress': `${progress * 3.6}deg` }"></div>
+          <button class="mascot-swap" type="button" :disabled="busy" @click="toggleMascot">
+            {{ mascotVariant === 'frog' ? '换回原小人' : '换成青蛙' }}
+          </button>
         </div>
 
         <div class="clean-copy" aria-live="polite">
@@ -655,6 +667,30 @@ watch(() => props.drive, () => {
   max-width: 100%;
   height: 250px;
   margin-top: -8px;
+}
+
+.mascot-swap {
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  padding: 5px 9px;
+  border: 1px solid #cbe1ec;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #287b86;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mascot-swap:hover:not(:disabled) {
+  border-color: #58cbb9;
+  color: #126d69;
+}
+
+.mascot-swap:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .scan-ring {
