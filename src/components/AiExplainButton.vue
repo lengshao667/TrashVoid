@@ -1,7 +1,7 @@
 <script setup>
 import { h, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-const props = defineProps({ path: { type: String, default: '' } })
+const props = defineProps({ path: { type: String, default: '' }, label: { type: String, default: 'AI 进一步识别' } })
 const busy = ref(false)
 const api = window.trashVoidAPI
 async function explain() {
@@ -28,5 +28,5 @@ async function explain() {
 }
 </script>
 <template>
-  <el-button size="small" :loading="busy" @click="explain">AI 进一步识别</el-button>
+  <el-button size="small" :loading="busy" @click="explain">{{ label }}</el-button>
 </template>
