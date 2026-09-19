@@ -10,6 +10,7 @@ const { describeSoftwarePurpose } = require('./software-purpose')
 const execFileAsync = promisify(execFile)
 const MAX_PORTABLE_EXECUTABLES = 300
 const MAX_DOWNLOAD_DEPTH = 2
+const MAX_APP_MEASURE_MS = 800
 const SKIPPED_DIRECTORY_NAMES = new Set([
   'node_modules',
   'resources',
@@ -226,6 +227,7 @@ async function buildShortcutSoftware(drive, measureDirectories = true) {
   const shortcuts = await listShortcutEntries()
   const software = []
   const directoryMeasurements = new Map()
+  const measuredItems = []
 
   for (const shortcut of shortcuts) {
     const targetPath = String(shortcut.targetPath || '')
@@ -242,23 +244,22 @@ async function buildShortcutSoftware(drive, measureDirectories = true) {
 
     let bytes = null
     let sizePath = ''
-    let sizeFileCount = null
-    let sizePartial = false
-    let sizeScope = ''
+  let sizeFileCount = null
+  let sizePartial = false
+  let sizeScope = ''
+    let measurementKey = ''
     const launcherGame = targetExists ? launcherGameLocation(shortcut, targetPath) : null
     const effectiveExecutablePath = launcherGame?.executablePath || targetPath
     if (targetExists) sizePath = launcherGame?.root || softwareDirectoryForShortcut(targetPath)
     if (targetExists && measureDirectories && shortcut.source !== 'start-menu' && sizePath) {
       try {
         sizePath = launcherGame?.root || softwareDirectoryForShortcut(targetPath)
-        const measurementKey = normalizeTarget(sizePath)
+        measurementKey = normalizeTarget(sizePath)
         if (!directoryMeasurements.has(measurementKey)) {
-          directoryMeasurements.set(measurementKey, await measureSoftwareDirectory(sizePath))
+          directoryMeasurements.set(measurementKey, measureSoftwareDirectory(sizePath, {
+            deadline: Date.now() + MAX_APP_MEASURE_MS
+          }).catch(() => null))
         }
-        const measurement = directoryMeasurements.get(measurementKey)
-        bytes = measurement.bytes
-        sizeFileCount = measurement.fileCount
-        sizePartial = measurement.partial
       } catch {
         continue
       }
@@ -286,7 +287,7 @@ async function buildShortcutSoftware(drive, measureDirectories = true) {
       executablePath: effectiveExecutablePath,
       location
     })
-    software.push({
+    const entry = {
       id: softwareId(shortcut.source || 'desktop-shortcut', isExecutableShortcut ? `${targetPath}|${launchArguments}` : (launchTarget || shortcut.shortcutPath)),
       name: displayName,
       path: location,
@@ -315,7 +316,21 @@ async function buildShortcutSoftware(drive, measureDirectories = true) {
       result: '需要移除时优先使用系统卸载设置，不要直接删除程序目录。',
       plainSummary: purpose.purposeSummary,
       uninstallAvailable: true
-    })
+    }
+    software.push(entry)
+    if (measurementKey) measuredItems.push({ entry, key: measurementKey })
+  }
+
+  if (measuredItems.length) {
+    const resolvedMeasurements = new Map(await Promise.all([...directoryMeasurements].map(async ([key, measurement]) => [key, await measurement])))
+    for (const { entry, key } of measuredItems) {
+      const measurement = resolvedMeasurements.get(key)
+      if (!measurement) { entry.sizePartial = true; continue }
+      entry.bytes = measurement.bytes
+      entry.sizeGb = toGb(measurement.bytes)
+      entry.sizeFileCount = measurement.fileCount
+      entry.sizePartial = measurement.partial
+    }
   }
 
   return software
