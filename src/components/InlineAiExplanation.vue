@@ -52,9 +52,12 @@ onBeforeUnmount(() => { epoch++ })
     <AiExplanationSwitch @change="config = $event" />
     <p v-if="busy" class="inline-ai-status" role="status">正在解释…</p>
     <p v-if="error" class="inline-ai-error" role="alert">{{ error }} <button type="button" :disabled="disabled || busy" @click="retry">{{ /搜索词|关键词|相关网页/.test(error) ? '补充关键词' : '重试' }}</button></p>
-    <button v-if="config.enabled && config.autoExplain && (item.roleKind === 'unknown' || /搜索词|关键词|相关网页/.test(error))" class="refine-search" :disabled="busy || disabled" @click="refineSearch">补充搜索词</button>
+    <template v-if="config.enabled && config.autoExplain && (item.roleKind === 'unknown' || /搜索词|关键词|相关网页/.test(error))">
+      <button class="refine-search" :disabled="busy || disabled" @click="refineSearch">补充搜索词</button>
+      <span class="refine-search-hint">找不到时试试去掉后缀再搜</span>
+    </template>
   </div>
 </template>
 <style scoped>
-.inline-ai{margin-top:14px;padding-top:12px;border-top:1px solid #e6edf5;display:flex;align-items:center;flex-wrap:wrap;gap:12px}.inline-ai-status{font-size:12px;color:#63758b;margin:0}.inline-ai-error{width:100%;font-size:12px;color:#b93349;overflow-wrap:anywhere}.inline-ai button{border:0;background:none;color:#176e9e;font:inherit;font-size:12px;cursor:pointer}.inline-ai button:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}
+.inline-ai{margin-top:14px;padding-top:12px;border-top:1px solid #e6edf5;display:flex;align-items:center;flex-wrap:wrap;gap:12px}.inline-ai-status{font-size:12px;color:#63758b;margin:0}.inline-ai-error{width:100%;font-size:12px;color:#b93349;overflow-wrap:anywhere}.inline-ai button{border:0;background:none;color:#176e9e;font:inherit;font-size:12px;cursor:pointer}.inline-ai button:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}.refine-search-hint{font-size:12px;color:#8190a2}
 </style>
