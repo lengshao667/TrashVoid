@@ -113,7 +113,7 @@ async function uninstallAdvice(item) {
         </header>
         <article v-for="item in group.items" :key="item.id" class="space-row advice-row">
           <div class="space-description">
-            <div class="space-item-title"><strong>{{ item.name }}</strong><span>{{ item.subtype === 'installer' ? '安装包' : item.itemType === 'app' ? '应用' : item.subtype === 'system' ? '系统内容' : '大文件' }}</span></div>
+            <div class="space-item-title"><strong>{{ item.name }}</strong><span>{{ item.subtype === 'installer' ? '安装包' : item.subtype === 'installer-review' ? '安装包待确认' : item.itemType === 'app' ? '应用' : item.subtype === 'system' ? '系统内容' : '大文件' }}</span></div>
             <p>{{ item.summary }}</p>
             <p class="advice-impact">{{ item.impact }}</p>
             <small :title="item.path">{{ item.path }}</small>

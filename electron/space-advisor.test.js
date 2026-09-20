@@ -10,12 +10,12 @@ const {
 } = require('./space-advisor')
 
 const MB = 1024 ** 2
-const candidate = (target, bytes = 500 * MB) => ({
+const candidate = (target, bytes = 500 * MB, mtimeMs = 1000) => ({
   id: target,
   name: path.win32.basename(target),
   path: target,
   bytes,
-  mtimeMs: 1000,
+  mtimeMs,
   extension: path.win32.extname(target).toLowerCase()
 })
 
@@ -55,6 +55,25 @@ test('Advice collector retains installers below the large-file threshold and onl
   assert.equal(rows.some(item => item.name === 'small-setup.exe'), true)
   assert.equal(rows.some(item => item.name === 'two.bin'), true)
   assert.equal(rows.some(item => item.name === 'one.bin'), false)
+})
+
+test('Priority cleanup requires an old installer in a user download location', () => {
+  const now = 30 * 24 * 60 * 60 * 1000
+  const advice = buildSpaceAdvice({
+    drive: 'C:',
+    now,
+    candidates: [
+      candidate('C:\\Users\\u\\Downloads\\old-setup.exe', 80 * MB, now - 10 * 24 * 60 * 60 * 1000),
+      candidate('C:\\Users\\u\\Downloads\\new-setup.exe', 80 * MB, now - 24 * 60 * 60 * 1000),
+      candidate('C:\\Users\\u\\AppData\\Local\\Vendor\\update.exe', 80 * MB, now - 20 * 24 * 60 * 60 * 1000),
+      candidate('C:\\Installers\\Tool.msi', 80 * MB, now - 20 * 24 * 60 * 60 * 1000)
+    ]
+  })
+  const priority = advice.groups.find(group => group.key === 'priority').items
+  const confirm = advice.groups.find(group => group.key === 'confirm').items
+  assert.deepEqual(priority.map(item => item.name), ['old-setup.exe'])
+  assert.deepEqual(new Set(confirm.map(item => item.name)), new Set(['new-setup.exe', 'update.exe', 'Tool.msi']))
+  assert.equal(confirm.every(item => item.action === 'trash-after-confirm'), true)
 })
 
 test('Advice deletion rechecks file identity before allowing the Recycle Bin action', async t => {

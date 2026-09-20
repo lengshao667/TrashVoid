@@ -5,6 +5,7 @@ const { explainFile } = require('./file-explainer')
 
 const MB = 1024 ** 2
 const LARGE_FILE_MIN_BYTES = 200 * MB
+const PRIORITY_INSTALLER_MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const STRONG_INSTALLER_EXTENSIONS = new Set(['.msi', '.msix', '.msixbundle', '.appx', '.appxbundle'])
 const CACHE_KINDS = new Set([
   'browser-cache', 'shader-cache', 'thumbnail-cache', 'temporary-file',
@@ -53,6 +54,23 @@ function looksLikeInstaller(target) {
   const name = path.basename(target, extension)
   return /(^|[\s._-])(setup|install(?:er)?|update(?:r)?|upgrade|patch|bootstrap|redist)([\s._-]|$)/i.test(name) ||
     /(安装包|安装程序|更新程序|升级程序|补丁)/u.test(name)
+}
+
+function isUserDownloadLocation(target) {
+  const value = normalized(target)
+  return /^[a-z]:\\downloads?\\/i.test(value) ||
+    /\\users\\[^\\]+\\(downloads?|desktop)(\\|$)/i.test(value) ||
+    /\\(下载|桌面)(\\|$)/u.test(value)
+}
+
+function isManagedPackageLocation(target) {
+  return /\\(appdata|programdata|windowsapps|package cache|packages|installer|temp|tmp)(\\|$)/i.test(normalized(target))
+}
+
+function isPriorityInstaller(candidate, now) {
+  if (!looksLikeInstaller(candidate.path)) return false
+  if (!isUserDownloadLocation(candidate.path) || isManagedPackageLocation(candidate.path)) return false
+  return candidate.mtimeMs > 0 && now - candidate.mtimeMs >= PRIORITY_INSTALLER_MIN_AGE_MS
 }
 
 function candidateId(target) {
@@ -108,7 +126,7 @@ function publicItem(item) {
   return visible
 }
 
-function buildSpaceAdvice({ candidates = [], apps = [], drive = '' } = {}) {
+function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.now() } = {}) {
   const wantedDrive = String(drive || '').slice(0, 2).toLowerCase()
   const driveApps = apps.filter(app => {
     const location = app.location || app.executablePath || app.path || app.shortcutPath || ''
@@ -133,12 +151,21 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '' } = {}) {
       })
       continue
     }
-    if (looksLikeInstaller(candidate.path)) {
+    if (isPriorityInstaller(candidate, now)) {
       priority.push({
         ...candidate, group: 'priority', itemType: 'file', subtype: 'installer',
         summary: '这是应用安装或更新文件，删除后通常不影响已经安装的应用。',
         impact: '以后需要重新安装或离线修复时，需要重新下载。',
         action: 'trash', canTrash: true
+      })
+      continue
+    }
+    if (looksLikeInstaller(candidate.path)) {
+      largeFiles.push({
+        ...candidate, group: 'confirm', itemType: 'file', subtype: 'installer-review',
+        summary: '这是安装或更新文件，但位置、时间或应用归属不足以确认可以优先清理。',
+        impact: '确认相关安装、修复或更新已经完成，并且以后不需要离线重装时再删除。',
+        action: 'trash-after-confirm', canTrash: true
       })
       continue
     }
