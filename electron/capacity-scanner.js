@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { explainFile } = require('./file-explainer')
+const { createAdviceCollector } = require('./space-advisor')
 
 async function scanCapacity(root, { signal, onProgress = () => {}, concurrency = 8 } = {}) {
   if (!path.isAbsolute(root)) throw new Error('请选择有效磁盘')
@@ -11,6 +12,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   const roots = new Map()
   const hardlinks = new Set()
   const issues = []
+  const adviceCollector = createAdviceCollector()
   const queue = [root]
   const active = new Set()
   let bytes = 0, files = 0, directories = 0, unreadable = 0, linksSkipped = 0, duplicateLinks = 0
@@ -67,6 +69,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
           if (identity && hardlinks.has(identity)) { duplicateLinks++; continue }
           if (identity) hardlinks.add(identity)
           bytes += size
+          adviceCollector.record(target, { size, mtimeMs: Number(stat.mtimeMs) })
           for (const row of rows) row.bytes += size
         } catch (error) { issue(target, error.code || 'unreadable') }
         progress()
@@ -92,7 +95,8 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     root, bytes, files, directories, unreadable, linksSkipped, duplicateLinks, issues,
     roots: serialize(roots), cancelled: signal?.aborted === true,
     partial: Boolean(signal?.aborted || unreadable), scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
-    measurement: 'logical-file-bytes-hardlinks-deduplicated'
+    measurement: 'logical-file-bytes-hardlinks-deduplicated',
+    adviceCandidates: adviceCollector.values()
   }
 }
 

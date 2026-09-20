@@ -57,3 +57,16 @@ test('Stopping a capacity scan reports cancellation instead of claiming completi
   assert.equal(result.partial, true)
   assert.equal((await fs.stat(path.join(root, 'one.bin'))).size, 2)
 })
+
+test('Capacity scan collects bounded installer and large-file candidates during the same traversal', async t => {
+  const root = await fixture(t)
+  await fs.writeFile(path.join(root, 'Tool-setup.exe'), Buffer.alloc(11))
+  const large = await fs.open(path.join(root, 'large.bin'), 'w')
+  await large.truncate(201 * 1024 * 1024)
+  await large.close()
+  await fs.writeFile(path.join(root, 'small.txt'), Buffer.alloc(3))
+  const result = await scanCapacity(root)
+  assert.equal(result.adviceCandidates.some(item => item.name === 'Tool-setup.exe'), true)
+  assert.equal(result.adviceCandidates.some(item => item.name === 'large.bin'), true)
+  assert.equal(result.adviceCandidates.some(item => item.name === 'small.txt'), false)
+})

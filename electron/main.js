@@ -49,7 +49,9 @@ const {
 
 const activeScans = new Map()
 const { scanCapacity } = require('./capacity-scanner')
+const { buildSpaceAdvice, publicSpaceAdvice, validateAdviceDeletion } = require('./space-advisor')
 const capacityScans = new Map()
+const spaceAdviceManifests = new Map()
 ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
   const disk = listDrives().find(item => item.letter === drive)
   if (!disk) throw new Error('没有找到这个磁盘')
@@ -63,7 +65,25 @@ ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
       }
     })
     const currentDisk = listDrives().find(item => item.letter === drive) || disk
-    return { ...result, drive: currentDisk, usedSpaceDifference: currentDisk.usedBytes - result.bytes }
+    const apps = await listInstalledApps({ measureDirectories: false })
+    const advice = buildSpaceAdvice({ candidates: result.adviceCandidates, apps, drive })
+    for (const [token, manifest] of spaceAdviceManifests) {
+      if (manifest.ownerId === event.sender.id || manifest.expiresAt < Date.now()) spaceAdviceManifests.delete(token)
+    }
+    const adviceToken = randomUUID()
+    spaceAdviceManifests.set(adviceToken, {
+      ownerId: event.sender.id,
+      expiresAt: Date.now() + 30 * 60 * 1000,
+      items: advice.items
+    })
+    const { adviceCandidates, ...publicResult } = result
+    return {
+      ...publicResult,
+      drive: currentDisk,
+      usedSpaceDifference: currentDisk.usedBytes - result.bytes,
+      adviceToken,
+      advice: publicSpaceAdvice(advice)
+    }
   } finally {
     if (capacityScans.get(event.sender.id) === session) capacityScans.delete(event.sender.id)
   }
@@ -71,6 +91,18 @@ ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
 ipcMain.handle('trashvoid:cancel-capacity', (event, scanId) => {
   const session = capacityScans.get(event.sender.id)
   if (session?.scanId === scanId) session.controller.abort()
+})
+ipcMain.handle('trashvoid:trash-space-advice', async (event, { token, itemId }) => {
+  const manifest = spaceAdviceManifests.get(token)
+  if (!manifest || manifest.ownerId !== event.sender.id || manifest.expiresAt < Date.now()) {
+    throw new Error('清除建议已经过期，请重新完整统计')
+  }
+  const item = manifest.items.find(candidate => candidate.id === itemId)
+  const target = await validateAdviceDeletion(item)
+  await trashItem(target)
+  manifest.items = manifest.items.filter(candidate => candidate.id !== itemId)
+  await clearScanCache()
+  return { success: true, itemId, bytes: item.bytes }
 })
 const { createAiService } = require('./ai-explainer')
 let aiService

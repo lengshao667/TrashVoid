@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import AiExplainButton from '../components/AiExplainButton.vue'
 import { spaceItems, formatBytes } from '../utils/space-summary.mjs'
 const props = defineProps({ categories: { type: Array, default: () => [] }, drive: String, ready: Boolean, partial: Boolean, capacitySnapshot: { type: Object, default: null } })
 const emit = defineEmits(['back', 'feature', 'inspect', 'capacity-done'])
@@ -9,6 +10,8 @@ const progress = ref(null)
 const scanId = ref('')
 const mode = ref(props.capacitySnapshot ? 'disk' : 'quick')
 const selectedDirectory = ref(null)
+const deletingAdvice = ref('')
+const removedAdviceIds = ref([])
 const api = window.trashVoidAPI
 const capacityRows = computed(() => selectedDirectory.value?.children || props.capacitySnapshot?.roots || [])
 const stopProgress = api?.onCapacityProgress?.(value => { if (value.scanId === scanId.value) progress.value = value })
@@ -30,8 +33,46 @@ const filter = ref('all')
 const limit = ref(30)
 const items = computed(() => spaceItems(props.categories).filter(item => filter.value === 'all' ||
   (filter.value === 'software' ? item.category === 'apps' : item.category !== 'apps')))
+const adviceGroups = computed(() => (props.capacitySnapshot?.advice?.groups || []).map(group => ({
+  ...group,
+  items: group.items.filter(item => !removedAdviceIds.value.includes(item.id))
+})))
+watch(() => props.capacitySnapshot?.adviceToken, () => { removedAdviceIds.value = [] })
 async function locate(item) {
   try { await window.trashVoidAPI?.showItemInFolder(item.path) } catch { ElMessage.error('无法打开这个位置。') }
+}
+async function trashAdvice(item) {
+  if (!api?.trashSpaceAdvice || !props.capacitySnapshot?.adviceToken || deletingAdvice.value) return
+  try {
+    await ElMessageBox.confirm(
+      item.group === 'priority'
+        ? item.name + '\n' + item.impact + '\n确认移入回收站？'
+        : item.name + '\n只有确认不再需要时才应删除。文件会先进入回收站。',
+      item.group === 'priority' ? '确认清理安装文件' : '确认不再需要',
+      { type: 'warning', confirmButtonText: '移入回收站', cancelButtonText: '保留' }
+    )
+  } catch { return }
+  deletingAdvice.value = item.id
+  try {
+    await api.trashSpaceAdvice(props.capacitySnapshot.adviceToken, item.id)
+    removedAdviceIds.value.push(item.id)
+    ElMessage.success('已移入回收站，需要时可以恢复。')
+  } catch (error) {
+    ElMessage.error(error.message || '没有移动这个文件，请重新完整统计后再试。')
+  } finally {
+    deletingAdvice.value = ''
+  }
+}
+async function uninstallAdvice(item) {
+  try { await navigator.clipboard?.writeText(item.name) } catch {}
+  try {
+    await ElMessageBox.alert(
+      '已复制“' + item.name + '”。打开 Windows 应用管理后搜索该名称，确认不用再卸载。',
+      '应用名称已复制',
+      { type: 'info', confirmButtonText: '打开卸载设置' }
+    )
+  } catch {}
+  await api?.openUninstallSettings?.()
 }
 </script>
 <template>
@@ -57,9 +98,39 @@ async function locate(item) {
       <el-button :disabled="busy" @click="$emit('feature', 'software')">进入应用管理</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'duplicates')">查找重复文件</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'large')">深入查找大文件</el-button>
+      <el-button :type="mode === 'advice' ? 'primary' : undefined" :disabled="busy || !capacitySnapshot?.advice" @click="mode = 'advice'; selectedDirectory = null">清除建议</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'reports')">导出分析报告</el-button>
     </nav>
-    <template v-if="capacitySnapshot && mode !== 'quick'">
+    <template v-if="capacitySnapshot && mode === 'advice'">
+      <section class="advice-intro">
+        <div><h2>清除建议</h2><p>这里只排列安装包、大文件、应用和系统内容；日常缓存仍在主页处理。</p></div>
+        <p v-if="capacitySnapshot.cancelled || capacitySnapshot.partial" class="advice-partial">本次统计不完整，建议只代表已读取到的内容。</p>
+      </section>
+      <section v-for="group in adviceGroups" :key="group.key" class="advice-group" :class="'advice-' + group.key">
+        <header class="advice-heading">
+          <div><h2>{{ group.title }}</h2><p>{{ group.note }}</p></div>
+          <strong>{{ group.items.length }} 项 · {{ formatBytes(group.items.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)) }}</strong>
+        </header>
+        <article v-for="item in group.items" :key="item.id" class="space-row advice-row">
+          <div class="space-description">
+            <div class="space-item-title"><strong>{{ item.name }}</strong><span>{{ item.subtype === 'installer' ? '安装包' : item.itemType === 'app' ? '应用' : item.subtype === 'system' ? '系统内容' : '大文件' }}</span></div>
+            <p>{{ item.summary }}</p>
+            <p class="advice-impact">{{ item.impact }}</p>
+            <small :title="item.path">{{ item.path }}</small>
+          </div>
+          <strong class="space-size">{{ item.bytes == null ? '大小未知' : (item.sizePartial ? '至少 ' : '') + formatBytes(item.bytes) }}</strong>
+          <div class="space-actions">
+            <el-button v-if="item.path" size="small" @click="locate(item)">位置</el-button>
+            <AiExplainButton v-if="item.path" :path="item.path" label="AI 进一步解释" />
+            <el-button v-if="item.action === 'trash' || item.action === 'trash-after-confirm'" size="small" type="danger" plain :loading="deletingAdvice === item.id" :disabled="!!deletingAdvice" @click="trashAdvice(item)">{{ item.action === 'trash' ? '移入回收站' : '确认不用再删除' }}</el-button>
+            <el-button v-else-if="item.action === 'uninstall'" size="small" @click="uninstallAdvice(item)">打开卸载设置</el-button>
+            <span v-else class="advice-blocked">禁止删除</span>
+          </div>
+        </article>
+        <el-empty v-if="!group.items.length" :description="group.key === 'priority' ? '没有发现明确的安装包或更新文件' : '本组没有项目'" />
+      </section>
+    </template>
+    <template v-else-if="capacitySnapshot && mode === 'disk'">
       <el-button v-if="selectedDirectory" size="small" @click="selectedDirectory = null; limit = 30">返回磁盘根目录</el-button>
       <h2 v-if="selectedDirectory">{{ selectedDirectory.name }}</h2>
       <article v-for="item in capacityRows.slice(0, limit)" :key="item.path" class="space-row">
@@ -95,5 +166,6 @@ async function locate(item) {
 <style scoped>
 .capacity-panel{padding:22px;margin:22px 0;border:1px solid #cfe1ef;border-radius:16px;background:#fff}.capacity-heading{display:flex;justify-content:space-between;align-items:center;gap:16px}.capacity-heading p{margin-bottom:0;font-size:12px}.capacity-totals{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}.capacity-totals>div{display:flex;flex-direction:column;gap:6px}.capacity-totals strong{font-size:24px}.capacity-totals small{color:#63758b}.capacity-modes{margin-top:16px}.capacity-issue{overflow-wrap:anywhere;font-size:12px}.capacity-panel summary{font-size:12px;color:#3974a1;cursor:pointer}@media(max-width:700px){.capacity-totals{grid-template-columns:1fr}.capacity-heading{align-items:flex-start;flex-direction:column}}
 .space-page{max-width:1140px;margin:auto;padding:32px;color:#17243a}header{display:flex;justify-content:space-between;align-items:center;gap:20px}h1{font-size:28px;margin:0}p{color:#63758b;line-height:1.7;font-size:14px}nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 24px}.space-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.space-categories>div{display:flex;flex-direction:column;gap:7px;background:#fff;border:1px solid #e2eaf3;padding:18px;border-radius:13px}.space-categories span{color:#63758b;font-size:13px}.space-categories strong{font-size:23px}.space-note{font-size:12px}.space-row{display:flex;align-items:center;gap:22px;padding:20px 0;border-bottom:1px solid #dce5f0}.space-description{flex:1;min-width:0}.space-item-title{display:flex;align-items:center;gap:10px}.space-item-title strong{overflow-wrap:anywhere}.space-item-title span{font-size:11px;color:#467498;white-space:nowrap}.space-description p{margin:6px 0}.space-description small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#7b8a9d}.space-size{white-space:nowrap}.space-actions{display:flex;gap:5px}.space-empty{text-align:center;padding:70px 0}.space-filters{margin:20px 0}
+.advice-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:18px 20px;margin-bottom:14px;border:1px solid #cfe1ef;border-radius:14px;background:#fff}.advice-intro h2,.advice-heading h2{margin:0 0 5px}.advice-intro p,.advice-heading p{margin:0}.advice-partial{color:#a45d14}.advice-group{margin:14px 0 24px;padding:0 20px;border:1px solid #dce6ef;border-left-width:5px;border-radius:14px;background:#fff}.advice-priority{border-left-color:#28ba91}.advice-confirm{border-left-color:#d39a31}.advice-forbidden{border-left-color:#c75b68}.advice-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:18px 0 10px;border-bottom:1px solid #edf1f5}.advice-heading>strong{white-space:nowrap;font-size:13px;color:#46647d}.advice-impact{color:#8a672c!important}.advice-blocked{padding:5px 9px;border-radius:7px;background:#f7e7e9;color:#a73949;font-size:12px;font-weight:700}.advice-row .space-actions{min-width:205px;justify-content:flex-end;flex-wrap:wrap}
 @media(max-width:700px){.space-page{padding:20px}.space-categories{grid-template-columns:repeat(2,1fr)}.space-row{flex-wrap:wrap}.space-description{flex-basis:70%}header{align-items:flex-start}}
 </style>
