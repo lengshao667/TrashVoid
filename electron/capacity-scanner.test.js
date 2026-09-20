@@ -47,6 +47,21 @@ test('Capacity directory tree keeps every nested level for continued browsing', 
   const qsrgu = users.children.find((item) => item.name === 'qsrgu')
   const documents = qsrgu.children.find((item) => item.name === 'Documents')
   assert.equal(documents.children.find((item) => item.name === 'Project').bytes, 19)
+  assert.equal(documents.children.find((item) => item.name === 'Project').children.length, 0)
+})
+
+test('Capacity directory tree aggregates nested files without retaining one row per file', async t => {
+  const root = await fixture(t)
+  const folder = path.join(root, 'ManyFiles')
+  await fs.mkdir(folder)
+  for (let index = 0; index < 200; index++) {
+    await fs.writeFile(path.join(folder, 'file-' + index + '.bin'), Buffer.alloc(2))
+  }
+  const result = await scanCapacity(root)
+  const row = result.roots.find(item => item.name === 'ManyFiles')
+  assert.equal(row.files, 200)
+  assert.equal(row.bytes, 400)
+  assert.equal(row.children.length, 0)
 })
 test('Stopping a capacity scan reports cancellation instead of claiming completion', async t => {
   const root = await fixture(t)

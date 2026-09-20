@@ -52,7 +52,7 @@ const { scanCapacity, scanCapacityIncremental } = require('./capacity-scanner')
 const { buildSpaceAdvice, publicSpaceAdvice, validateAdviceDeletion } = require('./space-advisor')
 const capacityScans = new Map()
 const spaceAdviceManifests = new Map()
-const capacityCacheVersion = 1
+const capacityCacheVersion = 2
 const capacityCacheFilename = 'capacity-scans.json'
 
 function getCapacityCachePath() {

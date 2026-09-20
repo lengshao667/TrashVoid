@@ -37,6 +37,11 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     }
     return rows
   }
+  function fileBuckets(target) {
+    return path.dirname(target) === root
+      ? buckets(target, 'file')
+      : buckets(path.dirname(target), 'folder')
+  }
   function issue(target, reason) {
     unreadable++
     for (const bucket of buckets(target, 'unknown')) bucket.unreadable++
@@ -72,10 +77,10 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
           if (stat.isSymbolicLink()) { linksSkipped++; continue }
           if (!stat.isFile()) continue
           files++
-          const rows = buckets(target, 'file')
+          const rows = fileBuckets(target)
           for (const row of rows) row.files++
           const size = Number(stat.size)
-          if (rows.length) rows[rows.length - 1].mtimeMs = Number(stat.mtimeMs)
+          if (path.dirname(target) === root && rows.length) rows[rows.length - 1].mtimeMs = Number(stat.mtimeMs)
          const identity = stat.ino > 0n && stat.nlink > 1n ? `${stat.dev}:${stat.ino}` : null
           if (identity) multiLinkFiles++
           if (identity && hardlinks.has(identity)) {
