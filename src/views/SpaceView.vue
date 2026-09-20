@@ -37,7 +37,25 @@ const adviceGroups = computed(() => (props.capacitySnapshot?.advice?.groups || [
   ...group,
   items: group.items.filter(item => !removedAdviceIds.value.includes(item.id))
 })))
-watch(() => props.capacitySnapshot?.adviceToken, () => { removedAdviceIds.value = [] })
+const expandedAdvice = ref(['priority', 'confirm-files'])
+const adviceSections = computed(() => adviceGroups.value.flatMap(group => {
+  if (group.key === 'confirm') {
+    return [
+      { key: 'confirm-files', groupKey: group.key, title: '大文件', note: '确认不用再删除的大文件。', items: group.items.filter(item => item.itemType !== 'app') },
+      { key: 'confirm-apps', groupKey: group.key, title: '应用', note: '确认不用后通过系统或游戏平台卸载。', items: group.items.filter(item => item.itemType === 'app') }
+    ]
+  }
+  return [{ key: group.key, groupKey: group.key, title: group.title, note: group.note, items: group.items }]
+}))
+function toggleAdviceSection(key) {
+  expandedAdvice.value = expandedAdvice.value.includes(key)
+    ? expandedAdvice.value.filter(item => item !== key)
+    : [...expandedAdvice.value, key]
+}
+watch(() => props.capacitySnapshot?.adviceToken, () => {
+  removedAdviceIds.value = []
+  expandedAdvice.value = ['priority', 'confirm-files']
+})
 async function locate(item) {
   try { await window.trashVoidAPI?.showItemInFolder(item.path) } catch { ElMessage.error('无法打开这个位置。') }
 }
@@ -106,28 +124,31 @@ async function uninstallAdvice(item) {
         <div><h2>清除建议</h2><p>这里只排列安装包、大文件、应用和系统内容；日常缓存仍在主页处理。</p></div>
         <p v-if="capacitySnapshot.cancelled || capacitySnapshot.partial" class="advice-partial">本次统计不完整，建议只代表已读取到的内容。</p>
       </section>
-      <section v-for="group in adviceGroups" :key="group.key" class="advice-group" :class="'advice-' + group.key">
-        <header class="advice-heading">
-          <div><h2>{{ group.title }}</h2><p>{{ group.note }}</p></div>
-          <strong>{{ group.items.length }} 项 · {{ formatBytes(group.items.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)) }}</strong>
-        </header>
-        <article v-for="item in group.items" :key="item.id" class="space-row advice-row">
-          <div class="space-description">
-            <div class="space-item-title"><strong>{{ item.name }}</strong><span>{{ item.subtype === 'installer' ? '安装包' : item.subtype === 'installer-review' ? '安装包待确认' : item.itemType === 'app' ? '应用' : item.subtype === 'system' ? '系统内容' : '大文件' }}</span></div>
-            <p>{{ item.summary }}</p>
-            <p class="advice-impact">{{ item.impact }}</p>
-            <small :title="item.path">{{ item.path }}</small>
-          </div>
-          <strong class="space-size">{{ item.bytes == null ? '大小未知' : (item.sizePartial ? '至少 ' : '') + formatBytes(item.bytes) }}</strong>
-          <div class="space-actions">
-            <el-button v-if="item.path" size="small" @click="locate(item)">位置</el-button>
-            <AiExplainButton v-if="item.path" :path="item.path" label="AI 进一步解释" />
-            <el-button v-if="item.action === 'trash' || item.action === 'trash-after-confirm'" size="small" type="danger" plain :loading="deletingAdvice === item.id" :disabled="!!deletingAdvice" @click="trashAdvice(item)">{{ item.action === 'trash' ? '移入回收站' : '确认不用再删除' }}</el-button>
-            <el-button v-else-if="item.action === 'uninstall'" size="small" @click="uninstallAdvice(item)">打开卸载设置</el-button>
-            <span v-else class="advice-blocked">禁止删除</span>
-          </div>
-        </article>
-        <el-empty v-if="!group.items.length" :description="group.key === 'priority' ? '没有发现明确的安装包或更新文件' : '本组没有项目'" />
+      <section v-for="section in adviceSections" :key="section.key" class="advice-group" :class="'advice-' + section.groupKey">
+        <button type="button" class="advice-heading" :aria-expanded="expandedAdvice.includes(section.key)" @click="toggleAdviceSection(section.key)">
+          <span class="advice-chevron" aria-hidden="true">{{ expandedAdvice.includes(section.key) ? '⌄' : '›' }}</span>
+          <span class="advice-heading-main"><strong>{{ section.title }}</strong><small>{{ section.note }}</small></span>
+          <b>{{ section.items.length }} 项 · {{ formatBytes(section.items.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)) }}</b>
+        </button>
+        <div v-if="expandedAdvice.includes(section.key)">
+          <article v-for="item in section.items" :key="item.id" class="space-row advice-row">
+            <div class="space-description">
+              <div class="space-item-title"><strong>{{ item.name }}</strong><span>{{ item.subtype === 'installer' ? '安装包' : item.subtype === 'installer-review' ? '安装包待确认' : item.itemType === 'app' ? '应用' : item.subtype === 'system' ? '系统内容' : '大文件' }}</span></div>
+              <p>{{ item.summary }}</p>
+              <p class="advice-impact">{{ item.impact }}</p>
+              <small :title="item.path">{{ item.path }}</small>
+            </div>
+            <strong class="space-size">{{ item.bytes == null ? '大小未知' : (item.sizePartial ? '至少 ' : '') + formatBytes(item.bytes) }}</strong>
+            <div class="space-actions">
+              <el-button v-if="item.path" size="small" @click="locate(item)">位置</el-button>
+              <AiExplainButton v-if="item.path" :path="item.path" label="AI 进一步解释" />
+              <el-button v-if="item.action === 'trash' || item.action === 'trash-after-confirm'" size="small" type="danger" plain :loading="deletingAdvice === item.id" :disabled="!!deletingAdvice" @click="trashAdvice(item)">{{ item.action === 'trash' ? '移入回收站' : '确认不用再删除' }}</el-button>
+              <el-button v-else-if="item.action === 'uninstall'" size="small" @click="uninstallAdvice(item)">打开卸载设置</el-button>
+              <span v-else class="advice-blocked">禁止删除</span>
+            </div>
+          </article>
+          <el-empty v-if="!section.items.length" :description="section.key === 'priority' ? '没有发现明确的安装包或更新文件' : '本组没有项目'" />
+        </div>
       </section>
     </template>
     <template v-else-if="capacitySnapshot && mode === 'disk'">
@@ -166,6 +187,6 @@ async function uninstallAdvice(item) {
 <style scoped>
 .capacity-panel{padding:22px;margin:22px 0;border:1px solid #cfe1ef;border-radius:16px;background:#fff}.capacity-heading{display:flex;justify-content:space-between;align-items:center;gap:16px}.capacity-heading p{margin-bottom:0;font-size:12px}.capacity-totals{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}.capacity-totals>div{display:flex;flex-direction:column;gap:6px}.capacity-totals strong{font-size:24px}.capacity-totals small{color:#63758b}.capacity-modes{margin-top:16px}.capacity-issue{overflow-wrap:anywhere;font-size:12px}.capacity-panel summary{font-size:12px;color:#3974a1;cursor:pointer}@media(max-width:700px){.capacity-totals{grid-template-columns:1fr}.capacity-heading{align-items:flex-start;flex-direction:column}}
 .space-page{max-width:1140px;margin:auto;padding:32px;color:#17243a}header{display:flex;justify-content:space-between;align-items:center;gap:20px}h1{font-size:28px;margin:0}p{color:#63758b;line-height:1.7;font-size:14px}nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 24px}.space-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.space-categories>div{display:flex;flex-direction:column;gap:7px;background:#fff;border:1px solid #e2eaf3;padding:18px;border-radius:13px}.space-categories span{color:#63758b;font-size:13px}.space-categories strong{font-size:23px}.space-note{font-size:12px}.space-row{display:flex;align-items:center;gap:22px;padding:20px 0;border-bottom:1px solid #dce5f0}.space-description{flex:1;min-width:0}.space-item-title{display:flex;align-items:center;gap:10px}.space-item-title strong{overflow-wrap:anywhere}.space-item-title span{font-size:11px;color:#467498;white-space:nowrap}.space-description p{margin:6px 0}.space-description small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#7b8a9d}.space-size{white-space:nowrap}.space-actions{display:flex;gap:5px}.space-empty{text-align:center;padding:70px 0}.space-filters{margin:20px 0}
-.advice-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:18px 20px;margin-bottom:14px;border:1px solid #cfe1ef;border-radius:14px;background:#fff}.advice-intro h2,.advice-heading h2{margin:0 0 5px}.advice-intro p,.advice-heading p{margin:0}.advice-partial{color:#a45d14}.advice-group{margin:14px 0 24px;padding:0 20px;border:1px solid #dce6ef;border-left-width:5px;border-radius:14px;background:#fff}.advice-priority{border-left-color:#28ba91}.advice-confirm{border-left-color:#d39a31}.advice-forbidden{border-left-color:#c75b68}.advice-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:18px 0 10px;border-bottom:1px solid #edf1f5}.advice-heading>strong{white-space:nowrap;font-size:13px;color:#46647d}.advice-impact{color:#8a672c!important}.advice-blocked{padding:5px 9px;border-radius:7px;background:#f7e7e9;color:#a73949;font-size:12px;font-weight:700}.advice-row .space-actions{min-width:205px;justify-content:flex-end;flex-wrap:wrap}
+.advice-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:18px 20px;margin-bottom:14px;border:1px solid #cfe1ef;border-radius:14px;background:#fff}.advice-intro h2{margin:0 0 5px}.advice-intro p{margin:0}.advice-partial{color:#a45d14}.advice-group{margin:14px 0 24px;padding:0 12px 12px;border:1px solid #dce6ef;border-left-width:5px;border-radius:14px;background:#fff}.advice-priority{border-left-color:#28ba91}.advice-confirm{border-left-color:#d39a31}.advice-forbidden{border-left-color:#c75b68}.advice-heading{width:100%;display:flex;align-items:center;gap:10px;padding:11px 10px;border:0;border-bottom:1px solid #cfeee2;border-radius:8px;background:#e9faf4;color:#177d69;text-align:left;font:inherit;cursor:pointer}.advice-heading:hover{background:#d9f5eb}.advice-heading:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}.advice-chevron{width:16px;font-size:20px;line-height:1}.advice-heading-main{display:flex;align-items:baseline;gap:10px;min-width:0;flex:1}.advice-heading-main strong{font-size:15px;white-space:nowrap}.advice-heading-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4c8d7e}.advice-heading>b{white-space:nowrap;font-size:12px;color:#287064}.advice-impact{color:#8a672c!important}.advice-blocked{padding:5px 9px;border-radius:7px;background:#f7e7e9;color:#a73949;font-size:12px;font-weight:700}.advice-row .space-actions{min-width:205px;justify-content:flex-end;flex-wrap:wrap}
 @media(max-width:700px){.space-page{padding:20px}.space-categories{grid-template-columns:repeat(2,1fr)}.space-row{flex-wrap:wrap}.space-description{flex-basis:70%}header{align-items:flex-start}}
 </style>
