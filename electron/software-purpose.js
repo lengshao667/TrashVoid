@@ -153,6 +153,16 @@ const PURPOSE_RULES = [
     summary: (name) => `${name} 是 Windows 更新维护组件，用于帮助系统保持更新和修复更新问题。`
   },
   {
+    category: 'system-component', label: 'Adobe 授权验证服务', confidence: 0.995,
+    pattern: /adobe genuine service|adobe genuine|^ags$/,
+    summary: (name) => name + ' 是 Adobe Genuine Service（AGS）后台服务，用于定期验证 Adobe 应用授权状态，并在发现异常时提供正版提示。',
+  },
+  {
+    category: 'system-component', label: 'Adobe 授权验证组件', confidence: 0.995,
+    pattern: /adobegcclient/,
+    summary: (name) => name + ' 是 Adobe Genuine Service 的客户端组件，用于配合 Adobe 应用完成授权验证和正版状态检查。',
+  },
+  {
     category: 'game-security', label: '游戏安全组件', confidence: 0.99,
     pattern: /punkbuster|anticheatexpert|easy anti.?cheat|battleye/,
     summary: (name) => `${name} 是游戏使用的反作弊或安全组件，用于检查游戏运行环境。`
@@ -309,6 +319,24 @@ function describeSoftwarePurpose(input = {}) {
       folders.some(folder => rule.pattern.test(normalizedText(folder))))
   }
   if (!matched) matched = genericRules.find(rule => identity.some(value => rule.pattern.test(normalizedText(value))))
+  if (!matched) {
+    const roleText = normalizedText(identity.join(' ') + ' ' + input.fileDescription + ' ' + target.split(/[\\/]/).filter(Boolean).slice(-3).join(' '))
+    const roleRules = [
+      ['software-update', '软件更新组件', /updater?|update service|patch|upgrade/],
+      ['background-service', '后台服务组件', /service|daemon|background|broker|agent/],
+      ['launcher', '启动器或客户端', /launcher|client/],
+      ['runtime-component', '运行环境组件', /runtime|redistributable|redist/],
+      ['development-component', '开发环境组件', /sdk|devtools|developer|development/],
+      ['plugin-component', '插件组件', /plugin|extension/],
+      ['media-component', '媒体处理组件', /codec|decoder|encoder/],
+      ['system-component', '系统驱动组件', /driver/]
+    ]
+    const role = roleRules.find(([, , pattern]) => pattern.test(roleText))
+    if (role) {
+      const detail = role[0] === 'software-update' ? '检查、下载或安装软件更新' : role[0] === 'background-service' ? '在后台提供持续运行支持' : role[0] === 'launcher' ? '启动或连接相关软件' : role[0] === 'runtime-component' ? '提供程序运行所需的基础环境' : role[0] === 'development-component' ? '支持开发、调试或构建' : role[0] === 'plugin-component' ? '扩展相关软件的功能' : role[0] === 'media-component' ? '处理音视频编解码' : '支持硬件或系统功能'
+      return { purposeCategory: role[0], purposeLabel: role[1], purposeSummary: name + ' 是' + role[1] + '，通常由相关软件调用，用于' + detail + '。', purposeConfidence: 0.76 }
+    }
+  }
   if (matched) {
     const summary = matched.summary(name).replace(/([\u3400-\u9fff]) 是/u, '$1是')
     return {

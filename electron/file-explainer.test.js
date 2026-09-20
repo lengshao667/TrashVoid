@@ -159,6 +159,17 @@ test('Application recognition complements folder explanation', () => {
   }
 })
 
+test('Executable components use their concrete local role instead of a generic program description', () => {
+  const ags = explainFile({
+    name: 'AdobeGCClient.exe',
+    path: 'C:\\Program Files (x86)\\Common Files\\Adobe\\AdobeGCClient\\AdobeGCClient.exe'
+  })
+  assert.match(ags.what, /授权验证/)
+  assert.equal(ags.kind, 'executable')
+  const updater = explainFile({ name: 'AcmeUpdater.exe', path: 'D:\\Tools\\Acme\\AcmeUpdater.exe' })
+  assert.match(updater.what, /更新组件|更新/)
+})
+
 test('Download and migration folders use their specific folder meaning', () => {
   const baidu = explainFile({ name: 'BaiduNetdiskDownload', path: 'D:\\BaiduNetdiskDownload', type: 'folder' })
   const migration = explainFile({ name: '电脑管家迁移文件', path: 'D:\\电脑管家迁移文件', type: 'folder' })

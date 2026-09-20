@@ -105,6 +105,21 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
     }
   }
 
+  const componentExtensions = new Set(['.exe', '.dll', '.sys', '.node', '.pyd', '.ocx'])
+  if (componentExtensions.has(extension)) {
+    const componentName = winPath.basename(resolvedName, extension)
+    const componentPurpose = describeSoftwarePurpose({ name: componentName, location: targetPath })
+    if (componentPurpose.purposeConfidence >= 0.75 && componentPurpose.purposeCategory !== 'software') {
+      return createExplanation({
+        kind: extension === '.exe' ? 'executable' : 'program-resource',
+        what: componentPurpose.purposeSummary,
+        result: '这是相关软件的功能组件，不建议单独删除；需要移除请使用所属软件的卸载或更新入口。',
+        confidence: componentPurpose.purposeConfidence,
+        evidence: ['组件名称与本地用途规则匹配', extensionEvidence]
+      })
+    }
+  }
+
   if (lowerPath.includes('\\windows\\softwaredistribution\\download')) {
     return createExplanation({
       kind: 'windows-update-cache',

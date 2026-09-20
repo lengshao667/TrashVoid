@@ -37,6 +37,13 @@ test('Recognized maintenance and development components get direct function expl
   for (const [name, wording] of examples) assert.match(describeSoftwarePurpose({ name }).purposeSummary, wording)
 })
 
+test('Vendor services and components expose their concrete function', () => {
+  assert.match(describeSoftwarePurpose({ name: 'Adobe Genuine Service (AGS)' }).purposeSummary, /定期验证 Adobe 应用授权状态/)
+  assert.match(describeSoftwarePurpose({ name: 'AdobeGCClient' }).purposeSummary, /授权验证和正版状态检查/)
+  assert.match(describeSoftwarePurpose({ name: 'AcmeUpdater.exe' }).purposeSummary, /检查、下载或安装软件更新/)
+  assert.match(describeSoftwarePurpose({ name: 'AcmeCodec.dll' }).purposeSummary, /音视频编解码/)
+})
+
 test('Recognized application catalog entries get direct function explanations', () => {
   const examples = [
     ['Maxon Cinema 4D 2024', /三维建模/],

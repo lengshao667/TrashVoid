@@ -123,6 +123,10 @@ function enrichExplanation(input, original) {
   // A generic archive format must not hide a more precise update-cache rule.
   if (context.role?.kind === 'archive' && original.kind === 'windows-update-cache') return original
   if (original.kind === 'application-folder' && !context.role) return original
+  if (context.role && original.source === 'local-rule' &&
+    ['executable', 'program-resource'].includes(original.kind) && original.confidence >= 0.9) {
+    return { ...original, owner: context.owner, evidence: [...(original.evidence || []), '路径包含已知软件名称：' + context.owner] }
+  }
   if (context.role) {
     const ownerPrefix = context.owner && !context.role.what.toLowerCase().startsWith(context.owner.toLowerCase()) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
     const keepNarrowDownloadWording = original.source === 'narrow-folder-rule' && context.role.kind === 'personal-data'
@@ -140,6 +144,10 @@ function enrichExplanation(input, original) {
     return { kind: 'unknown', what: '文件夹，不能仅凭文件夹名称确定其中内容。', result: '不建议直接删除，请先查看里面的文件。', source: 'context-rule', confidence: 0.3, evidence: ['对象类型为文件夹'] }
   }
   if (!context.owner) return original
+  if (original.source === 'local-rule' &&
+    ['executable', 'program-resource'].includes(original.kind) && original.confidence >= 0.9) {
+    return { ...original, owner: context.owner, evidence: [...(original.evidence || []), '路径包含已知软件名称：' + context.owner] }
+  }
   return { ...original, owner: context.owner, what: original.kind === 'unknown'
     ? `位于${context.owner}相关目录中的文件，具体用途尚未确认。`
     : `${context.owner}相关目录中的${original.what}`,

@@ -52,7 +52,20 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview } 
     if (product) software = product
     if (normalized.split('\\').some(part => /^originlab$|^originpro(?:[ .-]\d.*)?$/i.test(part))) software = 'OriginPro'
   }
-  const purpose = software !== '未确定' ? describeSoftwarePurpose({ name: software }) : null
+  const subjectName = isFolder
+    ? path.basename(normalized)
+    : path.basename(normalized, path.extname(normalized))
+  const directPurpose = describeSoftwarePurpose({ name: subjectName })
+  const ownerPurpose = software !== '未确定' ? describeSoftwarePurpose({ name: software }) : null
+  const directRole = new Set(['system-component', 'software-update', 'background-service', 'launcher',
+    'runtime-component', 'development-component', 'plugin-component', 'media-component'])
+  const purpose = (isFolder && directPurpose.purposeConfidence > 0)
+    ? directPurpose
+    : ownerPurpose?.purposeConfidence > 0
+      ? ownerPurpose
+      : directRole.has(directPurpose.purposeCategory) && directPurpose.purposeConfidence > 0
+        ? directPurpose
+        : null
   const category = explanation.kind === 'executable' && purpose?.purposeConfidence > 0
     ? `${purpose.purposeLabel}程序`
     : KIND_LABELS[explanation.kind] || context.role?.what || '未确定'
@@ -61,9 +74,11 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview } 
     objectType: isFolder ? '文件夹' : type === 'file' ? '文件' : '对象类型尚未核实',
     software,
     softwarePurpose: purpose?.purposeLabel || '未确定',
+    softwarePurposeSummary: purpose?.purposeSummary || '具体软件作用尚未确认',
+    softwarePurposeConfidence: purpose?.purposeConfidence || 0,
     extension: isFolder ? '不适用（文件夹）' : extension,
     category,
-    localDescription: explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category,
+    localDescription: purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
     publicNameClues: nameClues,
     translatedNameClues: nameClues.filter(word => termMeanings.has(word)).map(word => ({ word, meaning: termMeanings.get(word) })),
     domain: explanation.domain || null,

@@ -66,6 +66,12 @@ test('Context distinguishes protected data from misleading cache names', () => {
   assert.match(explainFile({ path: 'C:\\ProgramData\\Hogwarts Legacy\\D3DGraphics\\test.ushaderprecache' }).what, /霍格沃茨/)
   assert.equal(explainFile({ path: 'C:\\My Unknown App\\abc.dat' }).kind, 'unknown')
 })
+
+test('AI public features carry a specific component purpose for folders', () => {
+  const features = publicFeatures('C:\\Program Files (x86)\\Common Files\\Adobe\\AdobeGCClient', { type: 'folder' })
+  assert.match(features.softwarePurposeSummary, /授权验证/)
+  assert.match(features.localDescription, /授权验证/)
+})
 test('AI keeps keys private, sends only public features, and reuses results', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-'))
   t.after(() => fs.rm(directory, { recursive: true, force: true }))
