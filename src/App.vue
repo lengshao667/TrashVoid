@@ -65,8 +65,6 @@ onMounted(async () => {
     if (cachedResult && drives.value.some((drive) => drive.letter === cachedResult.drive.letter)) {
       handleScanDone(cachedResult)
     }
-    const cachedCapacity = await window.trashVoidAPI.loadCapacityCache?.(currentDrive.value)
-    if (cachedCapacity) capacityResults.value = { ...capacityResults.value, [currentDrive.value]: cachedCapacity }
   } catch {
     drives.value = []
   }
@@ -83,7 +81,12 @@ function handleScanDone(result) {
     : []
   cleanupRuleAudit.value = result?.cleanupRuleAudit || null
   cleanupRuleError.value = result?.cleanupRuleError || null
-  scanStale.value = false
+  const liveDrive = drives.value.find((drive) => drive.letter === result?.drive?.letter)
+  scanStale.value = Boolean(
+    result?.cached &&
+    liveDrive &&
+    Math.abs(Number(liveDrive.usedGb) - Number(result.drive.usedGb)) >= 0.01
+  )
   scanReady.value = true
   view.value = 'dashboard'
 }
@@ -112,6 +115,7 @@ function inspectPath(target) {
 }
 
 function recordCleanupResult({ bytes, count, failed = 0, results = [], restoreToken = null, restoreCount = 0 }) {
+  capacityResults.value = {}
   freedBytes.value = bytes
   eatenCount.value = count
   failedCount.value = failed
@@ -132,6 +136,7 @@ function handleInlineCleanupDone(result) {
 }
 
 function invalidateScan() {
+  capacityResults.value = {}
   scanReady.value = false
   scanToken.value = null
 }
@@ -140,7 +145,7 @@ function showCleanupResult() {
   view.value = 'result'
 }
 
-async function changeDrive(drive) {
+function changeDrive(drive) {
   if (!drive || drive === currentDrive.value) return
   currentDrive.value = drive
   scanReady.value = false
@@ -148,12 +153,6 @@ async function changeDrive(drive) {
   scanStale.value = false
   categories.value = []
   cleanupGroups.value = []
-  if (!capacityResults.value[drive]) {
-    try {
-      const cachedCapacity = await window.trashVoidAPI?.loadCapacityCache?.(drive)
-      if (cachedCapacity) capacityResults.value = { ...capacityResults.value, [drive]: cachedCapacity }
-    } catch {}
-  }
 }
 
 function handleCapacityDone(result) {
