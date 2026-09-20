@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('trashVoidAPI', {
   scanCapacity: (drive, scanId) => ipcRenderer.invoke('trashvoid:scan-capacity', { drive, scanId }),
+  loadCapacityCache: drive => ipcRenderer.invoke('trashvoid:load-capacity-cache', drive),
   cancelCapacity: scanId => ipcRenderer.invoke('trashvoid:cancel-capacity', scanId),
   trashSpaceAdvice: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-space-advice', { token, itemId }),
   onCapacityProgress: callback => {

@@ -65,6 +65,8 @@ onMounted(async () => {
     if (cachedResult && drives.value.some((drive) => drive.letter === cachedResult.drive.letter)) {
       handleScanDone(cachedResult)
     }
+    const cachedCapacity = await window.trashVoidAPI.loadCapacityCache?.(currentDrive.value)
+    if (cachedCapacity) capacityResults.value = { ...capacityResults.value, [currentDrive.value]: cachedCapacity }
   } catch {
     drives.value = []
   }
@@ -81,12 +83,7 @@ function handleScanDone(result) {
     : []
   cleanupRuleAudit.value = result?.cleanupRuleAudit || null
   cleanupRuleError.value = result?.cleanupRuleError || null
-  const liveDrive = drives.value.find((drive) => drive.letter === result?.drive?.letter)
-  scanStale.value = Boolean(
-    result?.cached &&
-    liveDrive &&
-    Math.abs(Number(liveDrive.usedGb) - Number(result.drive.usedGb)) >= 0.01
-  )
+  scanStale.value = false
   scanReady.value = true
   view.value = 'dashboard'
 }
@@ -115,7 +112,6 @@ function inspectPath(target) {
 }
 
 function recordCleanupResult({ bytes, count, failed = 0, results = [], restoreToken = null, restoreCount = 0 }) {
-  capacityResults.value = {}
   freedBytes.value = bytes
   eatenCount.value = count
   failedCount.value = failed
@@ -136,7 +132,6 @@ function handleInlineCleanupDone(result) {
 }
 
 function invalidateScan() {
-  capacityResults.value = {}
   scanReady.value = false
   scanToken.value = null
 }
@@ -145,7 +140,7 @@ function showCleanupResult() {
   view.value = 'result'
 }
 
-function changeDrive(drive) {
+async function changeDrive(drive) {
   if (!drive || drive === currentDrive.value) return
   currentDrive.value = drive
   scanReady.value = false
@@ -153,6 +148,17 @@ function changeDrive(drive) {
   scanStale.value = false
   categories.value = []
   cleanupGroups.value = []
+  if (!capacityResults.value[drive]) {
+    try {
+      const cachedCapacity = await window.trashVoidAPI?.loadCapacityCache?.(drive)
+      if (cachedCapacity) capacityResults.value = { ...capacityResults.value, [drive]: cachedCapacity }
+    } catch {}
+  }
+}
+
+function handleCapacityDone(result) {
+  const drive = result?.drive?.letter || currentDrive.value
+  capacityResults.value = { ...capacityResults.value, [drive]: result }
 }
 
 function handleCleanupExcluded(itemId) {
@@ -195,7 +201,7 @@ function goHome() {
       @inspection-changed="invalidateScan"
       @inspection-started="inspectionPath = ''"
     />
-    <SpaceView v-else-if="view === 'space'" :categories="categories" :drive="currentDrive" :ready="scanReady" :partial="scanPartial" :capacity-snapshot="capacityResults[currentDrive]" @capacity-done="capacityResults[currentDrive] = $event" @back="goHome" @feature="openFeature" @inspect="inspectPath" />
+    <SpaceView v-else-if="view === 'space'" :categories="categories" :drive="currentDrive" :ready="scanReady" :partial="scanPartial" :capacity-snapshot="capacityResults[currentDrive]" @capacity-done="handleCapacityDone" @back="goHome" @feature="openFeature" @inspect="inspectPath" />
     <CleanupView
       v-else-if="view === 'cleanup'"
       :groups="cleanupGroups"

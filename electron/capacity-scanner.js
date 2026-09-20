@@ -15,10 +15,13 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   const adviceCollector = createAdviceCollector()
   const queue = [root]
   const active = new Set()
-  let bytes = 0, files = 0, directories = 0, unreadable = 0, linksSkipped = 0, duplicateLinks = 0
+  let bytes = 0, files = 0, directories = 0, unreadable = 0, linksSkipped = 0, duplicateLinks = 0, multiLinkFiles = 0
   let lastProgress = 0
   function record(map, name, target, kind) {
-    if (!map.has(name)) map.set(name, { name, path: target, kind, bytes: 0, files: 0, unreadable: 0, children: new Map() })
+    if (!map.has(name)) map.set(name, {
+      name, path: target, kind, bytes: 0, files: 0, directories: 0, unreadable: 0,
+      linksSkipped: 0, duplicateLinks: 0, mtimeMs: 0, children: new Map()
+    })
     return map.get(name)
   }
   function buckets(target, kind) {
@@ -50,13 +53,20 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     try {
       const stat = await fs.lstat(directory)
       if (stat.isSymbolicLink()) { linksSkipped++; return }
+      const directoryRows = buckets(directory, 'folder')
+      for (const row of directoryRows) row.directories++
+      if (directoryRows.length) directoryRows[directoryRows.length - 1].mtimeMs = stat.mtimeMs
       stream = await fs.opendir(directory)
       directories++
       for await (const entry of stream) {
         if (signal?.aborted) break
         const target = path.join(directory, entry.name)
         try {
-          if (entry.isSymbolicLink()) { linksSkipped++; continue }
+          if (entry.isSymbolicLink()) {
+            linksSkipped++
+            for (const row of buckets(target, 'unknown')) row.linksSkipped++
+            continue
+          }
           if (entry.isDirectory()) { buckets(target, 'folder'); queue.push(target); progress(); continue }
           const stat = await fs.lstat(target, { bigint: true })
           if (stat.isSymbolicLink()) { linksSkipped++; continue }
@@ -65,8 +75,14 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
           const rows = buckets(target, 'file')
           for (const row of rows) row.files++
           const size = Number(stat.size)
-          const identity = stat.ino > 0n && stat.nlink > 1n ? `${stat.dev}:${stat.ino}` : null
-          if (identity && hardlinks.has(identity)) { duplicateLinks++; continue }
+          if (rows.length) rows[rows.length - 1].mtimeMs = Number(stat.mtimeMs)
+         const identity = stat.ino > 0n && stat.nlink > 1n ? `${stat.dev}:${stat.ino}` : null
+          if (identity) multiLinkFiles++
+          if (identity && hardlinks.has(identity)) {
+            duplicateLinks++
+            for (const row of rows) row.duplicateLinks++
+            continue
+          }
           if (identity) hardlinks.add(identity)
           bytes += size
           adviceCollector.record(target, { size, mtimeMs: Number(stat.mtimeMs) })
@@ -92,12 +108,162 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   const serialize = map => [...map.values()].map(row => ({ ...row, summary: describe(row), children: serialize(row.children) }))
     .sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
   return {
-    root, bytes, files, directories, unreadable, linksSkipped, duplicateLinks, issues,
+    root, bytes, files, directories, unreadable, linksSkipped, duplicateLinks, multiLinkFiles, issues,
     roots: serialize(roots), cancelled: signal?.aborted === true,
     partial: Boolean(signal?.aborted || unreadable), scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
     measurement: 'logical-file-bytes-hardlinks-deduplicated',
-    adviceCandidates: adviceCollector.values()
+    adviceCandidates: adviceCollector.values(),
+    rootMtimeMs: rootStat.mtimeMs
   }
 }
 
-module.exports = { scanCapacity }
+function normalized(target) {
+  return path.resolve(target).replace(/[\\/]$/, '').toLowerCase()
+}
+
+function sameOrInside(target, root) {
+  const child = normalized(target)
+  const parent = normalized(root)
+  return child === parent || child.startsWith(parent + path.sep)
+}
+
+async function inspectCapacityRootChanges(root, previousRoots = []) {
+  const previous = new Map(previousRoots.map(row => [normalized(row.path), row]))
+  const unchanged = []
+  const changed = []
+  const seen = new Set()
+  let uncertain = false
+  const entries = await fs.readdir(root, { withFileTypes: true })
+  for (const entry of entries) {
+    const target = path.join(root, entry.name)
+    const key = normalized(target)
+    seen.add(key)
+    let stat
+    try { stat = await fs.lstat(target) } catch { uncertain = true; continue }
+    if (stat.isSymbolicLink()) { uncertain = true; continue }
+    const kind = stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : 'unknown'
+    if (kind === 'unknown') { uncertain = true; continue }
+    const before = previous.get(key)
+    const same = before && before.kind === kind && Number(before.mtimeMs) === Number(stat.mtimeMs) &&
+      (kind !== 'file' || Number(before.bytes) === Number(stat.size))
+    if (same) unchanged.push(before)
+    else changed.push({ path: target, name: entry.name, kind, stat })
+  }
+  const removed = previousRoots.filter(row => !seen.has(normalized(row.path)))
+  return { unchanged, changed, removed, uncertain }
+}
+
+function sumRows(rows, field) {
+  return rows.reduce((sum, row) => sum + (Number(row[field]) || 0), 0)
+}
+
+async function scanCapacityIncremental(root, previous, { signal, onProgress = () => {}, concurrency = 8 } = {}) {
+  if (!previous?.roots?.length || normalized(previous.root) !== normalized(root)) {
+    return scanCapacity(root, { signal, onProgress, concurrency })
+  }
+  const start = Date.now()
+  const changes = await inspectCapacityRootChanges(root, previous.roots)
+  if (changes.uncertain) return { ...(await scanCapacity(root, { signal, onProgress, concurrency })), incrementalFallback: '链接或特殊根目录发生变化' }
+  if (!changes.changed.length && !changes.removed.length) {
+    return {
+      ...previous,
+      cancelled: false,
+      scannedAt: new Date().toISOString(),
+      elapsedMs: Date.now() - start,
+      incremental: { reusedRootCount: changes.unchanged.length, rescannedRootCount: 0, removedRootCount: 0 }
+    }
+  }
+
+  const roots = [...changes.unchanged]
+  const issues = (previous.issues || []).filter(issue => changes.unchanged.some(row => sameOrInside(issue.path, row.path)))
+  const reusedCandidates = (previous.adviceCandidates || []).filter(item => changes.unchanged.some(row => sameOrInside(item.path, row.path)))
+  const newCandidates = []
+  let completedBytes = sumRows(changes.unchanged, 'bytes')
+  let completedFiles = sumRows(changes.unchanged, 'files')
+  let multiLinkFiles = 0
+
+  for (const entry of changes.changed) {
+    if (signal?.aborted) break
+    if (entry.kind === 'folder') {
+      const result = await scanCapacity(entry.path, {
+        signal,
+        concurrency,
+        onProgress: value => {
+          try { onProgress({ ...value, bytes: completedBytes + value.bytes, files: completedFiles + value.files }) } catch {}
+        }
+      })
+      roots.push({
+        name: entry.name,
+        path: entry.path,
+        kind: 'folder',
+        bytes: result.bytes,
+        files: result.files,
+        directories: result.directories,
+        unreadable: result.unreadable,
+        linksSkipped: result.linksSkipped,
+        duplicateLinks: result.duplicateLinks,
+        mtimeMs: Number(entry.stat.mtimeMs),
+        summary: explainFile({ path: entry.path, name: entry.name, type: 'folder' }).what,
+        children: result.roots
+      })
+      completedBytes += result.bytes
+      completedFiles += result.files
+      issues.push(...result.issues)
+      newCandidates.push(...result.adviceCandidates)
+      multiLinkFiles += result.multiLinkFiles || 0
+      continue
+    }
+    if (entry.kind === 'file') {
+      const collector = createAdviceCollector()
+      collector.record(entry.path, entry.stat)
+      roots.push({
+        name: entry.name,
+        path: entry.path,
+        kind: 'file',
+        bytes: entry.stat.size,
+        files: 1,
+        directories: 0,
+        unreadable: 0,
+        linksSkipped: 0,
+        duplicateLinks: 0,
+        mtimeMs: Number(entry.stat.mtimeMs),
+        summary: explainFile({ path: entry.path, name: entry.name, type: 'file' }).what,
+        children: []
+      })
+      completedBytes += entry.stat.size
+      completedFiles++
+      newCandidates.push(...collector.values())
+      if (entry.stat.nlink > 1) multiLinkFiles++
+    }
+  }
+
+  roots.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
+  const uniqueCandidates = new Map([...reusedCandidates, ...newCandidates].map(item => [normalized(item.path), item]))
+  const rootStat = await fs.lstat(root)
+  return {
+    root,
+    bytes: sumRows(roots, 'bytes'),
+    files: sumRows(roots, 'files'),
+    directories: 1 + sumRows(roots, 'directories'),
+    unreadable: sumRows(roots, 'unreadable'),
+    linksSkipped: sumRows(roots, 'linksSkipped'),
+    duplicateLinks: sumRows(roots, 'duplicateLinks'),
+    multiLinkFiles: (previous.multiLinkFiles || 0) + multiLinkFiles,
+    issues: issues.slice(0, 100),
+    roots,
+    cancelled: signal?.aborted === true,
+    partial: signal?.aborted === true || roots.some(row => row.unreadable > 0),
+    scannedAt: new Date().toISOString(),
+    elapsedMs: Date.now() - start,
+    measurement: 'logical-file-bytes-hardlinks-deduplicated',
+    adviceCandidates: [...uniqueCandidates.values()].sort((a, b) => b.bytes - a.bytes).slice(0, 280),
+    rootMtimeMs: rootStat.mtimeMs,
+    incremental: {
+      reusedRootCount: changes.unchanged.length,
+      rescannedRootCount: changes.changed.length,
+      removedRootCount: changes.removed.length
+    }
+  }
+}
+
+module.exports = { inspectCapacityRootChanges, scanCapacity, scanCapacityIncremental }

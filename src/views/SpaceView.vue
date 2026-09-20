@@ -79,7 +79,7 @@ async function uninstallAdvice(item) {
   <main class="space-page">
     <header><div><h1>{{ drive }} 空间去哪了？</h1><p>先看占用最多的内容，再决定保留、清理或迁移。</p></div><el-button :disabled="busy" @click="$emit('back')">返回主页</el-button></header>
     <section class="capacity-panel" aria-label="完整磁盘容量统计">
-      <div class="capacity-heading"><div><strong>完整统计本盘</strong><p>遍历全盘可读文件，不设目录数量或单目录时间上限。只读取文件属性。</p></div><el-button type="primary" :disabled="busy" @click="startCapacity">{{ capacitySnapshot ? '重新完整统计' : '开始完整统计' }}</el-button></div>
+      <div class="capacity-heading"><div><strong>完整统计本盘</strong><p>首次遍历全盘；之后保留结果，只复查检测到变化的位置。只读取文件属性。</p></div><el-button type="primary" :disabled="busy" @click="startCapacity">{{ capacitySnapshot ? '检查变化' : '开始完整统计' }}</el-button></div>
       <div v-if="busy" role="status">
         <el-progress :percentage="100" :indeterminate="true" :show-text="false" />
         <p>已检查 {{ Number(progress.files || 0).toLocaleString() }} 个文件、{{ Number(progress.directories || 0).toLocaleString() }} 个目录 · 已统计 {{ formatBytes(progress.bytes) }}<span v-if="progress.unreadable"> · {{ progress.unreadable }} 个位置无法读取</span></p>
@@ -87,6 +87,9 @@ async function uninstallAdvice(item) {
       </div>
       <template v-else-if="capacitySnapshot">
         <div class="capacity-totals"><div><small>系统报告已用空间</small><strong>{{ formatBytes(capacitySnapshot.drive.usedBytes) }}</strong></div><div><small>已统计文件容量</small><strong>{{ formatBytes(capacitySnapshot.bytes) }}</strong></div><div><small>系统报告剩余空间</small><strong>{{ formatBytes(capacitySnapshot.drive.freeBytes) }}</strong></div></div>
+        <p v-if="capacitySnapshot.cached" class="space-note">已恢复上次统计结果。点击“检查变化”后才会读取发生变化的位置。</p>
+        <p v-if="capacitySnapshot.incremental" class="space-note">本次复用 {{ capacitySnapshot.incremental.reusedRootCount }} 个未变化位置，重新扫描 {{ capacitySnapshot.incremental.rescannedRootCount }} 个位置，移除 {{ capacitySnapshot.incremental.removedRootCount }} 个已不存在的位置。</p>
+        <p v-if="capacitySnapshot.incrementalFallback" class="space-note">{{ capacitySnapshot.incrementalFallback }}</p>
         <p>{{ capacitySnapshot.cancelled ? '本次已停止，以下不是完整结果。' : '已遍历本盘可读取的目录。' }} 共检查 {{ Number(capacitySnapshot.files).toLocaleString() }} 个文件，{{ capacitySnapshot.unreadable }} 个位置无法读取，跳过 {{ capacitySnapshot.linksSkipped }} 个链接，去除 {{ capacitySnapshot.duplicateLinks }} 个硬链接重复项。</p>
         <p class="space-note">统计时间：{{ new Date(capacitySnapshot.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。文件发生变化后可重新统计。</p>
         <details><summary>查看统计差额与无法读取的位置</summary><p>文件容量按逻辑字节统计，同一硬链接只计一次并归入首次发现的目录。它与系统占用可能因文件系统元数据、权限、压缩、稀疏文件及扫描期间的文件变化而不同。当前差额（系统已用减去文件容量）：{{ capacitySnapshot.usedSpaceDifference < 0 ? '−' : '' }}{{ formatBytes(Math.abs(capacitySnapshot.usedSpaceDifference)) }}。</p><p v-for="issue in capacitySnapshot.issues" :key="issue.path" class="capacity-issue">{{ issue.path }} · {{ issue.reason }}</p></details>

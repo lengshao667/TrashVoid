@@ -48,10 +48,76 @@ const {
 } = require('./exclusion-manager')
 
 const activeScans = new Map()
-const { scanCapacity } = require('./capacity-scanner')
+const { scanCapacity, scanCapacityIncremental } = require('./capacity-scanner')
 const { buildSpaceAdvice, publicSpaceAdvice, validateAdviceDeletion } = require('./space-advisor')
 const capacityScans = new Map()
 const spaceAdviceManifests = new Map()
+const capacityCacheVersion = 1
+const capacityCacheFilename = 'capacity-scans.json'
+
+function getCapacityCachePath() {
+  return path.join(app.getPath('userData'), capacityCacheFilename)
+}
+
+async function readCapacityCache() {
+  try {
+    const payload = JSON.parse(await fs.readFile(getCapacityCachePath(), 'utf8'))
+    return payload?.version === capacityCacheVersion && payload.drives && typeof payload.drives === 'object'
+      ? payload
+      : { version: capacityCacheVersion, drives: {} }
+  } catch {
+    return { version: capacityCacheVersion, drives: {} }
+  }
+}
+
+async function saveCapacityCacheEntry(drive, result, disk) {
+  const payload = await readCapacityCache()
+  payload.drives[drive] = { savedAt: new Date().toISOString(), result, drive: disk }
+  const target = getCapacityCachePath()
+  const temporary = target + '.' + randomUUID() + '.tmp'
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  try {
+    await fs.writeFile(temporary, JSON.stringify(payload), 'utf8')
+    await fs.rename(temporary, target)
+  } finally {
+    await fs.unlink(temporary).catch(() => {})
+  }
+}
+
+async function capacityResponse(event, result, disk, meta = {}) {
+  const apps = await listInstalledApps({ measureDirectories: false })
+  const advice = buildSpaceAdvice({ candidates: result.adviceCandidates, apps, drive: disk.letter })
+  for (const [token, manifest] of spaceAdviceManifests) {
+    if (manifest.ownerId === event.sender.id || manifest.expiresAt < Date.now()) spaceAdviceManifests.delete(token)
+  }
+  const adviceToken = randomUUID()
+  spaceAdviceManifests.set(adviceToken, {
+    ownerId: event.sender.id,
+    expiresAt: Date.now() + 30 * 60 * 1000,
+    items: advice.items
+  })
+  const { adviceCandidates, ...publicResult } = result
+  return {
+    ...publicResult,
+    drive: disk,
+    usedSpaceDifference: disk.usedBytes - result.bytes,
+    adviceToken,
+    advice: publicSpaceAdvice(advice),
+    ...meta
+  }
+}
+
+ipcMain.handle('trashvoid:load-capacity-cache', async (event, drive) => {
+  const disk = listDrives().find(item => item.letter === drive)
+  if (!disk) return null
+  const payload = await readCapacityCache()
+  const cached = payload.drives[drive]
+  if (!cached?.result || cached.result.root !== disk.letter + '\\') return null
+  return capacityResponse(event, cached.result, cached.drive || disk, {
+    cached: true,
+    cachedAt: cached.savedAt || cached.result.scannedAt || null
+  })
+})
 ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
   const disk = listDrives().find(item => item.letter === drive)
   if (!disk) throw new Error('没有找到这个磁盘')
@@ -59,31 +125,35 @@ ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
   const session = { controller: new AbortController(), scanId }
   capacityScans.set(event.sender.id, session)
   try {
-    const result = await scanCapacity(`${disk.letter}\\`, { signal: session.controller.signal,
-      onProgress: progress => {
-        if (!event.sender.isDestroyed() && capacityScans.get(event.sender.id) === session) event.sender.send('trashvoid:capacity-progress', { ...progress, scanId })
+    const root = `${disk.letter}\\`
+    const sendProgress = progress => {
+      if (!event.sender.isDestroyed() && capacityScans.get(event.sender.id) === session) {
+        event.sender.send('trashvoid:capacity-progress', { ...progress, scanId })
       }
-    })
+    }
+    const payload = await readCapacityCache()
+    const cached = payload.drives[drive]
+    const previous = cached?.result?.root === root && !cached.result.partial ? cached : null
+    let result
+    if (previous) {
+      result = await scanCapacityIncremental(root, previous.result, { signal: session.controller.signal, onProgress: sendProgress })
+      const currentDisk = listDrives().find(item => item.letter === drive) || disk
+      const diskDelta = currentDisk.usedBytes - Number(previous.drive?.usedBytes || disk.usedBytes)
+      const logicalDelta = result.bytes - previous.result.bytes
+      const rescanned = Number(result.incremental?.rescannedRootCount || 0)
+      const unsafeIncrement = previous.result.multiLinkFiles > 0 || result.multiLinkFiles > 0 ||
+        (Math.abs(diskDelta) > 64 * 1024 ** 2 && rescanned === 0) ||
+        Math.abs(logicalDelta - diskDelta) > 256 * 1024 ** 2
+      if (unsafeIncrement && !session.controller.signal.aborted) {
+        result = await scanCapacity(root, { signal: session.controller.signal, onProgress: sendProgress })
+        result.incrementalFallback = '检测到无法可靠定位的变化，已自动完成全盘复核'
+      }
+    } else {
+      result = await scanCapacity(root, { signal: session.controller.signal, onProgress: sendProgress })
+    }
     const currentDisk = listDrives().find(item => item.letter === drive) || disk
-    const apps = await listInstalledApps({ measureDirectories: false })
-    const advice = buildSpaceAdvice({ candidates: result.adviceCandidates, apps, drive })
-    for (const [token, manifest] of spaceAdviceManifests) {
-      if (manifest.ownerId === event.sender.id || manifest.expiresAt < Date.now()) spaceAdviceManifests.delete(token)
-    }
-    const adviceToken = randomUUID()
-    spaceAdviceManifests.set(adviceToken, {
-      ownerId: event.sender.id,
-      expiresAt: Date.now() + 30 * 60 * 1000,
-      items: advice.items
-    })
-    const { adviceCandidates, ...publicResult } = result
-    return {
-      ...publicResult,
-      drive: currentDisk,
-      usedSpaceDifference: currentDisk.usedBytes - result.bytes,
-      adviceToken,
-      advice: publicSpaceAdvice(advice)
-    }
+    await saveCapacityCacheEntry(drive, result, currentDisk)
+    return capacityResponse(event, result, currentDisk, { cached: false })
   } finally {
     if (capacityScans.get(event.sender.id) === session) capacityScans.delete(event.sender.id)
   }
