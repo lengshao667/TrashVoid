@@ -6,7 +6,7 @@ const { publicNameClues } = require('./public-name-clues')
 const { termMeanings } = require('./local-terms')
 const { recognitionPolicy } = require('./recognition-policy')
 
-const FEATURE_VERSION = 7
+const FEATURE_VERSION = 8
 // Only canonical public product names may leave the machine, never a raw filename.
 const EXECUTABLE_PRODUCTS = new Map([
   ['steam', 'Steam'], ['origin', 'EA Origin'], ['originpro', 'OriginPro'],
