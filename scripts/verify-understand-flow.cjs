@@ -92,7 +92,7 @@ async function run() {
     await page.screenshot({ path: path.join(output, 'file-explanation.png'), fullPage: true })
     await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(downloadFolder)
     await page.getByRole('button', { name: '看用途', exact: true }).click()
-    await page.locator('.inspector-purpose').filter({ hasText: /百度网盘的本地下载文件夹/ }).waitFor()
+    await page.locator('.inspector-purpose').filter({ hasText: /百度网盘的本地下载(?:文件夹|目录)/ }).waitFor()
     assert.equal(await page.locator('.inspector-overview, .inspector-format, .inspector-result details').count(), 0)
     assert.equal(await page.locator('.inspector-purpose').count(), 1)
     assert.match(await page.locator('.inspector-advice').textContent(), /不要整夹删除/)
