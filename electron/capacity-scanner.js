@@ -47,11 +47,13 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     for (const bucket of buckets(target, 'unknown')) bucket.unreadable++
     if (issues.length < 100) issues.push({ path: target, reason })
   }
-  function progress(force = false) {
+  function progress(force = false, phase = '') {
     if (!force && Date.now() - lastProgress < 250) return
     lastProgress = Date.now()
-    try { onProgress({ bytes, files, directories, unreadable, linksSkipped, duplicateLinks,
-      pendingDirectories: queue.length + active.size, elapsedMs: Date.now() - start }) } catch {}
+    try {
+      onProgress({ bytes, files, directories, unreadable, linksSkipped, duplicateLinks,
+        pendingDirectories: queue.length + active.size, elapsedMs: Date.now() - start, ...(phase ? { phase } : {}) })
+    } catch {}
   }
   async function visit(directory) {
     let stream
@@ -109,17 +111,46 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   }
   await Promise.all(active)
   progress(true)
-  const describe = row => explainFile({ path: row.path, name: row.name, type: row.kind === 'folder' ? 'folder' : 'file' }).what
-  const serialize = map => [...map.values()].map(row => ({ ...row, summary: describe(row), children: serialize(row.children) }))
-    .sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
+  let serializedRows = 0
+  const serialize = async (map, depth = 0, maxDepth = Infinity) => {
+    const rows = []
+    for (const row of map.values()) {
+      serializedRows++
+      if (serializedRows % 250 === 0) {
+        progress(false, '正在整理目录结果')
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const children = row.children.size && depth < maxDepth
+        ? await serialize(row.children, depth + 1, maxDepth)
+        : []
+      rows.push({
+        ...row,
+        summary: explainFile({ path: row.path, name: row.name, type: row.kind === 'folder' ? 'folder' : 'file' }).what,
+        children,
+        hasChildren: row.children.size > 0
+      })
+    }
+    return rows.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
+  }
+  progress(true, '正在整理目录结果')
+  const rootsResult = await serialize(roots, 0, signal?.aborted ? 0 : Infinity)
+  progress(true, '目录结果已整理')
   return {
     root, bytes, files, directories, unreadable, linksSkipped, duplicateLinks, multiLinkFiles, issues,
-    roots: serialize(roots), cancelled: signal?.aborted === true,
+    roots: rootsResult, cancelled: signal?.aborted === true,
     partial: Boolean(signal?.aborted || unreadable), scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
     measurement: 'logical-file-bytes-hardlinks-deduplicated',
     adviceCandidates: adviceCollector.values(),
     rootMtimeMs: rootStat.mtimeMs
   }
+}
+
+function compactCapacityRows(rows = []) {
+  return rows.map(row => ({
+    ...row,
+    children: [],
+    hasChildren: Boolean(row.hasChildren || row.children?.length)
+  }))
 }
 
 function normalized(target) {
@@ -271,4 +302,4 @@ async function scanCapacityIncremental(root, previous, { signal, onProgress = ()
   }
 }
 
-module.exports = { inspectCapacityRootChanges, scanCapacity, scanCapacityIncremental }
+module.exports = { compactCapacityRows, inspectCapacityRootChanges, scanCapacity, scanCapacityIncremental }

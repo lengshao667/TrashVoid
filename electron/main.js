@@ -48,10 +48,11 @@ const {
 } = require('./exclusion-manager')
 
 const activeScans = new Map()
-const { scanCapacity } = require('./capacity-scanner')
+const { compactCapacityRows, scanCapacity } = require('./capacity-scanner')
 const { buildSpaceAdvice, publicSpaceAdvice, validateAdviceDeletion } = require('./space-advisor')
 const { createFeedbackStore } = require('./explanation-feedback')
 const capacityScans = new Map()
+const capacityManifests = new Map()
 const spaceAdviceManifests = new Map()
 let feedbackStore
 function getFeedbackStore() {
@@ -64,20 +65,43 @@ async function capacityResponse(event, result, disk, meta = {}) {
     if (manifest.ownerId === event.sender.id || manifest.expiresAt < Date.now()) spaceAdviceManifests.delete(token)
   }
   const adviceToken = randomUUID()
+  const capacityToken = randomUUID()
+  for (const [token, manifest] of capacityManifests) {
+    if (manifest.ownerId === event.sender.id || manifest.expiresAt < Date.now()) capacityManifests.delete(token)
+  }
+  capacityManifests.set(capacityToken, {
+    ownerId: event.sender.id,
+    expiresAt: Date.now() + 30 * 60 * 1000,
+    result
+  })
   spaceAdviceManifests.set(adviceToken, {
     ownerId: event.sender.id,
     expiresAt: Date.now() + 30 * 60 * 1000,
     items: advice.items
   })
   const { adviceCandidates, ...publicResult } = result
+  const treeCompacted = Number(result.directories) > 5000
+  if (treeCompacted) publicResult.roots = compactCapacityRows(result.roots)
   return {
     ...publicResult,
     drive: disk,
     usedSpaceDifference: disk.usedBytes - result.bytes,
     adviceToken,
+    capacityToken,
+    treeCompacted,
     advice: publicSpaceAdvice(advice),
     ...meta
   }
+}
+
+function findCapacityRow(rows, target) {
+  const wanted = path.resolve(target).toLowerCase()
+  for (const row of rows || []) {
+    if (path.resolve(row.path).toLowerCase() === wanted) return row
+    const nested = findCapacityRow(row.children, target)
+    if (nested) return nested
+  }
+  return null
 }
 
 ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
@@ -103,6 +127,17 @@ ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, scanId }) => {
 ipcMain.handle('trashvoid:cancel-capacity', (event, scanId) => {
   const session = capacityScans.get(event.sender.id)
   if (session?.scanId === scanId) session.controller.abort()
+})
+ipcMain.handle('trashvoid:get-capacity-children', async (event, { token, targetPath }) => {
+  const manifest = capacityManifests.get(token)
+  if (!manifest || manifest.ownerId !== event.sender.id || manifest.expiresAt < Date.now()) {
+    capacityManifests.delete(token)
+    throw new Error('容量统计已经过期，请重新完整统计')
+  }
+  if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath)) throw new Error('目录位置无效')
+  const row = findCapacityRow(manifest.result.roots, targetPath)
+  if (!row) throw new Error('没有找到这个目录，请重新完整统计')
+  return { path: row.path, children: compactCapacityRows(row.children || []) }
 })
 ipcMain.handle('trashvoid:trash-space-advice', async (event, { token, itemId }) => {
   const manifest = spaceAdviceManifests.get(token)

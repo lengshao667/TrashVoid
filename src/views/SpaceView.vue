@@ -29,6 +29,22 @@ async function startCapacity() {
   finally { busy.value = false; scanId.value = '' }
 }
 function stopCapacity() { if (scanId.value) api?.cancelCapacity?.(scanId.value) }
+async function openCapacityDirectory(item) {
+  if (busy.value || !item?.hasChildren) return
+  if (item.children?.length) {
+    selectedDirectory.value = item
+    limit.value = 30
+    return
+  }
+  if (!api?.getCapacityChildren || !props.capacitySnapshot?.capacityToken) return ElMessage.info('当前统计没有可继续展开的目录。')
+  busy.value = true
+  try {
+    const result = await api.getCapacityChildren(props.capacitySnapshot.capacityToken, item.path)
+    selectedDirectory.value = { ...item, children: result.children || [], hasChildren: true }
+    limit.value = 30
+  } catch (error) { ElMessage.error(error.message || '目录展开失败，请重新统计。') }
+  finally { busy.value = false }
+}
 onBeforeUnmount(() => { stopCapacity(); stopProgress?.() })
 const filter = ref('all')
 const limit = ref(30)
@@ -154,7 +170,7 @@ async function uninstallAdvice(item) {
       <div class="capacity-heading"><div><strong>完整统计本盘</strong><p>遍历全盘可读文件，不设目录数量或单目录时间上限。只读取文件属性。</p></div><el-button type="primary" :disabled="busy" @click="startCapacity">{{ capacitySnapshot ? '重新完整统计' : '开始完整统计' }}</el-button></div>
       <div v-if="busy" role="status">
         <el-progress :percentage="100" :indeterminate="true" :show-text="false" />
-        <p>已检查 {{ Number(progress.files || 0).toLocaleString() }} 个文件、{{ Number(progress.directories || 0).toLocaleString() }} 个目录 · 已统计 {{ formatBytes(progress.bytes) }}<span v-if="progress.unreadable"> · {{ progress.unreadable }} 个位置无法读取</span></p>
+        <p>{{ progress.phase || '正在读取文件信息' }}：已检查 {{ Number(progress.files || 0).toLocaleString() }} 个文件、{{ Number(progress.directories || 0).toLocaleString() }} 个目录 · 已统计 {{ formatBytes(progress.bytes) }}<span v-if="progress.unreadable"> · {{ progress.unreadable }} 个位置无法读取</span></p>
         <el-button size="small" @click="stopCapacity">停止并保留已统计结果</el-button>
       </div>
       <template v-else-if="capacitySnapshot">
@@ -230,7 +246,7 @@ async function uninstallAdvice(item) {
       <article v-for="item in capacityRows.slice(0, limit)" :key="item.path" class="space-row">
         <div class="space-description"><strong>{{ item.name }}</strong><p>{{ item.summary }}</p><p v-if="item.files != null">包含 {{ Number(item.files).toLocaleString() }} 个文件{{ item.unreadable ? `，${item.unreadable} 个位置未读到` : '' }}</p><small>{{ item.path }}</small></div>
         <strong class="space-size">{{ item.unreadable && !item.files ? '无法读取' : `${item.unreadable ? '至少 ' : ''}${formatBytes(item.bytes)}` }}</strong>
-        <div class="space-actions"><el-button v-if="item.children?.length" :disabled="busy" size="small" @click="selectedDirectory = item; limit = 30">查看下一级</el-button><el-button size="small" :disabled="busy" @click="$emit('inspect', item.path)">看用途</el-button><el-button size="small" @click="locate(item)">位置</el-button></div>
+        <div class="space-actions"><el-button v-if="item.children?.length || item.hasChildren" :disabled="busy" size="small" @click="openCapacityDirectory(item)">查看下一级</el-button><el-button size="small" :disabled="busy" @click="$emit('inspect', item.path)">看用途</el-button><el-button size="small" @click="locate(item)">位置</el-button></div>
       </article>
       <el-button v-if="capacityRows.length > limit" @click="limit += 30">显示更多</el-button>
     </template>

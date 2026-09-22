@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { scanCapacity, scanCapacityIncremental } = require('./capacity-scanner')
+const { compactCapacityRows, scanCapacity, scanCapacityIncremental } = require('./capacity-scanner')
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-capacity-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
@@ -62,6 +62,14 @@ test('Capacity directory tree aggregates nested files without retaining one row 
   assert.equal(row.files, 200)
   assert.equal(row.bytes, 400)
   assert.equal(row.children.length, 0)
+})
+
+test('Compacted capacity rows keep drill-down markers without sending the full subtree', () => {
+  const rows = [{ name: 'Users', path: 'C:\\Users', bytes: 10, children: [{ name: 'qsrgu', path: 'C:\\Users\\qsrgu', children: [] }] }]
+  const compacted = compactCapacityRows(rows)
+  assert.deepEqual(compacted[0].children, [])
+  assert.equal(compacted[0].hasChildren, true)
+  assert.equal(rows[0].children.length, 1)
 })
 test('Stopping a capacity scan reports cancellation instead of claiming completion', async t => {
   const root = await fixture(t)
