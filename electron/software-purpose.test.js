@@ -57,6 +57,24 @@ test('Recognized application catalog entries get direct function explanations', 
   for (const [name, wording] of examples) assert.match(describeSoftwarePurpose({ name }).purposeSummary, wording)
 })
 
+test('Expanded application rules describe concrete roles across major domains', () => {
+  const examples = [
+    ['Adobe Photoshop', /修图、合成/],
+    ['Visual Studio Code', /编写、调试和管理代码项目/],
+    ['Python 3.13', /运行 Python 程序/],
+    ['Node.js', /运行 JavaScript 程序/],
+    ['PostgreSQL', /保存、查询或管理结构化数据/],
+    ['Docker Desktop', /容器化应用/],
+    ['Unity Hub', /制作游戏/],
+    ['WinSCP', /SFTP/],
+    ['Tailscale', /虚拟局域网/],
+    ['Notion', /记录资料、沟通协作/],
+    ['FL Studio', /录音、编曲、混音/],
+    ['AnyDesk', /远程查看、控制/]
+  ]
+  for (const [name, wording] of examples) assert.match(describeSoftwarePurpose({ name }).purposeSummary, wording)
+})
+
 test('A program inside a game library is recognized as a game', () => {
   const result = describeSoftwarePurpose({
     name: 'Unknown Adventure',

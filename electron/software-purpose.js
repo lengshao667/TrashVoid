@@ -13,6 +13,116 @@ function normalizedText(value) {
 
 const PURPOSE_RULES = [
   {
+    category: 'design', label: 'Adobe 图像处理工具', confidence: 0.995,
+    pattern: /adobe photoshop|\bphotoshop\b/,
+    summary: (name) => `${name} 是用于修图、合成、绘画和图像处理的 Adobe 图像创作工具。`
+  },
+  {
+    category: 'design', label: 'Adobe 矢量设计工具', confidence: 0.995,
+    pattern: /adobe illustrator|\billustrator\b/,
+    summary: (name) => `${name} 是用于制作矢量图形、图标、插画和排版素材的 Adobe 设计工具。`
+  },
+  {
+    category: 'video-editor', label: 'Adobe 视频后期工具', confidence: 0.995,
+    pattern: /adobe premiere|premiere pro|\bafter effects\b/,
+    summary: (name) => `${name} 是用于剪辑视频、制作字幕、特效或动态图形的 Adobe 视频后期工具。`
+  },
+  {
+    category: 'photo', label: 'Adobe 照片管理工具', confidence: 0.995,
+    pattern: /adobe lightroom|\blightroom\b/,
+    summary: (name) => `${name} 是用于整理、调色和批量处理照片的 Adobe 摄影工具。`
+  },
+  {
+    category: 'office', label: 'Adobe PDF 工具', confidence: 0.995,
+    pattern: /adobe acrobat|acrobat reader|\bacrobat\b/,
+    summary: (name) => `${name} 是用于阅读、编辑、签署和转换 PDF 文档的 Adobe 工具。`
+  },
+  {
+    category: 'development', label: '代码编辑器', confidence: 0.995,
+    pattern: /visual studio code|vs code|\bvscode\b/,
+    summary: (name) => `${name} 是用于编写、调试和管理代码项目的代码编辑器。`
+  },
+  {
+    category: 'development', label: '集成开发环境（开发工具）', confidence: 0.995,
+    pattern: /microsoft visual studio|\bvisual studio\b|intellij idea|pycharm|webstorm|rider|clion/,
+    summary: (name) => `${name} 是用于编写、调试、构建和管理软件项目的集成开发环境（开发工具）。`
+  },
+  {
+    category: 'development', label: 'Python 开发环境', confidence: 0.995,
+    pattern: /\bpython(?: launcher)?\b|anaconda|anaconda3|miniconda|miniconda3/,
+    summary: (name) => `${name} 是用于运行 Python 程序、管理开发环境和安装 Python 包的工具。`
+  },
+  {
+    category: 'development', label: 'JavaScript 运行环境', confidence: 0.995,
+    pattern: /\bnode(?: js)?\b|nodejs|npm|yarn|pnpm/,
+    summary: (name) => `${name} 是用于运行 JavaScript 程序、安装依赖和构建前端项目的开发环境。`
+  },
+  {
+    category: 'development', label: '数据分析工具', confidence: 0.995,
+    pattern: /\bmatlab\b|mathworks|rstudio|jupyter|jupyterlab/,
+    summary: (name) => `${name} 是用于编写分析代码、处理数据、运行计算或绘制结果的数据分析工具。`
+  },
+  {
+    category: 'database', label: '数据库服务或管理工具', confidence: 0.995,
+    pattern: /postgresql|postgres|mongodb|mongo db|mariadb|redis server|redis/,
+    summary: (name) => `${name} 是用于保存、查询或管理结构化数据的数据库服务或管理工具。`
+  },
+  {
+    category: 'development', label: '容器开发工具', confidence: 0.995,
+    pattern: /docker desktop|\bdocker\b|kubernetes|\bkubectl\b/,
+    summary: (name) => `${name} 是用于构建、运行和管理容器化应用及开发环境的工具。`
+  },
+  {
+    category: 'development', label: '代码版本管理工具', confidence: 0.995,
+    pattern: /github desktop|gitkraken|gitlab|sourcetree/,
+    summary: (name) => `${name} 是用于提交、切换、比较和同步代码版本的协作工具。`
+  },
+  {
+    category: 'game-development', label: '游戏开发引擎', confidence: 0.995,
+    pattern: /unity hub|unity editor|\bunity\b|unreal engine|unrealengine|godot engine|\bgodot\b/,
+    summary: (name) => `${name} 是用于制作游戏、组织场景资源、编写逻辑并导出程序的开发引擎。`
+  },
+  {
+    category: 'network', label: '文件传输工具', confidence: 0.995,
+    pattern: /filezilla|winscp|cyberduck/,
+    summary: (name) => `${name} 是用于通过 FTP、SFTP 或其他协议传输和管理远程文件的工具。`
+  },
+  {
+    category: 'network', label: '远程连接工具', confidence: 0.995,
+    pattern: /putty|mobaxterm|securecrt|remmina/,
+    summary: (name) => `${name} 是用于通过 SSH、远程桌面或终端连接其他电脑和服务器的工具。`
+  },
+  {
+    category: 'network', label: '虚拟组网工具', confidence: 0.995,
+    pattern: /tailscale|zerotier|wireguard/,
+    summary: (name) => `${name} 是用于建立加密连接或虚拟局域网，让设备能够安全互相访问的网络工具。`
+  },
+  {
+    category: 'communication', label: '团队协作工具', confidence: 0.995,
+    pattern: /notion|obsidian|slack|microsoft teams|discord/,
+    summary: (name) => `${name} 是用于记录资料、沟通协作、共享文件或管理团队信息的工作工具。`
+  },
+  {
+    category: 'recording', label: '屏幕录制工具', confidence: 0.995,
+    pattern: /obs studio|\bobs64\b|\baudacity\b|bandicam/,
+    summary: (name) => `${name} 是用于录制屏幕、声音或直播内容的影音制作工具。`
+  },
+  {
+    category: 'music-production', label: '音乐制作工具', confidence: 0.995,
+    pattern: /fl studio|ableton live|\breaper\b|musescore|guitar pro/,
+    summary: (name) => `${name} 是用于录音、编曲、混音或制作乐谱的音乐制作工具。`
+  },
+  {
+    category: 'utility', label: '文件搜索或空间分析工具', confidence: 0.995,
+    pattern: /everything|wiztree|spacesniffer|treesize/,
+    summary: (name) => `${name} 是用于快速搜索文件、分析文件夹占用和查看磁盘空间的工具。`
+  },
+  {
+    category: 'remote-support', label: '远程控制工具', confidence: 0.995,
+    pattern: /anydesk|teamviewer|todesk|向日葵/,
+    summary: (name) => `${name} 是用于远程查看、控制或协助另一台电脑的工具。`
+  },
+  {
     category: 'design', label: '三维创作工具', confidence: 0.99,
     pattern: /maxon cinema 4d|\bcinema 4d\b/,
     summary: (name) => `${name} 是用于三维建模、动画、渲染和视觉效果制作的创作工具。`
