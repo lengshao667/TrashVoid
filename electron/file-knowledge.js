@@ -84,7 +84,7 @@ const formats = [
   ['security-data', '密码库或钱包文件，删除可能永久失去账号或资产', 'ppk kdb psafe3 opvault agilekeychain 1pux 1pif wallet keychain keychain-db'],
   ['software-config', 'VPN 或远程访问连接配置，可能包含凭据', 'ovpn tblk'],
   ['font-file', '字体文件', 'ttf otf woff woff2 ttc'],
-  ['program-resource', '程序组件或资源包', 'dll so dylib pak ucas utoc asar bundle jar class wasm pyd lib node'],
+  ['program-resource', '程序组件或资源包', 'dll so dylib pak ucas utoc asar bundle jar class wasm pyd lib node ress resource'],
   ['system-data', '系统驱动', 'sys'],
   ['installer', '软件安装包', 'msi msix msixbundle appx appxbundle apk apks aab deb rpm dmg'],
   ['unknown', 'PKG 数据包，可能是应用资源或安装包，需结合所属应用确认', 'pkg'],

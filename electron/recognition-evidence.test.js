@@ -5,6 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { createFileInspector } = require('./file-inspector')
 const { createAiService } = require('./ai-explainer')
+const { zip } = require('../scripts/fixtures/signatures.cjs')
 test('Local and AI identify resource packages from bounded corroborating evidence without exposing config', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'recognition-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
@@ -14,8 +15,8 @@ test('Local and AI identify resource packages from bounded corroborating evidenc
   const target = path.join(dir, 'common_res.pkg')
   const ai = createAiService({ directory: root })
   const before = await ai.preview(target)
-  assert.equal(before.kind, 'unknown')
-  assert.equal(before.recognitionTier, 'insufficient-evidence')
+  assert.equal(before.kind, 'program-resource')
+  assert.equal(before.software, '未确定')
   await fs.writeFile(path.join(root, 'iworld.cfg'), '<Config>hello-miniworld openroom.mini1.cn SECRET-ACCOUNT-123</Config>')
   const local = await createFileInspector().inspect(target, 1)
   const features = await ai.preview(target)
@@ -25,6 +26,43 @@ test('Local and AI identify resource packages from bounded corroborating evidenc
   assert.equal(features.preserve, true)
   assert.equal(local.canDelete, false)
   assert.doesNotMatch(JSON.stringify(features), /SECRET-ACCOUNT|iworld\.cfg|openroom|recognition-/)
-  await fs.unlink(path.join(dir, 'core_res.pkg'))
-  assert.equal((await ai.preview(target)).kind, 'unknown')
+  await fs.unlink(path.join(root, 'iworld.cfg'))
+  assert.equal((await ai.preview(target)).software, '未确定')
+})
+
+test('Generic application resource structures are preserved while user asset folders stay unknown', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'recognition-generic-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const appResources = path.join(root, 'AppData', 'Roaming', 'Example', 'resources')
+  await fs.mkdir(appResources, { recursive: true })
+  for (const name of ['common.pkg', 'core.pkg', 'patch.pkg']) await fs.writeFile(path.join(appResources, name), 'resource')
+  const appItem = await createFileInspector().inspect(path.join(appResources, 'common.pkg'), 1)
+  assert.equal(appItem.roleKind, 'program-resource')
+  assert.equal(appItem.canDelete, false)
+  const personal = path.join(root, 'Documents', 'assets')
+  await fs.mkdir(personal, { recursive: true })
+  for (const name of ['common.pkg', 'core.pkg', 'patch.pkg']) await fs.writeFile(path.join(personal, name), 'personal')
+  const personalItem = await createFileInspector().inspect(path.join(personal, 'common.pkg'), 2)
+  assert.equal(personalItem.roleKind, 'unknown')
+})
+
+test('Local and AI share real-format conflict decisions across archives, databases and models', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'recognition-formats-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const samples = [
+    ['report.txt', zip(), 'archive'],
+    ['state.tmp', Buffer.from('SQLite format 3\0' + ' '.repeat(64)), 'database'],
+    ['weights.bin', Buffer.from('GGUF' + ' '.repeat(64)), 'ai-model']
+  ]
+  const ai = createAiService({ directory: root })
+  for (const [name, content, kind] of samples) {
+    const target = path.join(root, name)
+    await fs.writeFile(target, content)
+    const local = await createFileInspector().inspect(target, name)
+    const features = await ai.preview(target)
+    assert.equal(local.roleKind, kind)
+    assert.equal(features.kind, kind)
+    assert.equal(local.canDelete, false)
+    if (['database', 'ai-model'].includes(kind)) assert.equal(features.preserve, true)
+  }
 })

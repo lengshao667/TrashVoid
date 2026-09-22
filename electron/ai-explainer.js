@@ -4,9 +4,7 @@ const https = require('node:https')
 const http = require('node:http')
 const { createHash, randomUUID } = require('node:crypto')
 const { publicFeatures, FEATURE_VERSION } = require('./ai-features')
-const { readFileSignature } = require('./file-signature')
-const { readFolderOverview } = require('./folder-overview')
-const { collectRecognitionEvidence } = require('./recognition-evidence')
+const { inspectRecognition } = require('./recognition-engine')
 const { SEARCH_PROVIDERS, searchQuery, searchWeb, validateSearchTerm } = require('./web-search')
 
 async function targetContext(target) {
@@ -21,12 +19,14 @@ async function targetContext(target) {
   } catch (error) {
     identity = { type: 'unknown', state: error.code === 'ENOENT' ? 'missing' : 'unreadable' }
   }
-  const local = publicFeatures(normalized, { type: identity.type })
-  const signature = stat ? await readFileSignature(normalized, { role: local.kind, expectedStat: stat }) : null
-  if (signature?.status === 'changed') throw new Error('文件在检查期间发生变化，请重新选择。')
-  const folderOverview = identity.type === 'folder' ? await readFolderOverview(normalized, { role: local.kind, expectedStat: stat }) : null
-  const recognitionEvidence = await collectRecognitionEvidence(normalized, local, identity.type)
-  return { path: normalized, identity, features: publicFeatures(normalized, { type: identity.type, signature, folderOverview, recognitionEvidence }) }
+  const recognized = stat ? await inspectRecognition(normalized, { expectedStat: stat, type: identity.type }) : null
+  return { path: normalized, identity, features: publicFeatures(normalized, {
+    type: identity.type,
+    signature: recognized?.signature,
+    folderOverview: recognized?.folderOverview,
+    recognitionEvidence: recognized?.recognitionEvidence,
+    resolvedExplanation: recognized?.explanation
+  }) }
 }
 
 function endpoint(config) {

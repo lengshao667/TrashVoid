@@ -1,15 +1,12 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { explainFile, buildPlainSummary } = require('./file-explainer')
+const { buildPlainSummary } = require('./file-explainer')
 const { describeSoftwarePurpose } = require('./software-purpose')
 const { validateSearchDeletion } = require('./local-search')
-const { readFileSignature } = require('./file-signature')
-const { readFolderOverview } = require('./folder-overview')
-const { collectRecognitionEvidence, resolveRecognition } = require('./recognition-evidence')
+const { inspectRecognition } = require('./recognition-engine')
 
-const EXPLANATION_VERSION = 4
-const { layeredDescription } = require('./recognition-evidence')
+const EXPLANATION_VERSION = 5
 
 const PRESERVE_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data',
   'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
@@ -25,14 +22,8 @@ function createFileInspector({ trashItem, exclusions = async () => [], now = Dat
     const target = path.resolve(raw)
     let stat
     try { stat = await fs.lstat(target) } catch { throw new Error('找不到这个位置，或没有读取权限，请检查路径。') }
-    const type = stat.isDirectory() ? 'folder' : 'file'
-    let explanation = explainFile({ path: target, name: path.basename(target), type })
-    const signature = await readFileSignature(target, { role: explanation.kind, expectedStat: stat })
-    if (signature.status === 'changed') throw new Error('文件在检查期间发生变化，请重新查看。')
-    explanation = resolveRecognition(explanation, signature, await collectRecognitionEvidence(target, explanation, type))
-    const description = layeredDescription(explanation, signature)
-    const folderOverview = type === 'folder' ? await readFolderOverview(target, { role: explanation.kind, expectedStat: stat }) : null
-    if (folderOverview?.types.length && explanation.kind === 'unknown' && !explanation.localTranslation) description.what = `这个文件夹当前层主要包含${folderOverview.types.slice(0, 3).map(t => t.label).join('、')}，具体用途和所属软件还需要结合来源确认。`
+    const recognized = await inspectRecognition(target, { expectedStat: stat })
+    const { type, explanation, signature, folderOverview } = recognized
     const extension = path.extname(target).toLowerCase()
     const isProgram = stat.isFile() && extension === '.exe' && (!signature.formatKind || signature.formatKind === 'executable')
     const purpose = isProgram ? describeSoftwarePurpose({ name: path.basename(target, '.exe'), executablePath: target }) : null
@@ -42,14 +33,14 @@ function createFileInspector({ trashItem, exclusions = async () => [], now = Dat
     const item = {
       id: randomUUID(), path: target, name: path.basename(target), kind: type,
       bytes: stat.isFile() ? stat.size : null, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs,
-      explanationVersion: EXPLANATION_VERSION, roleKind: description.roleKind,
+      explanationVersion: EXPLANATION_VERSION, roleKind: explanation.kind,
       domain: explanation.domain, localTranslation: explanation.localTranslation,
       folderOverview,
       owner: explanation.owner || (purpose?.purposeConfidence > 0 ? path.basename(target, '.exe') : '未确定'),
       formatKind: signature.formatKind, formatLabel: signature.formatLabel, signatureStatus: signature.status,
-      risk, what: purpose?.purposeConfidence > 0 ? purpose.purposeSummary : description.what,
-      impact: isProgram ? '移除程序可能导致软件无法运行，建议使用软件卸载入口。' : description.impact,
-      plainSummary: purpose?.purposeConfidence > 0 ? purpose.purposeSummary : signature.status === 'verified' ? description.what : summary,
+      risk, what: purpose?.purposeConfidence > 0 ? purpose.purposeSummary : explanation.what,
+      impact: isProgram ? '移除程序可能导致软件无法运行，建议使用软件卸载入口。' : explanation.result,
+      plainSummary: purpose?.purposeConfidence > 0 ? purpose.purposeSummary : signature.status === 'verified' ? explanation.what : summary,
       evidence: [...(explanation.evidence || []), ...signature.evidence, ...(folderOverview?.summary ? [folderOverview.summary] : [])],
       label: stat.isSymbolicLink() ? '链接或目录联接' : purpose?.purposeLabel || (type === 'folder' ? '文件夹' : extension || '无扩展名文件'),
       recommendation: risk === 'forbidden' ? '建议保留' : '确认需要后再处理',

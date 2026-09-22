@@ -7,7 +7,7 @@ const { termMeanings } = require('./local-terms')
 const { recognitionPolicy } = require('./recognition-policy')
 const { resolveRecognition, layeredDescription } = require('./recognition-evidence')
 
-const FEATURE_VERSION = 9
+const FEATURE_VERSION = 10
 // Only canonical public product names may leave the machine, never a raw filename.
 const EXECUTABLE_PRODUCTS = new Map([
   ['steam', 'Steam'], ['origin', 'EA Origin'], ['originpro', 'OriginPro'],
@@ -35,18 +35,22 @@ const KIND_LABELS = {
   'trace-log': '事件跟踪日志',
   'log-file': '软件日志',
   'executable': 'Windows 可执行程序',
+  'program-resource': '程序组件或资源包',
+  'database': '数据库文件',
+  'ai-model': 'AI 模型文件',
+  'archive': '压缩归档文件',
   'unknown': '未确定'
 }
 const PRESERVED_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data',
   'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
   'database', 'program-resource', 'executable', 'design-project', 'personal-data', 'mail-data', 'ai-model', 'unknown'])
 
-function publicFeatures(target, { type = 'unknown', signature, folderOverview, recognitionEvidence } = {}) {
+function publicFeatures(target, { type = 'unknown', signature, folderOverview, recognitionEvidence, resolvedExplanation } = {}) {
   const normalized = path.normalize(String(target || ''))
   const isFolder = type === 'folder'
   const context = contextFor(normalized, isFolder ? 'folder' : undefined)
-  let explanation = resolveRecognition(explainFile({ path: normalized, type: isFolder ? 'folder' : 'file' }), signature, recognitionEvidence)
-  const description = layeredDescription(explanation, signature || { status: 'unknown' })
+  let explanation = resolvedExplanation || resolveRecognition(explainFile({ path: normalized, type: isFolder ? 'folder' : 'file' }), signature, recognitionEvidence)
+  const description = resolvedExplanation ? { roleKind: explanation.kind, what: explanation.what, impact: explanation.result } : layeredDescription(explanation, signature || { status: 'unknown' })
   const formatConflict = description.roleKind !== explanation.kind
   explanation = { ...explanation, kind: description.roleKind, what: description.what, result: description.impact }
   const nameClues = ['medical-data', 'security-data', 'account-data', 'chat-data'].includes(explanation.kind) ? [] : publicNameClues(normalized, isFolder ? 'folder' : type)
