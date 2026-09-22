@@ -21,7 +21,16 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   aiTestSearch: () => ipcRenderer.invoke('trashvoid:ai-test-search'),
   aiPreview: target => ipcRenderer.invoke('trashvoid:ai-preview', target),
   aiAnalyze: target => ipcRenderer.invoke('trashvoid:ai-analyze', target),
+  aiBatchAnalyze: (batchId, targets) => ipcRenderer.invoke('trashvoid:ai-batch-analyze', { batchId, targets }),
+  aiCancelBatch: batchId => ipcRenderer.invoke('trashvoid:ai-cancel-batch', batchId),
+  onAiBatchProgress: callback => {
+    const listener = (_event, value) => callback(value)
+    ipcRenderer.on('trashvoid:ai-batch-progress', listener)
+    return () => ipcRenderer.removeListener('trashvoid:ai-batch-progress', listener)
+  },
   aiTest: () => ipcRenderer.invoke('trashvoid:ai-test'),
+  saveExplanationFeedback: (snapshot, dimension, verdict) => ipcRenderer.invoke('trashvoid:save-explanation-feedback', { snapshot, dimension, verdict }),
+  explanationFeedbackSummary: () => ipcRenderer.invoke('trashvoid:explanation-feedback-summary'),
   openAiSource: target => ipcRenderer.invoke('trashvoid:open-ai-source', target),
   searchLocal: (query, drive, options = {}) => ipcRenderer.invoke('trashvoid:search-local', { query, drive, options }),
   cancelSearch: () => ipcRenderer.invoke('trashvoid:cancel-search'),

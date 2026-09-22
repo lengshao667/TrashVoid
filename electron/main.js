@@ -50,8 +50,13 @@ const {
 const activeScans = new Map()
 const { scanCapacity } = require('./capacity-scanner')
 const { buildSpaceAdvice, publicSpaceAdvice, validateAdviceDeletion } = require('./space-advisor')
+const { createFeedbackStore } = require('./explanation-feedback')
 const capacityScans = new Map()
 const spaceAdviceManifests = new Map()
+let feedbackStore
+function getFeedbackStore() {
+  return feedbackStore ||= createFeedbackStore(app.getPath('userData'))
+}
 async function capacityResponse(event, result, disk, meta = {}) {
   const apps = await listInstalledApps({ measureDirectories: false })
   const advice = buildSpaceAdvice({ candidates: result.adviceCandidates, apps, drive: disk.letter })
@@ -123,7 +128,20 @@ ipcMain.handle('trashvoid:ai-test-search', () => getAiService().testSearch())
 ipcMain.handle('trashvoid:ai-set-enabled', (_event, { enabled, consentScope }) => getAiService().setEnabled(enabled, consentScope))
 ipcMain.handle('trashvoid:ai-preview', (_event, target) => getAiService().preview(target))
 ipcMain.handle('trashvoid:ai-analyze', (_event, target) => getAiService().analyze(String(target || '')))
+ipcMain.handle('trashvoid:ai-batch-analyze', async (event, input) => {
+  const batchId = String(input?.batchId || '')
+  return getAiService().analyzeBatch(input?.targets, {
+    batchId,
+    onProgress: progress => {
+      if (!event.sender.isDestroyed()) event.sender.send('trashvoid:ai-batch-progress', progress)
+    }
+  })
+})
+ipcMain.handle('trashvoid:ai-cancel-batch', (_event, batchId) => getAiService().cancelBatch(String(batchId || '')))
 ipcMain.handle('trashvoid:ai-test', () => getAiService().analyze('', true))
+ipcMain.handle('trashvoid:save-explanation-feedback', (_event, { snapshot, dimension, verdict }) =>
+  getFeedbackStore().save(snapshot, dimension, verdict))
+ipcMain.handle('trashvoid:explanation-feedback-summary', () => getFeedbackStore().summary())
 ipcMain.handle('trashvoid:open-ai-source', (_event, target) => {
   const url = new URL(target)
   if (url.protocol !== 'https:') throw new Error('无效的来源链接')

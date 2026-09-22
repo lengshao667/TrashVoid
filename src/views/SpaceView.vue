@@ -13,6 +13,7 @@ const selectedDirectory = ref(null)
 const deletingAdvice = ref('')
 const removedAdviceIds = ref([])
 const api = window.trashVoidAPI
+const aiBatch = ref({ open: false, id: '', busy: false, status: '', total: 0, completed: 0, results: [], error: '' })
 const capacityRows = computed(() => selectedDirectory.value?.children || props.capacitySnapshot?.roots || [])
 const stopProgress = api?.onCapacityProgress?.(value => { if (value.scanId === scanId.value) progress.value = value })
 async function startCapacity() {
@@ -47,10 +48,63 @@ const adviceSections = computed(() => adviceGroups.value.flatMap(group => {
   }
   return [{ key: group.key, groupKey: group.key, title: group.title, note: group.note, items: group.items }]
 }))
+const aiBatchCandidates = computed(() => {
+  const seen = new Set()
+  const source = [
+    ...spaceItems(props.categories),
+    ...(props.capacitySnapshot?.advice?.groups || []).flatMap(group => group.items || [])
+  ]
+  return source.filter(item => {
+    const target = String(item.path || '')
+    const summary = String(item.summary || item.purposeSummary || item.what || '')
+    const key = target.toLowerCase()
+    if (!target || seen.has(key) || !/用途暂未确认|用途未确认|无法确认用途|无法准确判断|用途不明|未知/u.test(summary)) return false
+    if (/\\windows(?:\\|$)|\\programdata(?:\\|$)|\\system volume information(?:\\|$)/i.test(target)) return false
+    seen.add(key)
+    return true
+  }).slice(0, 30)
+})
+const stopAiBatchProgress = api?.onAiBatchProgress?.(value => {
+  if (!value || value.batchId !== aiBatch.value.id) return
+  const next = { ...aiBatch.value, status: value.status, completed: Number(value.completed) || 0, total: Number(value.total) || aiBatch.value.total }
+  if (value.status === 'item-completed' || value.status === 'item-failed') {
+    next.results = [...next.results, value.status === 'item-completed'
+      ? { path: value.path, status: 'completed', result: value.result }
+      : { path: value.path, status: 'failed', error: value.error || 'AI 识别失败' }]
+  }
+  aiBatch.value = next
+})
+onBeforeUnmount(() => stopAiBatchProgress?.())
 function toggleAdviceSection(key) {
   expandedAdvice.value = expandedAdvice.value.includes(key)
     ? expandedAdvice.value.filter(item => item !== key)
     : [...expandedAdvice.value, key]
+}
+async function startAiBatch() {
+  if (aiBatch.value.busy || !api?.aiBatchAnalyze) return
+  const candidates = aiBatchCandidates.value
+  if (!candidates.length) return ElMessage.info('当前没有明显缺少用途说明的项目。')
+  try {
+    const config = await api.aiSettings?.()
+    if (!config?.enabled) return ElMessage.info('请在设置 → 智能解释中配置并启用 API。')
+    await ElMessageBox.confirm(
+      `将按顺序分析 ${candidates.length} 个本地规则暂未确认用途的项目。只发送文件类型、公开名称线索和匿名统计，不发送文件正文；分析可能消耗 API 额度。`,
+      'AI 批量识别',
+      { confirmButtonText: '开始识别', cancelButtonText: '取消' }
+    )
+  } catch { return }
+  const batchId = globalThis.crypto?.randomUUID?.() || `ai-batch-${Date.now()}`
+  aiBatch.value = { open: true, id: batchId, busy: true, status: 'started', total: candidates.length, completed: 0, results: [], error: '' }
+  try {
+    const result = await api.aiBatchAnalyze(batchId, candidates.map(item => item.path))
+    aiBatch.value = { ...aiBatch.value, busy: false, status: result.status, total: result.total, completed: result.completed, results: result.results || [] }
+  } catch (error) {
+    aiBatch.value = { ...aiBatch.value, busy: false, status: 'failed', error: error.message || 'AI 批量识别失败' }
+  }
+}
+async function cancelAiBatch() {
+  if (!aiBatch.value.busy || !api?.aiCancelBatch) return
+  await api.aiCancelBatch(aiBatch.value.id)
 }
 watch(() => props.capacitySnapshot?.adviceToken, () => {
   removedAdviceIds.value = []
@@ -117,8 +171,27 @@ async function uninstallAdvice(item) {
       <el-button :disabled="busy" @click="$emit('feature', 'duplicates')">查找重复文件</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'large')">深入查找大文件</el-button>
       <el-button :type="mode === 'advice' ? 'primary' : undefined" :disabled="busy || !capacitySnapshot?.advice" @click="mode = 'advice'; selectedDirectory = null">清除建议</el-button>
+      <el-button v-if="capacitySnapshot && aiBatchCandidates.length" :disabled="busy || aiBatch.busy" @click="startAiBatch">AI 批量识别</el-button>
       <el-button :disabled="busy" @click="$emit('feature', 'reports')">导出分析报告</el-button>
     </nav>
+    <el-dialog v-model="aiBatch.open" title="AI 批量识别" width="620px" :close-on-click-modal="false" :show-close="!aiBatch.busy">
+      <p v-if="aiBatch.busy" class="batch-status">正在按顺序识别 {{ aiBatch.completed }} / {{ aiBatch.total }} 项；可以取消，已完成结果会保留。</p>
+      <p v-else-if="aiBatch.status === 'cancelled'" class="batch-status">已取消本次批量识别，已完成的 {{ aiBatch.completed }} 项结果仍然保留。</p>
+      <p v-else-if="aiBatch.error" class="batch-error">{{ aiBatch.error }}</p>
+      <p v-else class="batch-status">已完成 {{ aiBatch.completed }} / {{ aiBatch.total }} 项。结果仅用于补充说明，不会自动删除或移动文件。</p>
+      <el-progress v-if="aiBatch.total" :percentage="Math.round((aiBatch.completed / aiBatch.total) * 100)" :indeterminate="aiBatch.busy" :show-text="!aiBatch.busy" />
+      <div v-if="aiBatch.results.length" class="batch-results">
+        <article v-for="item in aiBatch.results" :key="item.path" :class="item.status === 'failed' ? 'batch-failed' : ''">
+          <strong>{{ item.path }}</strong>
+          <p v-if="item.status === 'completed'">{{ item.result?.text || '已完成识别' }}</p>
+          <p v-else>{{ item.error }}</p>
+        </article>
+      </div>
+      <template #footer>
+        <el-button v-if="aiBatch.busy" @click="cancelAiBatch">取消批量识别</el-button>
+        <el-button v-else type="primary" @click="aiBatch.open = false">知道了</el-button>
+      </template>
+    </el-dialog>
     <template v-if="capacitySnapshot && mode === 'advice'">
       <section class="advice-intro">
         <div><h2>清除建议</h2><p>这里只排列安装包、大文件、应用和系统内容；日常缓存仍在主页处理。</p></div>
@@ -188,5 +261,6 @@ async function uninstallAdvice(item) {
 .capacity-panel{padding:22px;margin:22px 0;border:1px solid #cfe1ef;border-radius:16px;background:#fff}.capacity-heading{display:flex;justify-content:space-between;align-items:center;gap:16px}.capacity-heading p{margin-bottom:0;font-size:12px}.capacity-totals{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:20px 0}.capacity-totals>div{display:flex;flex-direction:column;gap:6px}.capacity-totals strong{font-size:24px}.capacity-totals small{color:#63758b}.capacity-modes{margin-top:16px}.capacity-issue{overflow-wrap:anywhere;font-size:12px}.capacity-panel summary{font-size:12px;color:#3974a1;cursor:pointer}@media(max-width:700px){.capacity-totals{grid-template-columns:1fr}.capacity-heading{align-items:flex-start;flex-direction:column}}
 .space-page{max-width:1140px;margin:auto;padding:32px;color:#17243a}header{display:flex;justify-content:space-between;align-items:center;gap:20px}h1{font-size:28px;margin:0}p{color:#63758b;line-height:1.7;font-size:14px}nav{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 24px}.space-categories{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.space-categories>div{display:flex;flex-direction:column;gap:7px;background:#fff;border:1px solid #e2eaf3;padding:18px;border-radius:13px}.space-categories span{color:#63758b;font-size:13px}.space-categories strong{font-size:23px}.space-note{font-size:12px}.space-row{display:flex;align-items:center;gap:22px;padding:20px 0;border-bottom:1px solid #dce5f0}.space-description{flex:1;min-width:0}.space-item-title{display:flex;align-items:center;gap:10px}.space-item-title strong{overflow-wrap:anywhere}.space-item-title span{font-size:11px;color:#467498;white-space:nowrap}.space-description p{margin:6px 0}.space-description small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#7b8a9d}.space-size{white-space:nowrap}.space-actions{display:flex;gap:5px}.space-empty{text-align:center;padding:70px 0}.space-filters{margin:20px 0}
 .advice-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:18px 20px;margin-bottom:14px;border:1px solid #cfe1ef;border-radius:14px;background:#fff}.advice-intro h2{margin:0 0 5px}.advice-intro p{margin:0}.advice-partial{color:#a45d14}.advice-group{margin:14px 0 24px;padding:0 12px 12px;border:1px solid #dce6ef;border-left-width:5px;border-radius:14px;background:#fff}.advice-priority{border-left-color:#28ba91}.advice-confirm{border-left-color:#d39a31}.advice-forbidden{border-left-color:#c75b68}.advice-heading{width:100%;display:flex;align-items:center;gap:10px;padding:11px 10px;border:0;border-bottom:1px solid #cfeee2;border-radius:8px;background:#e9faf4;color:#177d69;text-align:left;font:inherit;cursor:pointer}.advice-heading:hover{background:#d9f5eb}.advice-heading:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}.advice-chevron{width:16px;font-size:20px;line-height:1}.advice-heading-main{display:flex;align-items:baseline;gap:10px;min-width:0;flex:1}.advice-heading-main strong{font-size:15px;white-space:nowrap}.advice-heading-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4c8d7e}.advice-heading>b{white-space:nowrap;font-size:12px;color:#287064}.advice-impact{color:#8a672c!important}.advice-blocked{padding:5px 9px;border-radius:7px;background:#f7e7e9;color:#a73949;font-size:12px;font-weight:700}.advice-row .space-actions{min-width:205px;justify-content:flex-end;flex-wrap:wrap}
+.batch-status,.batch-error{line-height:1.7}.batch-error{color:#b93349}.batch-results{max-height:300px;margin-top:16px;overflow:auto}.batch-results article{padding:10px 0;border-top:1px solid #e5edf4}.batch-results strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.batch-results p{margin:5px 0 0;font-size:12px;line-height:1.6}.batch-results .batch-failed p{color:#b93349}
 @media(max-width:700px){.space-page{padding:20px}.space-categories{grid-template-columns:repeat(2,1fr)}.space-row{flex-wrap:wrap}.space-description{flex-basis:70%}header{align-items:flex-start}}
 </style>

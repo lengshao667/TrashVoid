@@ -110,6 +110,46 @@ async function aiFixture(t, request, now, options = {}) {
   return { directory, service, config }
 }
 
+test('AI batch analysis queues unique targets and reports item progress', async t => {
+  let calls = 0
+  const { service } = await aiFixture(t, async () => {
+    calls++
+    return { choices: [{ message: { content: `批量回答 ${calls}` } }] }
+  })
+  const progress = []
+  const result = await service.analyzeBatch(['C:\\one.dat', 'C:\\two.dat', 'C:\\one.dat'], {
+    batchId: 'batch-fixture',
+    onProgress: value => progress.push(value)
+  })
+  assert.equal(result.status, 'completed')
+  assert.equal(result.total, 2)
+  assert.equal(result.completed, 2)
+  assert.equal(result.results.filter(item => item.status === 'completed').length, 2)
+  assert.equal(calls, 2)
+  assert.equal(progress[0].status, 'started')
+  assert.equal(progress.filter(item => item.status === 'item-completed').length, 2)
+  assert.equal(progress.at(-1).status, 'completed')
+})
+
+test('AI batch cancellation aborts the active item and leaves later items untouched', async t => {
+  let entered, signal
+  const started = new Promise(resolve => { entered = resolve })
+  const { service } = await aiFixture(t, async (_config, _key, _body, _mode, requestSignal) => {
+    signal = requestSignal
+    entered()
+    await new Promise((resolve, reject) => requestSignal.addEventListener('abort', () => reject(requestSignal.reason), { once: true }))
+    return { choices: [{ message: { content: '不会返回' } }] }
+  })
+  const pending = service.analyzeBatch(['C:\\first.dat', 'C:\\second.dat'], { batchId: 'cancel-fixture' })
+  await started
+  assert.equal(service.cancelBatch('cancel-fixture'), true)
+  const result = await pending
+  assert.equal(signal.aborted, true)
+  assert.equal(result.status, 'cancelled')
+  assert.equal(result.completed, 0)
+  assert.equal(result.results.length, 0)
+})
+
 test('AI serializes requests before asynchronous setup and releases its lock after failure', async t => {
   let started, release
   const entered = new Promise(resolve => { started = resolve })
