@@ -4,6 +4,7 @@ const { explainFile } = require('./file-explainer')
 const { describeSoftwarePurpose } = require('./software-purpose')
 const { publicNameClues } = require('./public-name-clues')
 const { termMeanings } = require('./local-terms')
+const { recognitionPolicy } = require('./recognition-policy')
 
 const FEATURE_VERSION = 7
 // Only canonical public product names may leave the machine, never a raw filename.
@@ -69,6 +70,7 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview } 
   const category = explanation.kind === 'executable' && purpose?.purposeConfidence > 0
     ? `${purpose.purposeLabel}程序`
     : KIND_LABELS[explanation.kind] || context.role?.what || '未确定'
+  const policy = recognitionPolicy({ explanation, type: isFolder ? 'folder' : type, signature, contextRole: context.role, purpose })
   return {
     schemaVersion: FEATURE_VERSION,
     objectType: isFolder ? '文件夹' : type === 'file' ? '文件' : '对象类型尚未核实',
@@ -88,6 +90,11 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview } 
     impact: explanation.result || '具体处理影响尚未确认。',
     preserve: explanation.preserve === true || isFolder || PRESERVED_KINDS.has(explanation.kind) || signature?.formatKind === 'executable' || PRESERVED_KINDS.has(signature?.formatKind),
     preserveReason: isFolder ? '不提供整夹删除，不代表目录用途未知；可建议逐项检查内容' : '用途说明不会改变本地清理权限',
+    recognitionTier: policy.tier,
+    recognitionConfidence: policy.confidence,
+    recognitionBasis: policy.localConclusion,
+    recognitionAiInstruction: policy.aiInstruction,
+    evidenceOrder: policy.evidenceOrder,
     folderOverview: isFolder && folderOverview ? folderOverview : null,
     evidence: [
       software !== '未确定' ? '匹配本地已知软件名称或目录特征' : '未确定软件归属',

@@ -1,6 +1,7 @@
 const path = require('node:path')
 const { describeSoftwarePurpose } = require('./software-purpose')
 const { formats } = require('./file-knowledge')
+const { annotateExplanation } = require('./recognition-policy')
 
 const winPath = path.win32
 const knownFileExtensions = new Set(formats.flatMap(([, , extensions]) => extensions.split(' ').map(extension => '.' + extension)))
@@ -10,14 +11,14 @@ const REGENERABLE_CACHE_EXTENSIONS = new Set([
 ])
 
 function createExplanation({ kind, what, result, source = 'local-rule', confidence, evidence }) {
-  return {
+  return annotateExplanation({
     kind,
     what,
     result,
     source,
     confidence: Number(confidence.toFixed(2)),
     evidence: [...new Set(evidence.filter(Boolean))]
-  }
+  })
 }
 
 function isProvenRegenerable(extension) {
