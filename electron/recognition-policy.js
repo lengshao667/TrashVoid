@@ -12,6 +12,10 @@ function clamp(value, fallback = 0) {
 }
 
 function tierFor(explanation = {}, { type = 'file', signature, contextRole, purpose } = {}) {
+  if (explanation.source === 'verified-context') return 'verified-context'
+  if (explanation.kind === 'unknown') return 'insufficient-evidence'
+  const extensionOnly = explanation.evidence?.some(value => /^文件格式：|^扩展名为/.test(value)) && !explanation.owner
+  if (extensionOnly && signature?.status !== 'verified') return 'weak-local-rule'
   if (type === 'folder' && explanation.confidence < 0.9) return 'insufficient-evidence'
   if (signature?.status === 'verified' && contextRole) return 'verified-format-and-context'
   if (signature?.status === 'verified') return 'verified-format'
@@ -28,7 +32,7 @@ function recognitionPolicy({ explanation = {}, type = 'file', signature, context
     ? '本地证据不足，不能把名称或后缀当成确定用途。'
     : tier === 'weak-local-rule'
       ? '本地结论来自较弱线索，只能作为待核实方向。'
-      : '本地结论来自应用、目录、格式或高置信规则，AI 不应推翻。'
+      : '优先结合本地证据；若发现可靠冲突证据，应说明冲突并保留不确定性，不得改变删除权限。'
   const aiInstruction = type === 'folder'
     ? '文件夹不能仅凭名称推断内部内容；先说明所属应用或目录角色，再明确内容仍未逐项验证。'
     : signature?.status === 'verified'

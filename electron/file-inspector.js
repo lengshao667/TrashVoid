@@ -6,24 +6,10 @@ const { describeSoftwarePurpose } = require('./software-purpose')
 const { validateSearchDeletion } = require('./local-search')
 const { readFileSignature } = require('./file-signature')
 const { readFolderOverview } = require('./folder-overview')
+const { collectRecognitionEvidence, resolveRecognition } = require('./recognition-evidence')
 
 const EXPLANATION_VERSION = 4
-function layeredDescription(explanation, signature) {
-  if (signature.status !== 'verified') return { what: explanation.what, impact: explanation.result, roleKind: explanation.kind }
-  const roleKind = explanation.kind
-  const archive = signature.formatKind === 'archive'
-  if (roleKind === 'partial-download') return { roleKind, what: `这是标记为未完成下载的 ${signature.formatLabel}，下载状态和内部格式是两回事。`, impact: '继续下载可能会用到它；移除会丢失当前已下载的部分内容。' }
-  if (archive && roleKind === 'temporary-file') return { roleKind, what: `这是以临时文件形式保存的 ${signature.formatLabel}，可能用于下载、安装或解包。`, impact: '如果任务仍在进行，移除可能中断任务；需要先确认所属软件和包内内容是否还需要。' }
-  if (signature.formatKind === 'program-resource' && ['unknown', 'temporary-file', 'program-resource'].includes(roleKind)) return {
-    roleKind: 'program-resource', what: '这是供软件加载的本地程序组件，用于提供软件功能，文件名里有 tmp 也不能当作普通临时垃圾。', impact: '移除可能导致依赖它的软件功能失效，需要先确认所属软件是否仍在使用。'
-  }
-  if (roleKind === 'temporary-file') return { roleKind, what: `这是以临时文件形式保存的 ${signature.formatLabel}，不能只凭临时文件名判断是否还需要。`, impact: '可能仍被下载、安装或软件工作过程使用；请先确认任务状态和内容。' }
-  if (roleKind === 'unknown') return { roleKind: signature.formatKind, what: `文件头显示这是 ${signature.formatLabel}；具体来源和用途还需要确认。`, impact: '格式已识别，但尚未验证具体内容，建议先查看所属软件或资料。' }
-  if (['media-file', 'document', 'archive', 'executable', 'installer', 'program-resource'].includes(roleKind) && roleKind !== signature.formatKind && !(roleKind === 'installer' && signature.formatKind === 'executable')) {
-    return { roleKind: signature.formatKind, what: `文件头显示这是 ${signature.formatLabel}，与文件名称所示的类型不同；具体用途需要确认。`, impact: '不要仅凭文件名打开或处理它；请先核对来源和所属软件。' }
-  }
-  return { roleKind, what: explanation.what, impact: explanation.result }
-}
+const { layeredDescription } = require('./recognition-evidence')
 
 const PRESERVE_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data',
   'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
@@ -40,9 +26,10 @@ function createFileInspector({ trashItem, exclusions = async () => [], now = Dat
     let stat
     try { stat = await fs.lstat(target) } catch { throw new Error('找不到这个位置，或没有读取权限，请检查路径。') }
     const type = stat.isDirectory() ? 'folder' : 'file'
-    const explanation = explainFile({ path: target, name: path.basename(target), type })
+    let explanation = explainFile({ path: target, name: path.basename(target), type })
     const signature = await readFileSignature(target, { role: explanation.kind, expectedStat: stat })
     if (signature.status === 'changed') throw new Error('文件在检查期间发生变化，请重新查看。')
+    explanation = resolveRecognition(explanation, signature, await collectRecognitionEvidence(target, explanation, type))
     const description = layeredDescription(explanation, signature)
     const folderOverview = type === 'folder' ? await readFolderOverview(target, { role: explanation.kind, expectedStat: stat }) : null
     if (folderOverview?.types.length && explanation.kind === 'unknown' && !explanation.localTranslation) description.what = `这个文件夹当前层主要包含${folderOverview.types.slice(0, 3).map(t => t.label).join('、')}，具体用途和所属软件还需要结合来源确认。`

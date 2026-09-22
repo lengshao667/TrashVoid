@@ -5,8 +5,9 @@ const { describeSoftwarePurpose } = require('./software-purpose')
 const { publicNameClues } = require('./public-name-clues')
 const { termMeanings } = require('./local-terms')
 const { recognitionPolicy } = require('./recognition-policy')
+const { resolveRecognition, layeredDescription } = require('./recognition-evidence')
 
-const FEATURE_VERSION = 8
+const FEATURE_VERSION = 9
 // Only canonical public product names may leave the machine, never a raw filename.
 const EXECUTABLE_PRODUCTS = new Map([
   ['steam', 'Steam'], ['origin', 'EA Origin'], ['originpro', 'OriginPro'],
@@ -40,14 +41,17 @@ const PRESERVED_KINDS = new Set(['system-data', 'security-data', 'account-data',
   'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
   'database', 'program-resource', 'executable', 'design-project', 'personal-data', 'mail-data', 'ai-model', 'unknown'])
 
-function publicFeatures(target, { type = 'unknown', signature, folderOverview } = {}) {
+function publicFeatures(target, { type = 'unknown', signature, folderOverview, recognitionEvidence } = {}) {
   const normalized = path.normalize(String(target || ''))
   const isFolder = type === 'folder'
   const context = contextFor(normalized, isFolder ? 'folder' : undefined)
-  const explanation = explainFile({ path: normalized, type: isFolder ? 'folder' : 'file' })
+  let explanation = resolveRecognition(explainFile({ path: normalized, type: isFolder ? 'folder' : 'file' }), signature, recognitionEvidence)
+  const description = layeredDescription(explanation, signature || { status: 'unknown' })
+  const formatConflict = description.roleKind !== explanation.kind
+  explanation = { ...explanation, kind: description.roleKind, what: description.what, result: description.impact }
   const nameClues = ['medical-data', 'security-data', 'account-data', 'chat-data'].includes(explanation.kind) ? [] : publicNameClues(normalized, isFolder ? 'folder' : type)
   const extension = !isFolder && /^\.[a-z0-9]{1,16}$/i.test(context.extension) ? context.extension : '未知'
-  let software = context.owner || '未确定'
+  let software = explanation.owner || context.owner || '未确定'
   if (!isFolder && extension === '.exe' && (!signature?.formatKind || signature.formatKind === 'executable')) {
     const product = EXECUTABLE_PRODUCTS.get(path.basename(normalized, path.extname(normalized)).toLowerCase())
     if (product) software = product
@@ -80,7 +84,7 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview } 
     softwarePurposeConfidence: purpose?.purposeConfidence || 0,
     extension: isFolder ? '不适用（文件夹）' : extension,
     category,
-    localDescription: purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
+    localDescription: explanation.source === 'verified-context' || formatConflict ? explanation.what : purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
     publicNameClues: nameClues,
     translatedNameClues: nameClues.filter(word => termMeanings.has(word)).map(word => ({ word, meaning: termMeanings.get(word) })),
     domain: explanation.domain || null,
