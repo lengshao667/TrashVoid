@@ -13,6 +13,86 @@ function normalizedText(value) {
 
 const PURPOSE_RULES = [
   {
+    category: 'system-component', label: '显卡调校工具', confidence: 0.995,
+    pattern: /msi afterburner|afterburner|armoury crate|asus armoury/,
+    summary: (name) => `${name} 是用于监控、调节显卡或电脑硬件性能的硬件管理工具。`
+  },
+  {
+    category: 'utility', label: '外设管理工具', confidence: 0.995,
+    pattern: /logitech g hub|razer synapse|steelseries gg|nzxt cam|corsair icue/,
+    summary: (name) => `${name} 是用于配置键鼠、耳机、灯效或其他电脑外设的管理工具。`
+  },
+  {
+    category: 'system-component', label: '硬件检测工具', confidence: 0.995,
+    pattern: /hwinfo|hwmonitor|crystaldiskinfo|crystal disk info|speccy/,
+    summary: (name) => `${name} 是用于查看硬件型号、温度、健康状态或运行参数的检测工具。`
+  },
+  {
+    category: 'utility', label: '固态硬盘管理工具', confidence: 0.995,
+    pattern: /samsung magician|crucial storage executive|wd dashboard|intel ssd toolbox/,
+    summary: (name) => `${name} 是用于查看固态硬盘状态、更新固件和执行维护操作的存储管理工具。`
+  },
+  {
+    category: 'utility', label: '磁盘分区工具', confidence: 0.995,
+    pattern: /diskgenius|minitool partition|easeus partition|aomei partition|partition assistant/,
+    summary: (name) => `${name} 是用于管理磁盘分区、文件系统和磁盘空间的维护工具。`
+  },
+  {
+    category: 'utility', label: '备份恢复工具', confidence: 0.995,
+    pattern: /acronis|macrium reflect|easeus todo backup|veeam agent|paragon backup|cobian backup/,
+    summary: (name) => `${name} 是用于创建备份、制作系统镜像和恢复文件或系统的工具。`
+  },
+  {
+    category: 'cloud-download', label: '文件同步工具', confidence: 0.995,
+    pattern: /synology drive|synology hyper backup|freefilesync|goodsync|resilio sync|syncthing/,
+    summary: (name) => `${name} 是用于在电脑、服务器或云端之间同步和备份文件的工具。`
+  },
+  {
+    category: 'security', label: '加密存储工具', confidence: 0.995,
+    pattern: /veracrypt|cryptomator|bitlocker/,
+    summary: (name) => `${name} 是用于加密磁盘、文件夹或移动存储内容的安全工具。`
+  },
+  {
+    category: 'security', label: '密码管理工具', confidence: 0.995,
+    pattern: /keepass|bitwarden|1password|dashlane|lastpass/,
+    summary: (name) => `${name} 是用于安全保存、生成和填写账号密码的密码管理工具。`
+  },
+  {
+    category: 'office', label: 'OCR 扫描工具', confidence: 0.995,
+    pattern: /abbyy finereader|finereader|omnipage|onenote ocr|\bocr\b/,
+    summary: (name) => `${name} 是用于从扫描件或图片中识别文字并转换为可编辑文档的 OCR 工具。`
+  },
+  {
+    category: 'office', label: '翻译工具', confidence: 0.995,
+    pattern: /deepl|有道翻译|youdao translator|google translate|彩云小译|papago/,
+    summary: (name) => `${name} 是用于翻译文本、文档或网页内容的语言工具。`
+  },
+  {
+    category: 'office', label: '财务管理软件', confidence: 0.995,
+    pattern: /quickbooks|quicken|金蝶|用友|yonyou|kingdee|moneydance/,
+    summary: (name) => `${name} 是用于记账、财务核算、发票或企业经营数据管理的软件。`
+  },
+  {
+    category: 'office', label: '学习与文献管理工具', confidence: 0.995,
+    pattern: /zotero|mendeley|anki|calibre|overleaf|kindle/,
+    summary: (name) => `${name} 是用于管理学习资料、论文文献、电子书或记忆卡片的工具。`
+  },
+  {
+    category: 'design', label: '出版排版工具', confidence: 0.995,
+    pattern: /adobe indesign|\bindesign\b|coreldraw|affinity publisher|quarkxpress/,
+    summary: (name) => `${name} 是用于书籍、海报、杂志或印刷品排版设计的出版工具。`
+  },
+  {
+    category: 'development', label: '嵌入式开发工具', confidence: 0.995,
+    pattern: /arduino ide|platformio|stm32cubeide|keil uvision|\bkeil\b|mplab x|esp idf|esp-idf/,
+    summary: (name) => `${name} 是用于编写、编译和烧录单片机、开发板或嵌入式设备程序的开发工具。`
+  },
+  {
+    category: 'development', label: '云端与自动化运维工具', confidence: 0.995,
+    pattern: /aws cli|azure cli|terraform|jenkins|gitlab runner|ansible|\bhelm\b/,
+    summary: (name) => `${name} 是用于部署云资源、自动执行构建或管理服务器环境的运维工具。`
+  },
+  {
     category: 'design', label: 'Adobe 图像处理工具', confidence: 0.995,
     pattern: /adobe photoshop|\bphotoshop\b/,
     summary: (name) => `${name} 是用于修图、合成、绘画和图像处理的 Adobe 图像创作工具。`

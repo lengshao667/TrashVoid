@@ -90,7 +90,10 @@ const domains = [
     ['document', '漫画或图文阅读包，用于保存按顺序阅读的页面', 'cbz cbr cb7'],
     ['document', '电子书文件，用于保存可阅读的文字和排版', 'fb2 lit'],
     ['unknown', 'PDB 文件可能是程序调试符号、分子结构或电子书数据，需结合软件确认', 'pdb'],
-    ['unknown', 'PUB 文件可能是出版文档或公钥文件，需结合软件和位置确认', 'pub']
+    ['unknown', 'PUB 文件可能是出版文档或公钥文件，需结合软件和位置确认', 'pub'],
+    ['personal-data', '财务软件交换数据，可能包含账户、交易或账务记录', 'ofx qbo qfx qif iif'],
+    ['development-source', '翻译资源文件，保存界面文字及其多语言对应关系', 'po pot mo xlf xliff'],
+    ['document', 'OCR 识别结果或版面数据，可能对应扫描文档的文字层', 'hocr alto']
   ] },
   { id: 'development', name: '编程与软件开发', formats: [
     ['development-source', 'JavaScript 模块或 TypeScript 模块源文件', 'mjs cjs cts'],

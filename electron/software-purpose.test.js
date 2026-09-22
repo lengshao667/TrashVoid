@@ -75,6 +75,23 @@ test('Expanded application rules describe concrete roles across major domains', 
   for (const [name, wording] of examples) assert.match(describeSoftwarePurpose({ name }).purposeSummary, wording)
 })
 
+test('Second application expansion covers hardware, safety, productivity and operations', () => {
+  const examples = [
+    ['MSI Afterburner', /监控、调节显卡/],
+    ['CrystalDiskInfo', /硬件型号、温度、健康状态/],
+    ['Macrium Reflect', /创建备份、制作系统镜像/],
+    ['Synology Drive', /同步和备份文件/],
+    ['KeePass', /保存、生成和填写账号密码/],
+    ['ABBYY FineReader', /扫描件或图片中识别文字/],
+    ['DeepL', /翻译文本、文档或网页/],
+    ['QuickBooks', /记账、财务核算/],
+    ['Zotero', /学习资料、论文文献/],
+    ['Arduino IDE', /单片机、开发板或嵌入式设备/],
+    ['Terraform', /部署云资源、自动执行构建/]
+  ]
+  for (const [name, wording] of examples) assert.match(describeSoftwarePurpose({ name }).purposeSummary, wording)
+})
+
 test('A program inside a game library is recognized as a game', () => {
   const result = describeSoftwarePurpose({
     name: 'Unknown Adventure',
