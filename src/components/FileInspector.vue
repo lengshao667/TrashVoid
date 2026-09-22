@@ -11,7 +11,6 @@ const busy = ref(false)
 const error = ref('')
 const moved = ref(false)
 const aiAnswer = ref(null)
-const feedback = ref({ purpose: '', impact: '' })
 const aiPurpose = computed(() => corePurpose(aiAnswer.value?.id === item.value?.id ? aiAnswer.value?.text : ''))
 const purpose = computed(() => aiPurpose.value || corePurpose(item.value?.what) || '具体用途暂不明确，建议保留。')
 const api = window.trashVoidAPI
@@ -55,15 +54,8 @@ async function remove() {
   catch (e) { error.value = e.message || '文件没有被移动。' }
   finally { busy.value = false }
 }
-async function rate(dimension, verdict) {
-  if (!item.value || !api?.saveExplanationFeedback) return
-  try {
-    await api.saveExplanationFeedback(item.value, dimension, verdict)
-    feedback.value = { ...feedback.value, [dimension]: verdict }
-  } catch (e) { error.value = e.message || '反馈没有保存。' }
-}
 watch(() => props.initialPath, value => {
-  if (value) { target.value = value; feedback.value = { purpose: '', impact: '' }; analyze(); emit('started') }
+  if (value) { target.value = value; analyze(); emit('started') }
 }, { immediate: true })
 </script>
 
@@ -93,10 +85,6 @@ watch(() => props.initialPath, value => {
         <button v-if="item.canDelete && !moved" type="button" :disabled="busy || disabled" @click="remove">移入回收站</button>
       </div>
       <InlineAiExplanation :item="item" :disabled="busy || disabled || moved" @answer="aiAnswer = $event" />
-      <div v-if="api?.saveExplanationFeedback" class="explanation-feedback" aria-label="反馈本地解释">
-        <div><span>用途说明：</span><button type="button" :class="{ selected: feedback.purpose === 'accurate' }" @click="rate('purpose', 'accurate')">准确</button><button type="button" :class="{ selected: feedback.purpose === 'inaccurate' }" @click="rate('purpose', 'inaccurate')">不准确</button><button type="button" :class="{ selected: feedback.purpose === 'unsure' }" @click="rate('purpose', 'unsure')">不确定</button></div>
-        <div><span>处理影响：</span><button type="button" :class="{ selected: feedback.impact === 'accurate' }" @click="rate('impact', 'accurate')">准确</button><button type="button" :class="{ selected: feedback.impact === 'inaccurate' }" @click="rate('impact', 'inaccurate')">不准确</button><button type="button" :class="{ selected: feedback.impact === 'unsure' }" @click="rate('impact', 'unsure')">不确定</button></div>
-      </div>
     </div>
     <p v-else class="inspector-hint">看不懂的缓存、安装包、游戏文件，都可以从这里开始。分析会说明已知用途，无法确认的内容会明确标出。</p>
   </section>
@@ -112,5 +100,4 @@ button:disabled{opacity:.55;cursor:default}.inspector-picker,.inspector-actions{
 .inspector-hint{margin-top:18px}.inspector-result{margin-top:18px;padding-top:16px;border-top:1px solid #e6edf5}.inspector-item-title{display:flex;gap:12px;justify-content:space-between;align-items:baseline}.inspector-item-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.inspector-item-title span{white-space:nowrap;font-size:12px;color:#63758b}.inspector-purpose{font-size:15px;color:#17243a}.inspector-result b{color:#8b6519}.inspector-error{color:#b93349}.inspector-path{overflow-wrap:anywhere}details{margin-top:12px}summary{font-size:12px;color:#28668e;cursor:pointer}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}
 @media(max-width:650px){.file-inspector{padding:18px}form{flex-wrap:wrap}}
 .inspector-purpose{line-height:1.7;margin:12px 0 8px;overflow-wrap:anywhere}.inspector-advice{margin:0 0 12px}.inspector-path{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#7b8b9c}
-.explanation-feedback{margin-top:14px;padding-top:12px;border-top:1px solid #e6edf5;color:#63758b;font-size:12px;line-height:2}.explanation-feedback>div{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.explanation-feedback span{min-width:68px}.explanation-feedback button{padding:2px 7px;font-size:11px;color:#63758b}.explanation-feedback button.selected{border-color:#2bbd91;background:#e8faf3;color:#177d69}
 </style>
