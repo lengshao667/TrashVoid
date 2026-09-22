@@ -163,16 +163,6 @@ ipcMain.handle('trashvoid:ai-test-search', () => getAiService().testSearch())
 ipcMain.handle('trashvoid:ai-set-enabled', (_event, { enabled, consentScope }) => getAiService().setEnabled(enabled, consentScope))
 ipcMain.handle('trashvoid:ai-preview', (_event, target) => getAiService().preview(target))
 ipcMain.handle('trashvoid:ai-analyze', (_event, target) => getAiService().analyze(String(target || '')))
-ipcMain.handle('trashvoid:ai-batch-analyze', async (event, input) => {
-  const batchId = String(input?.batchId || '')
-  return getAiService().analyzeBatch(input?.targets, {
-    batchId,
-    onProgress: progress => {
-      if (!event.sender.isDestroyed()) event.sender.send('trashvoid:ai-batch-progress', progress)
-    }
-  })
-})
-ipcMain.handle('trashvoid:ai-cancel-batch', (_event, batchId) => getAiService().cancelBatch(String(batchId || '')))
 ipcMain.handle('trashvoid:ai-test', () => getAiService().analyze('', true))
 ipcMain.handle('trashvoid:save-explanation-feedback', (_event, { snapshot, dimension, verdict }) =>
   getFeedbackStore().save(snapshot, dimension, verdict))

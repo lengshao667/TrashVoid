@@ -98,7 +98,6 @@ function createAiService({ directory, encryption, request = requestJson, search 
   const cache = new Map()
   let busy = false
   let activeRequest = null
-  let activeBatch = null
   let requestSequence = 0
   let saving = false
   let settingsEpoch = 0
@@ -128,7 +127,7 @@ function createAiService({ directory, encryption, request = requestJson, search 
     return { enabled: config.enabled === true, autoExplain: searchConsentReady && config.enabled === true && config.autoExplain === true, consentScope: scopeFor(config), provider: config.provider || (config.model ? 'qwen' : 'compatible'), baseUrl: config.baseUrl || 'https://api.deepseek.com', model: config.model || 'deepseek-v4-flash', workspace: config.workspace || '', hasKey: !!config.secret, searchProvider, searchHasKey: !!config.searchSecret, ...searchState(config) }
   }
   async function save(input) {
-    if (busy || saving || activeBatch) throw new Error('AI 操作正在进行，请完成后再修改设置。')
+    if (busy || saving) throw new Error('AI 操作正在进行，请完成后再修改设置。')
     saving = true
     try {
     if (!/^[a-zA-Z0-9._:/-]{1,150}$/.test(input.model || '')) throw new Error('模型名称格式无效')
@@ -164,7 +163,7 @@ function createAiService({ directory, encryption, request = requestJson, search 
     } finally { saving = false }
   }
   async function saveSearch(input) {
-    if (busy || saving || activeBatch) throw new Error('AI 操作正在进行，请完成后再修改搜索设置。')
+    if (busy || saving) throw new Error('AI 操作正在进行，请完成后再修改搜索设置。')
     if (!input || !['tavily', 'brave', 'none'].includes(input.searchProvider)) throw new Error('请选择 Tavily、Brave Search 或关闭联网')
     saving = true
     try {
@@ -183,7 +182,7 @@ function createAiService({ directory, encryption, request = requestJson, search 
     } finally { saving = false }
   }
   async function testSearch() {
-    if (busy || saving || activeBatch) throw new Error('已有 AI 请求正在进行，请稍后再试')
+    if (busy || saving) throw new Error('已有 AI 请求正在进行，请稍后再试')
     busy = true
     const startedEpoch = settingsEpoch
     try {
@@ -199,7 +198,7 @@ function createAiService({ directory, encryption, request = requestJson, search 
   }
   async function setEnabled(enabled, consentScope) {
     if (typeof enabled !== 'boolean') throw new Error('AI 开关参数无效')
-    if (saving || activeBatch || (enabled && busy)) throw new Error('AI 操作正在进行，请稍后再试。')
+    if (saving || (enabled && busy)) throw new Error('AI 操作正在进行，请稍后再试。')
     saving = true
     try {
       if (!enabled && activeRequest) activeRequest.controller.abort(settingsChangedError())
@@ -218,7 +217,6 @@ function createAiService({ directory, encryption, request = requestJson, search 
   }
   async function preview(target) { return (await targetContext(target)).features }
   async function analyze(target, test = false, automatic = false, options = {}) {
-    if (activeBatch && options.batch !== true) throw new Error('批量 AI 识别正在进行，请稍后再试。')
     if (busy) {
       const previous = activeRequest
       if (automatic && previous?.automatic) {
@@ -320,56 +318,7 @@ function createAiService({ directory, encryption, request = requestJson, search 
       finishRequest()
     }
   }
-  async function analyzeBatch(targets, options = {}) {
-    if (activeBatch || busy || saving) throw new Error('已有 AI 请求正在进行，请稍后再试。')
-    if (!Array.isArray(targets)) throw new Error('批量识别目标无效。')
-    const uniqueTargets = []
-    const seen = new Set()
-    for (const value of targets) {
-      if (typeof value !== 'string' || !value.trim()) continue
-      const target = value.trim()
-      const key = path.win32.normalize(target).toLowerCase()
-      if (!seen.has(key)) { seen.add(key); uniqueTargets.push(target) }
-    }
-    if (!uniqueTargets.length) throw new Error('没有可以分析的项目。')
-    if (uniqueTargets.length > 30) throw new Error('一次最多分析 30 个项目。')
-    const config = await load()
-    if (!config.enabled) throw new Error('请先在设置 → 智能解释中配置并启用 API。')
-    const batchId = String(options.batchId || randomUUID())
-    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {}
-    activeBatch = { id: batchId, cancelled: false }
-    const results = []
-    const emit = payload => { try { onProgress({ batchId, total: uniqueTargets.length, ...payload }) } catch {} }
-    emit({ status: 'started', completed: 0 })
-    try {
-      for (let index = 0; index < uniqueTargets.length; index += 1) {
-        if (activeBatch.cancelled) break
-        const target = uniqueTargets[index]
-        try {
-          const result = await analyze(target, false, false, { ...options, batch: true })
-          results.push({ path: target, status: 'completed', result })
-          emit({ status: 'item-completed', index: index + 1, completed: results.length, path: target, result })
-        } catch (error) {
-          if (activeBatch?.cancelled) break
-          const item = { path: target, status: 'failed', error: error.message || 'AI 识别失败' }
-          results.push(item)
-          emit({ status: 'item-failed', index: index + 1, completed: results.length, path: target, error: item.error })
-        }
-      }
-      const status = activeBatch.cancelled ? 'cancelled' : 'completed'
-      emit({ status, completed: results.length })
-      return { batchId, status, total: uniqueTargets.length, completed: results.length, results }
-    } finally {
-      if (activeBatch?.id === batchId) activeBatch = null
-    }
-  }
-  function cancelBatch(batchId) {
-    if (!activeBatch || (batchId && activeBatch.id !== batchId)) return false
-    activeBatch.cancelled = true
-    if (activeRequest) activeRequest.controller.abort(requestReplacedError())
-    return true
-  }
-  return { settings, save, saveSearch, testSearch, setEnabled, preview, analyze, analyzeBatch, cancelBatch, analyzeAutomatic: (target, options) => analyze(target, false, true, options) }
+  return { settings, save, saveSearch, testSearch, setEnabled, preview, analyze, analyzeAutomatic: (target, options) => analyze(target, false, true, options) }
 }
 function requestJson(config, key, body, mode = 'chat', signal) {
   return new Promise((resolve, reject) => {
