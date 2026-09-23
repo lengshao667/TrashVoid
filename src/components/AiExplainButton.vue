@@ -22,7 +22,20 @@ async function explain() {
     await ElMessageBox.confirm(h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, previewText), 'AI 分析', { confirmButtonText: '开始分析', cancelButtonText: '取消' })
     if (target !== props.path) return
     window.dispatchEvent(new CustomEvent('trashvoid-ai-analysis-start', { detail: { path: target } }))
-    api.aiAnalyze(target).catch((error) => ElMessage.error(error.message || 'AI 识别失败'))
+    const result = await api.aiAnalyze(target)
+    if (target !== props.path) return
+    const content = [h('p', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: '1.8' } }, result.text)]
+    const sources = (result.sources || []).filter(source => source.relevant && source.url).slice(0, 3)
+    if (sources.length) {
+      content.push(h('p', { style: { marginTop: '16px', color: '#63758b', fontSize: '12px' } }, '联网来源：'))
+      for (const source of sources) content.push(h('button', {
+        type: 'button',
+        title: source.title,
+        style: { display: 'block', padding: '3px 0', border: 0, background: 'none', color: '#176e9e', cursor: 'pointer' },
+        onClick: () => api.openAiSource?.(source.url)
+      }, source.domain || source.title))
+    }
+    await ElMessageBox.alert(h('div', { style: { overflowWrap: 'anywhere' } }, content), '联网资料与简单解释', { confirmButtonText: '知道了' })
   } catch (e) { if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message || '识别失败') }
   finally { busy.value = false }
 }

@@ -1,6 +1,11 @@
 // Keep a complete purpose sentence; never cut a safety condition halfway through.
 export function corePurpose(value) {
   const text = String(value || '').trim().replace(/^\s*(?:用途|说明|解释)\s*[:：]\s*/, '')
+  if (/^(?:官方资料|公开资料)[:：]/u.test(text)) {
+    const sentences = text.match(/[^。！？\n]+[。！？]?/gu)?.map(sentence => sentence.trim()).filter(Boolean) || []
+    const summary = sentences.slice(0, 2).join('')
+    return summary.length <= 180 ? summary : ''
+  }
   const sentence = text.match(/^[^。！？\n]+[。！？]?/)?.[0]?.trim() || ''
   return sentence.length <= 100 ? sentence : ''
 }
