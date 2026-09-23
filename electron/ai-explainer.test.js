@@ -72,6 +72,28 @@ test('AI public features carry a specific component purpose for folders', () => 
   assert.match(features.softwarePurposeSummary, /授权验证/)
   assert.match(features.localDescription, /授权验证/)
 })
+
+test('Windows Cursors uses its confirmed local purpose without a model request', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows system directory fixture')
+  const target = 'C:\\Windows\\Cursors'
+  const stat = await fs.stat(target).catch(() => null)
+  if (!stat?.isDirectory()) return t.skip('Windows Cursors unavailable')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-cursors-settings-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const service = createAiService({ directory, encryption: { isEncryptionAvailable: () => false },
+    request: async () => assert.fail('Known Windows resource folders must not require a model call'),
+    search: async () => assert.fail('Known Windows resource folders must not require web search') })
+  await service.save({ enabled: true, provider: 'compatible', baseUrl: 'http://127.0.0.1:11434/v1', model: 'test-fixture', searchProvider: 'none' })
+  const preview = await service.preview(target)
+  assert.equal(preview.software, 'Windows')
+  assert.match(preview.localDescription, /鼠标指针/)
+  assert.deepEqual(preview.publicNameClues, ['cursors'])
+  const answer = await service.analyze(target)
+  assert.match(answer.text, /Windows 鼠标指针资源/)
+  assert.equal(answer.search.status, 'not-needed')
+  await service.save({ enabled: true, provider: 'compatible', baseUrl: 'http://127.0.0.1:11434/v1', model: 'test-fixture', searchProvider: 'deepseek' })
+  assert.match((await service.analyze(target)).text, /Windows 鼠标指针资源/)
+})
 test('AI keeps keys private, sends only public features, and reuses results', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-'))
   t.after(() => fs.rm(directory, { recursive: true, force: true }))

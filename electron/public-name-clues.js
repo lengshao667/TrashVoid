@@ -7,7 +7,8 @@ const TECHNICAL_WORDS = new Set([
   'config', 'settings', 'plugin', 'plugins', 'extension', 'update', 'patch', 'crash', 'dump', 'log', 'logs',
   'temp', 'tmp', 'package', 'node', 'dll', 'pak', 'asset', 'assets', 'driver', 'media', 'archive', 'data',
   'model', 'engine', 'cloud', 'browser', 'chromium', 'microsoft', 'chrome', 'edge', 'firefox', 'steam',
-  'epic', 'unreal', 'unity', 'hogwarts', 'cisco', 'packet', 'tracer', 'music', 'video', 'photo', 'document', 'documents'
+  'epic', 'unreal', 'unity', 'hogwarts', 'cisco', 'packet', 'tracer', 'music', 'video', 'photo', 'document', 'documents',
+  'cursor', 'cursors', 'fonts', 'wallpaper', 'themes'
 ])
 const PRIVATE_WORDS = new Set(['private', 'secret', 'salary', 'payroll', 'password', 'passwd', 'token', 'apikey', 'phone', 'address', 'resume', 'idcard', 'bank', 'medical', 'confidential'])
 const UUID = /^[a-f0-9]{8}-[a-f0-9-]{20,}$/i

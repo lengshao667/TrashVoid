@@ -5,6 +5,11 @@ const { compoundFormats, contextualFormat } = require('./domain-knowledge')
 const { translateTechnicalName, localFolderRole } = require('./local-terms')
 const owners = [...software].sort((a, b) => b[0].length - a[0].length)
 const roles = [
+  { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\cursors(\\|$)/i, what: 'Windows 鼠标指针资源，用于显示普通、忙碌等鼠标指针及其动画', result: '不建议手动删除，缺少资源可能导致指针外观异常；请通过 Windows 鼠标指针设置管理。', preserve: true, confidence: 0.99 },
+  { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\fonts(\\|$)/i, what: 'Windows 字体资源，用于系统界面和应用中的文字显示', result: '不建议直接删除，请通过 Windows 字体设置管理。', preserve: true, confidence: 0.99 },
+  { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\media(\\|$)/i, what: 'Windows 系统声音资源，用于提示音和事件音效', result: '不建议直接删除，可能影响系统提示音；请通过声音设置管理。', preserve: true, confidence: 0.99 },
+  { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\web\\wallpaper(\\|$)/i, what: 'Windows 桌面壁纸资源，用于系统提供的背景图片', result: '不建议直接删除，请通过 Windows 个性化设置管理壁纸。', preserve: true, confidence: 0.99 },
+  { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\resources\\themes(\\|$)/i, what: 'Windows 主题资源，用于系统外观和主题样式', result: '不建议直接删除，请通过 Windows 个性化设置管理主题。', preserve: true, confidence: 0.99 },
   { kind: 'system-data', pattern: /^[a-z]:\\windows\\(winsxs|installer|system32|syswow64|servicing|assembly|prefetch)(\\|$)/i, what: 'Windows 系统组件或维护数据', result: advice['system-data'] },
   { kind: 'system-data', pattern: /\\(system volume information|\$recycle\.bin|windows defender\\quarantine)(\\|$)|^[a-z]:\\(pagefile\.sys|swapfile\.sys|hiberfil\.sys)$/i, what: '系统管理的数据', result: advice['system-data'] },
   { kind: 'security-data', pattern: /\\(\.ssh|\.gnupg|\.aws|\.azure|\.kube)(\\|$)|\\(id_rsa|id_ed25519|\.netrc|_netrc|\.git-credentials|\.env(?:\.[^\\]+)?)$/i, what: '凭据、密钥或私密环境配置', result: advice['security-data'] },
@@ -76,10 +81,15 @@ function contextFor(target = '', type) {
     return { owner, depth: at < 0 ? Infinity : boundedDirectory.slice(at + token.length + 1).split('\\').filter(Boolean).length }
   }).filter(match => Number.isFinite(match.depth)).sort((a, b) => a.depth - b.depth)
   const known = knownOwners[0]
-  const owner = combined.owner && (!known || combined.depth < known.depth) ? combined.owner : known?.owner || combined.owner || ''
+  let owner = combined.owner && (!known || combined.depth < known.depth) ? combined.owner : known?.owner || combined.owner || ''
   const extension = type === 'folder' ? '' : path.extname(normalized).toLowerCase()
   let role = roles.find(r => r.pattern?.test(normalized))
   let evidence = role ? `目录特征：${role.kind}` : ''
+  if (role?.owner === 'Windows' && type !== 'folder' &&
+      /^[a-z]:\\windows\\cursors\\/i.test(normalized) && !/\.(cur|ani|svg)$/i.test(normalized)) {
+    role = { ...role, what: 'Windows 鼠标指针目录中的文件，具体作用仍需结合文件格式确认', confidence: 0.85 }
+  }
+  if (role?.owner) owner = role.owner
   if (!role && /\\(chrome|edge|firefox|bravesoftware|vivaldi|chromium|opera software)\\/i.test(boundedDirectory) &&
       /^(history|bookmarks|favicons|web data|preferences|secure preferences|local state|places\.sqlite|logins\.json|key4\.db)$/i.test(path.basename(normalized))) {
     role = { kind: 'account-data', what: '浏览器的历史、书签或个人资料', result: '建议保留，请在浏览器内管理，不要当作普通缓存删除。' }
@@ -119,6 +129,14 @@ function contextFor(target = '', type) {
 }
 function enrichExplanation(input, original) {
   const context = contextFor(input?.path || input?.name, input?.type)
+  const normalized = path.normalize(String(input?.path || input?.name || ''))
+  // Unknown objects under the Windows root are still system-managed; known cache rules keep their own classification.
+  if (!context.role && original.kind === 'unknown' && /^[a-z]:\\windows(\\|$)/i.test(normalized)) {
+    return { ...original, kind: 'system-data', owner: 'Windows',
+      what: 'Windows 系统目录中的内容，具体功能尚未核实。', result: advice['system-data'],
+      source: 'system-location', preserve: true, confidence: 0.8,
+      evidence: ['位置位于 Windows 系统目录；尚未确认具体功能'] }
+  }
   if (context.role?.kind === 'database' && original.kind === 'thumbnail-cache' && /\\microsoft\\windows\\explorer\\thumbcache_[^\\]+\.db$/i.test(input?.path || '')) return original
   // A generic archive format must not hide a more precise update-cache rule.
   if (context.role?.kind === 'archive' && original.kind === 'windows-update-cache') return original

@@ -7,7 +7,7 @@ const { termMeanings } = require('./local-terms')
 const { recognitionPolicy } = require('./recognition-policy')
 const { resolveRecognition, layeredDescription } = require('./recognition-evidence')
 
-const FEATURE_VERSION = 10
+const FEATURE_VERSION = 11
 // Only canonical public product names may leave the machine, never a raw filename.
 const EXECUTABLE_PRODUCTS = new Map([
   ['steam', 'Steam'], ['origin', 'EA Origin'], ['originpro', 'OriginPro'],
@@ -35,6 +35,8 @@ const KIND_LABELS = {
   'trace-log': '事件跟踪日志',
   'log-file': '软件日志',
   'executable': 'Windows 可执行程序',
+  'system-data': 'Windows 系统资源',
+  'cursor-resource': '鼠标指针资源',
   'program-resource': '程序组件或资源包',
   'database': '数据库文件',
   'ai-model': 'AI 模型文件',
@@ -88,7 +90,7 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview, r
     softwarePurposeConfidence: purpose?.purposeConfidence || 0,
     extension: isFolder ? '不适用（文件夹）' : extension,
     category,
-    localDescription: explanation.source === 'verified-context' || formatConflict ? explanation.what : purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
+    localDescription: explanation.kind === 'system-data' || explanation.source === 'verified-context' || formatConflict ? explanation.what : purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
     publicNameClues: nameClues,
     translatedNameClues: nameClues.filter(word => termMeanings.has(word)).map(word => ({ word, meaning: termMeanings.get(word) })),
     domain: explanation.domain || null,

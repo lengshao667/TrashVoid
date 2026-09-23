@@ -245,8 +245,6 @@ function createAiService({ directory, encryption, request = requestJson, search 
       if (test && !config.model) throw new Error('请先保存 API 地址、模型和密钥。')
       if (automatic && (!config.autoExplain || config.searchProvider == null)) throw new Error('请重新打开 AI 解释并确认联网搜索范围。')
       const configuredSearch = config.searchProvider || 'none'
-      if (config.provider === 'compatible' && configuredSearch === 'deepseek') throw new Error(legacySearchMessage)
-      if (config.provider === 'compatible' && ['tavily', 'brave'].includes(configuredSearch) && !config.searchSecret) throw new Error('尚未配置搜索密钥，请在设置中保存 Tavily 或 Brave Search 的 Key。')
       const searchTerm = validateSearchTerm(options.searchTerm || '')
       const context = test ? null : await targetContext(target)
       if (controller.signal.aborted) throw abortError(controller.signal)
@@ -260,6 +258,18 @@ function createAiService({ directory, encryption, request = requestJson, search 
       const previous = cache.get(cacheKey)
       if (!test && previous && previous.expires > now()) return { ...previous.result, cached: true }
       cache.delete(cacheKey)
+      // A known Windows resource directory has a complete local answer; do not replace it with a model guess.
+      if (features.objectType === '文件夹' && features.kind === 'system-data' &&
+        features.software === 'Windows' && features.recognitionConfidence >= 0.99 &&
+        features.localDescription?.startsWith('Windows ')) {
+        const result = { text: features.localDescription, sources: [], grounded: false, features,
+          cached: false, searchProvider: configuredSearch, search: { status: 'not-needed', sourceCount: 0 } }
+        if (cache.size >= 100) cache.delete(cache.keys().next().value)
+        cache.set(cacheKey, { result, expires: now() + 10 * 60 * 1000 })
+        return result
+      }
+      if (config.provider === 'compatible' && configuredSearch === 'deepseek') throw new Error(legacySearchMessage)
+      if (config.provider === 'compatible' && ['tavily', 'brave'].includes(configuredSearch) && !config.searchSecret) throw new Error('尚未配置搜索密钥，请在设置中保存 Tavily 或 Brave Search 的 Key。')
       const compatible = config.provider === 'compatible'
       const webSearchConfigured = compatible && ['tavily', 'brave'].includes(configuredSearch)
       const webSearchQuery = webSearchConfigured ? searchQuery(features, searchTerm) : ''

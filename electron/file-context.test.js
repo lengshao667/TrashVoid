@@ -119,3 +119,31 @@ test('Folder purposes and user settings are recognized without reading contents'
   assert.equal(explainFile({ path: 'D:\\project\\.vscode\\settings.json' }).kind, 'software-config')
   assert.equal(explainFile({ path: 'C:\\Users\\u\\NTUSER.DAT' }).kind, 'system-data')
 })
+
+test('Windows resource folders have precise purposes and protected children', () => {
+  const examples = [
+    ['C:\\Windows\\Cursors', /鼠标指针/],
+    ['C:\\Windows\\Fonts', /字体/],
+    ['C:\\Windows\\Media', /系统声音/],
+    ['C:\\Windows\\Web\\Wallpaper', /壁纸/],
+    ['C:\\Windows\\Resources\\Themes', /主题/]
+  ]
+  for (const [target, purpose] of examples) {
+    const folder = explainFile({ path: target, type: 'folder' })
+    assert.equal(folder.kind, 'system-data')
+    assert.equal(folder.owner, 'Windows')
+    assert.match(folder.what, purpose)
+    assert.equal(folder.preserve, true)
+  }
+  const cursor = explainFile({ path: 'C:\\Windows\\Cursors\\aero_arrow.cur', type: 'file' })
+  assert.equal(cursor.kind, 'system-data')
+  assert.match(cursor.what, /鼠标指针/)
+  const unrelated = explainFile({ path: 'C:\\Windows\\Cursors\\notes.txt', type: 'file' })
+  assert.equal(unrelated.kind, 'system-data')
+  assert.match(unrelated.what, /具体作用仍需/)
+  assert.equal(explainFile({ path: 'D:\\User\\Cursors', type: 'folder' }).kind, 'unknown')
+  assert.doesNotMatch(explainFile({ path: 'C:\\Windows\\CursorsBackup', type: 'folder' }).what, /鼠标指针/)
+  assert.equal(explainFile({ path: 'C:\\Windows\\SoftwareDistribution\\Download\\data.cab', type: 'file' }).kind, 'windows-update-cache')
+  assert.match(explainFile({ path: 'C:\\Windows\\Unlisted', type: 'folder' }).what, /具体功能尚未核实/)
+  assert.equal(explainFile({ path: 'D:\\User\\busy.ani', type: 'file' }).kind, 'cursor-resource')
+})

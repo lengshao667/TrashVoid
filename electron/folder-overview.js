@@ -8,6 +8,7 @@ const labels = { document: '文档或表格', 'media-file': '图片、音频或�
   installer: '安装包', executable: '程序文件', 'program-resource': '程序组件', 'development-source': '源代码',
   'development-dependency': '开发依赖', 'software-config': '配置文件', database: '数据库',
   'ai-model': 'AI 模型', 'design-project': '工程文件', 'game-save': '游戏存档', 'backup-file': '备份文件',
+  'cursor-resource': '鼠标指针资源',
   'virtual-disk': '虚拟磁盘', 'disk-image': '磁盘镜像', 'log-file': '日志', 'temporary-file': '临时文件',
   'partial-download': '未完成下载', 'mail-data': '邮件资料', 'personal-data': '个人资料', 'research-data': '科研或分析数据', 'medical-data': '医学或生物数据' }
 const kinds = new Map(formats.flatMap(([kind, , extensions]) => extensions.split(' ').map(ext => ['.' + ext, kind])))
