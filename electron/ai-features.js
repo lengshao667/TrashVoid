@@ -91,7 +91,7 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview, r
     softwarePurposeConfidence: purpose?.purposeConfidence || 0,
     extension: isFolder ? '不适用（文件夹）' : extension,
     category,
-    localDescription: explanation.kind === 'system-data' || explanation.source === 'verified-context' || formatConflict ? explanation.what : purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
+    localDescription: explanation.kind === 'system-data' || explanation.source === 'verified-context' || formatConflict || (isFolder && context.role?.ownerSpecific) ? explanation.what : purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
     publicNameClues: nameClues,
     translatedNameClues: nameClues.filter(word => termMeanings.has(word)).map(word => ({ word, meaning: termMeanings.get(word) })),
     domain: explanation.domain || null,

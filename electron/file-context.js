@@ -140,7 +140,7 @@ function enrichExplanation(input, original) {
   if (context.role?.kind === 'database' && original.kind === 'thumbnail-cache' && /\\microsoft\\windows\\explorer\\thumbcache_[^\\]+\.db$/i.test(input?.path || '')) return original
   // A generic archive format must not hide a more precise update-cache rule.
   if (context.role?.kind === 'archive' && original.kind === 'windows-update-cache') return original
-  if (original.kind === 'application-folder' && !context.role) return original
+  if (original.kind === 'application-folder' && !context.role) return context.owner ? { ...original, owner: context.owner } : original
   if (context.role && original.source === 'local-rule' &&
     ['executable', 'program-resource'].includes(original.kind) && original.confidence >= 0.9) {
     return { ...original, owner: context.owner, evidence: [...(original.evidence || []), '路径包含已知软件名称：' + context.owner] }

@@ -10,7 +10,7 @@ const products = [
   ['网易云音乐', ['cloudmusic', 'neteasecloudmusic', '网易云音乐']],
   ['QQ 音乐', ['qqmusic', 'qq音乐']],
   ['剪映专业版', ['jianyingpro', 'capcut', '剪映']],
-  ['Steam', ['steam']], ['Epic Games', ['epicgames']]
+  ['Steam', ['steam']], ['Epic Games', ['epicgames']], ['Flash中心', ['flashcenter', 'flash center']]
 ]
 const functions = [
   { suffixes: ['download', 'downloads', '下载'], kind: 'personal-data', what: '本地下载文件夹，用来保存下载到电脑的资料，不是普通缓存', result: '不建议整夹删除；先查看下载内容，只处理确认不再需要的文件。' },

@@ -95,10 +95,12 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
       stemPurpose.purposeConfidence >= 0.9 && stemPurpose.purposeCategory === folderPurpose.purposeCategory
     )
     if (folderPurpose.purposeConfidence >= 0.9 && purposeExistsWithoutSuffix) {
-      const folderKind = folderPurpose.purposeCategory === 'game' ? '游戏安装目录' : '应用数据目录'
+      const folderKind = folderPurpose.purposeCategory === 'game'
+        ? '游戏文件夹'
+        : /\\(program files(?: \(x86\))?|windowsapps)(\\|$)/i.test(targetPath) ? '应用程序目录' : '应用相关文件夹'
       return createExplanation({
         kind: 'application-folder',
-        what: `${resolvedName}是${folderPurpose.purposeLabel}，这是它的${folderKind}，用于保存程序、资源或运行数据。`,
+        what: `${resolvedName}是${folderPurpose.purposeLabel}，这是它的${folderKind}，用于保存相关程序、资源或数据。`,
         result: '这里可能包含应用程序、资源和设置，不建议整夹删除；需要移除应用时请使用系统卸载入口。',
         confidence: Math.min(0.98, folderPurpose.purposeConfidence),
         evidence: ['目录名称与已识别应用功能匹配', `应用分类为${folderPurpose.purposeLabel}`]

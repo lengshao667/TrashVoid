@@ -258,9 +258,14 @@ const PURPOSE_RULES = [
     summary: (name) => `${name} 是用于卸载应用并清理相关残留的系统维护工具。`
   },
   {
-    category: 'media', label: '网页媒体工具', confidence: 0.99,
-    pattern: /flash中心|flashcenter|flash player|macromed|adobe flash/,
-    summary: (name) => `${name} 是用于运行或管理旧式网页媒体内容的组件或工具。`
+    category: 'media', label: 'Flash 内容与播放器管理工具', confidence: 0.995,
+    pattern: /flash中心|flashcenter/,
+    summary: (name) => `${name} 是重橙网络提供的 Flash Player 管理工具，可安装、更新和修复 Flash 组件，也提供 SWF 播放、网页浏览及 Flash 游戏等内容。`
+  },
+  {
+    category: 'system-component', label: 'Flash 运行组件', confidence: 0.99,
+    pattern: /flash player|macromed|adobe flash/,
+    summary: (name) => `${name} 是旧式 Flash 内容的运行组件，用于在兼容环境播放 SWF 或支持 Flash 的网页内容。`
   },
   {
     category: 'network', label: '网络连接工具', confidence: 0.99,

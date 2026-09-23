@@ -15,6 +15,7 @@ const software = [
   ['adobe after effects', 'Adobe After Effects'], ['adobe', 'Adobe 软件'],
   ['blender foundation', 'Blender'], ['autodesk', 'Autodesk 软件'], ['maxon', 'Maxon 软件'],
   ['obs-studio', 'OBS Studio'], ['blackmagic design', 'DaVinci Resolve 等 Blackmagic 软件'],
+  ['flashcenter', 'Flash中心'],
   ['jianyingpro', '剪映专业版'], ['capcut', 'CapCut'], ['videolan', 'VLC 播放器'],
   ['cloudmusic', '网易云音乐'], ['qqmusic', 'QQ 音乐'], ['spotify', 'Spotify'],
   ['microsoft vs code', 'Visual Studio Code'], ['code', 'Visual Studio Code'], ['cursor', 'Cursor'],
