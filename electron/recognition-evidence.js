@@ -4,6 +4,7 @@ const blocked = new Set(['system-data', 'security-data', 'account-data', 'chat-d
 const resourceExtensions = new Set(['.pkg', '.pak', '.pck', '.vpk', '.bsa', '.ba2', '.rpf', '.ucas', '.utoc', '.bundle', '.asar', '.assets', '.ress', '.resource'])
 const resourceDirectory = /^(pkg_assets|assets|resources|res|content|paks|data|streamingassets)$/i
 const resourceMarker = /(^|[_-])(common|core|game|script|patch|shared|resource|asset|data|content)([_-]|\.|$)/i
+const AGENT_ROOT_MARKERS = ['ja-netfilter.jar', 'config-jetbrains', 'plugins-jetbrains', 'scripts', 'vmoptions']
 
 async function safeParents(target) {
   let current = path.dirname(target)
@@ -28,6 +29,65 @@ async function siblingFacts(directory) {
     if (resourceMarker.test(name)) markerCount++
   }
   return { names, resourceCount, markerCount, bounded: inspected <= 256 }
+}
+
+async function recognizeJetbrainsAgent(target, type) {
+  const resolved = path.resolve(target)
+  const volumeRoot = path.parse(resolved).root
+  const parts = path.relative(volumeRoot, resolved).split(path.sep).filter(Boolean)
+  const rootIndex = parts.findIndex(part => part.toLowerCase() === 'jetbra')
+  if (rootIndex < 0) return null
+  const root = path.join(volumeRoot, ...parts.slice(0, rootIndex + 1))
+  if (!resolved.toLowerCase().startsWith(root.toLowerCase() + (resolved.toLowerCase() === root.toLowerCase() ? '' : path.sep))) return null
+  if (!await safeParents(root)) return null
+  const rootStat = await fs.lstat(root)
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null
+  const rootEntries = await fs.readdir(root, { withFileTypes: true })
+  if (rootEntries.length > 128 || !AGENT_ROOT_MARKERS.every(name => rootEntries.some(entry => entry.name.toLowerCase() === name.toLowerCase()))) return null
+  const nested = {}
+  for (const dirname of ['config-jetbrains', 'plugins-jetbrains', 'scripts', 'vmoptions']) {
+    const dir = path.join(root, dirname)
+    const stat = await fs.lstat(dir)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return null
+    const entries = await fs.readdir(dir, { withFileTypes: true })
+    if (entries.length > 128 || entries.some(entry => entry.isSymbolicLink())) return null
+    nested[dirname] = entries.filter(entry => entry.isFile()).map(entry => entry.name.toLowerCase())
+  }
+  const confs = nested['config-jetbrains'].filter(name => name.endsWith('.conf')).length
+  const plugins = nested['plugins-jetbrains'].filter(name => name.endsWith('.jar')).length
+  const hasInstall = nested.scripts.some(name => name.startsWith('install'))
+  const hasUninstall = nested.scripts.some(name => name.startsWith('uninstall'))
+  const vmoptions = nested.vmoptions.filter(name => name.endsWith('.vmoptions')).length
+  if (confs < 2 || plugins < 2 || !hasInstall || !hasUninstall || vmoptions < 4) return null
+
+  const marker = path.relative(root, resolved).split(path.sep).filter(Boolean).map(part => part.toLowerCase())
+  const basename = path.basename(resolved).toLowerCase()
+  let what = '这是 JetBrains IDE 配套的第三方 Java Agent 工具包，包含网络规则插件、各 IDE 启动参数和安装脚本；可能改变 IDE 网络或授权校验行为。'
+  let result = '如果不是你有意安装的开发工具，请勿运行其中脚本。仅删除此目录可能无法撤销已写入 IDE 的启动参数。'
+  let kind = 'program-resource'
+  let confidence = 0.99
+  if (type !== 'folder' && basename === 'ja-netfilter.jar') {
+    what = 'ja-netfilter Java Agent 主程序，配合 JetBrains 专用插件和启动参数运行，可拦截或修改 IDE 的网络请求及授权校验行为。'
+    result = '不建议直接运行或删除；先确认哪些 IDE 启动参数引用了它，再通过可信方式清除关联配置。'
+  } else if (marker.includes('vmoptions') && basename.endsWith('.vmoptions')) {
+    what = 'JetBrains IDE 的 JVM 启动参数文件；此工具包中的版本可能配置 Java Agent，在 IDE 启动时加载。'
+    result = '修改或删除可能影响 IDE 启动，也可能移除 Agent 加载项；请先备份并核对具体参数。'
+    kind = 'software-config'
+  } else if (marker.includes('config-jetbrains') && basename.endsWith('.conf')) {
+    what = 'ja-netfilter 插件的规则配置文件，可能规定 IDE 网络请求的匹配和处理方式。'
+    result = '删除或修改可能改变 Agent 行为；请勿把它当普通缓存处理。'
+    kind = 'software-config'
+  } else if (marker.includes('plugins-jetbrains') && basename.endsWith('.jar')) {
+    what = 'JetBrains 专用 ja-netfilter 插件，配合 Agent 处理 IDE 网络请求或授权校验。'
+    result = '移除可能改变 JetBrains IDE 的启动或校验行为；不要单独运行。'
+    kind = 'program-resource'
+  } else if (marker.includes('scripts')) {
+    what = 'JetBrains Agent 的安装或卸载脚本，可能修改 IDE 的 JVM 启动参数。'
+    result = '不要运行来历不明的脚本；先查看并核对它将修改的 IDE 配置。'
+    kind = 'development-source'
+  }
+  return { owner: 'JetBrains IDE 第三方 Agent 工具', kind, source: 'verified-context', confidence, preserve: true, what, result,
+    evidence: ['目录名、Agent 主程序、插件、配置、安装脚本和多款 IDE 启动参数相互印证', '仅依据文件名与目录结构，未读取脚本或配置正文'] }
 }
 
 async function boundedText(filename, maxBytes = 16384) {
@@ -71,10 +131,13 @@ function genericResourceEvidence(target, explanation, directory, facts) {
 
 // Bounded local probes. Only fixed public facts leave this module, never configuration text.
 async function collectRecognitionEvidence(target, explanation, type = 'file') {
-  if (type !== 'file' || blocked.has(explanation.kind)) return null
+  if (blocked.has(explanation.kind)) return null
   const directory = path.dirname(target)
   try {
     if (!await safeParents(target)) return null
+    const agentEvidence = await recognizeJetbrainsAgent(target, type)
+    if (agentEvidence) return agentEvidence
+    if (type !== 'file') return null
     const facts = await siblingFacts(directory)
     return await knownProductEvidence(target, directory, facts) || genericResourceEvidence(target, explanation, directory, facts)
   } catch { return null }
@@ -82,11 +145,16 @@ async function collectRecognitionEvidence(target, explanation, type = 'file') {
 
 function resolveRecognition(explanation, signature, evidence) {
   if (blocked.has(explanation.kind)) return explanation
+  if (evidence?.source === 'verified-context' && evidence.confidence >= 0.95) return { ...explanation, ...evidence,
+    formatConflict: signature?.status === 'verified' && signature.formatKind !== evidence.kind }
   if (evidence && signature?.status !== 'verified') return { ...explanation, ...evidence }
   if (evidence && signature?.formatKind === evidence.kind) return { ...explanation, ...evidence, confidence: Math.max(evidence.confidence, explanation.confidence || 0) }
   return explanation
 }
 function layeredDescription(explanation, signature) {
+  if (explanation.source === 'verified-context' && explanation.confidence >= 0.95) {
+    return { roleKind: explanation.kind, what: explanation.what, impact: explanation.result }
+  }
   if (signature.status !== 'verified') return { what: explanation.what, impact: explanation.result, roleKind: explanation.kind }
   const roleKind = explanation.kind
   const archive = signature.formatKind === 'archive'

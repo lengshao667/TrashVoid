@@ -78,7 +78,7 @@ test('Windows Cursors uses its confirmed local purpose without a model request',
   const target = 'C:\\Windows\\Cursors'
   const stat = await fs.stat(target).catch(() => null)
   if (!stat?.isDirectory()) return t.skip('Windows Cursors unavailable')
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-cursors-settings-'))
+  const directory = await fs.mkdtemp(path.join(process.cwd(), '.trashvoid-cursors-settings-'))
   t.after(() => fs.rm(directory, { recursive: true, force: true }))
   const service = createAiService({ directory, encryption: { isEncryptionAvailable: () => false },
     request: async () => assert.fail('Known Windows resource folders must not require a model call'),
