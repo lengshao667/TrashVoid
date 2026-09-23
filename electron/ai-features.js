@@ -7,7 +7,7 @@ const { termMeanings } = require('./local-terms')
 const { recognitionPolicy } = require('./recognition-policy')
 const { resolveRecognition, layeredDescription } = require('./recognition-evidence')
 
-const FEATURE_VERSION = 11
+const FEATURE_VERSION = 12
 // Only canonical public product names may leave the machine, never a raw filename.
 const EXECUTABLE_PRODUCTS = new Map([
   ['steam', 'Steam'], ['origin', 'EA Origin'], ['originpro', 'OriginPro'],

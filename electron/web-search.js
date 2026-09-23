@@ -32,6 +32,24 @@ function searchQuery(features = {}, searchTerm = '') {
 function cleanText(value, limit = 1200) {
   return String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit)
 }
+function searchClues(features = {}, searchTerm = '') {
+  const raw = [searchTerm, features.software, ...(features.publicNameClues || []), ...(features.translatedNameClues || []).map(item => item.meaning)]
+  const ignored = new Set(['未确定', '未知', 'windows', '软件', '文件', '文件夹', '用途', '应用'])
+  return [...new Set(raw.map(value => String(value || '').trim().toLowerCase()).filter(value => value.length > 1 && !ignored.has(value)))].slice(0, 12)
+}
+function rankSearchResults(rows = [], features = {}, searchTerm = '') {
+  const clues = searchClues(features, searchTerm)
+  return rows.map((row, index) => {
+    const title = String(row.title || '').toLowerCase()
+    let domain = String(row.domain || '').toLowerCase()
+    if (!domain) { try { domain = new URL(row.url).hostname.toLowerCase() } catch {} }
+    const snippet = String(row.snippet || '').toLowerCase()
+    const matchedClues = clues.filter(clue => title.includes(clue) || domain.includes(clue) || snippet.includes(clue))
+    const titleMatches = clues.filter(clue => title.includes(clue) || domain.includes(clue)).length
+    return { ...row, domain, matchedClues, relevance: matchedClues.length ? 'identity-match' : 'unverified', relevanceScore: titleMatches * 3 + matchedClues.length, sourceOrder: index }
+  }).sort((a, b) => b.relevanceScore - a.relevanceScore || a.sourceOrder - b.sourceOrder)
+    .map(({ sourceOrder, ...row }) => row)
+}
 function normalizeResults(provider, data) {
   const rows = provider === 'tavily' ? data?.results : data?.web?.results
   if (!Array.isArray(rows)) return []
@@ -41,7 +59,9 @@ function normalizeResults(provider, data) {
       const parsed = new URL(row.url)
       if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed.href
     } catch {}
-    return { title: cleanText(row.title || '搜索结果', 180), url, snippet: cleanText(row.content || row.description || row.snippet, 1000) }
+    let domain = ''
+    try { domain = new URL(url).hostname.toLowerCase() } catch {}
+    return { title: cleanText(row.title || '搜索结果', 180), url, domain, snippet: cleanText(row.content || row.description || row.snippet, 1000) }
   }).filter(row => row.url && row.snippet)
   return [...new Map(results.map(row => [row.url, row])).values()].slice(0, MAX_RESULTS)
 }
@@ -96,4 +116,4 @@ async function searchWeb(provider, key, query, transportOrSignal = requestJson, 
   return normalizeResults(provider, data)
 }
 
-module.exports = { SEARCH_PROVIDERS, searchQuery, searchWeb, normalizeResults, validateSearchTerm, MAX_QUERY, MAX_RESULTS }
+module.exports = { SEARCH_PROVIDERS, searchQuery, searchWeb, normalizeResults, rankSearchResults, validateSearchTerm, MAX_QUERY, MAX_RESULTS }
