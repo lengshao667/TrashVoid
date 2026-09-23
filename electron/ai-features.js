@@ -41,11 +41,12 @@ const KIND_LABELS = {
   'database': '数据库文件',
   'ai-model': 'AI 模型文件',
   'archive': '压缩归档文件',
+  'license-data': 'SPDX 许可证资料',
   'unknown': '未确定'
 }
 const PRESERVED_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data',
   'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
-  'database', 'program-resource', 'executable', 'design-project', 'personal-data', 'mail-data', 'ai-model', 'unknown'])
+  'database', 'program-resource', 'license-data', 'executable', 'design-project', 'personal-data', 'mail-data', 'ai-model', 'unknown'])
 
 function publicFeatures(target, { type = 'unknown', signature, folderOverview, recognitionEvidence, resolvedExplanation } = {}) {
   const normalized = path.normalize(String(target || ''))

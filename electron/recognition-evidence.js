@@ -90,6 +90,48 @@ async function recognizeJetbrainsAgent(target, type) {
     evidence: ['目录名、Agent 主程序、插件、配置、安装脚本和多款 IDE 启动参数相互印证', '仅依据文件名与目录结构，未读取脚本或配置正文'] }
 }
 
+async function recognizeSpdxCatalog(target, type) {
+  const resolved = path.resolve(target)
+  const candidates = []
+  let current = type === 'folder' ? resolved : path.dirname(resolved)
+  for (let depth = 0; depth < 3; depth++) {
+    candidates.push(current)
+    const parent = path.dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  for (const root of candidates) {
+    if (!await safeParents(root)) continue
+    const stat = await fs.lstat(root).catch(() => null)
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) continue
+    const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
+    if (entries.length > 128) continue
+    const hasLicenseText = entries.some(entry => entry.name.toLowerCase() === 'license.md' && entry.isFile())
+    const hasJsonList = entries.some(entry => entry.name.toLowerCase() === 'licenses.json' && entry.isFile())
+    const hasSpdxDir = entries.some(entry => entry.name.toLowerCase() === 'spdx' && entry.isDirectory())
+    const hasOthersDir = entries.some(entry => entry.name.toLowerCase() === 'others' && entry.isDirectory())
+    if (!(hasLicenseText && hasJsonList && hasSpdxDir && hasOthersDir)) continue
+    const relative = path.relative(root, resolved).split(path.sep).filter(Boolean)
+    const base = path.basename(resolved).toLowerCase()
+    const insideCatalogSubdir = ['spdx', 'others'].includes(relative[0]?.toLowerCase())
+    const belongs = type === 'folder'
+      ? resolved.toLowerCase() === root.toLowerCase() || (relative.length === 1 && insideCatalogSubdir)
+      : resolved.toLowerCase() === path.join(root, 'license.md').toLowerCase() ||
+        resolved.toLowerCase() === path.join(root, 'licenses.json').toLowerCase() ||
+        (insideCatalogSubdir && relative.length <= 3 && ['.md', '.txt', '.json', '.yaml', '.yml'].includes(path.extname(base)))
+    if (!belongs) continue
+    const what = type === 'folder'
+      ? 'SPDX 开源许可证清单资料，包含标准化许可证标识、许可证文本和机器可读清单。'
+      : base === 'licenses.json'
+        ? 'SPDX 许可证清单的机器可读数据文件，记录许可证标识和相关资料。'
+        : 'SPDX 开源许可证文本或条目资料，用于识别软件许可条款。'
+    return { owner: 'SPDX License List', kind: 'license-data', source: 'verified-context', confidence: 0.99, preserve: true, what,
+      result: '这是许可证与版权说明资料。删除通常不影响软件运行，但会移除确认许可条件和软件归属的重要依据，建议保留。',
+      evidence: ['license.md、licenses.json、spdx 和 others 目录结构相互印证', '只检查名称与类型，未读取许可证正文'] }
+  }
+  return null
+}
+
 async function boundedText(filename, maxBytes = 16384) {
   const before = await fs.lstat(filename)
   if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return ''
@@ -137,6 +179,8 @@ async function collectRecognitionEvidence(target, explanation, type = 'file') {
     if (!await safeParents(target)) return null
     const agentEvidence = await recognizeJetbrainsAgent(target, type)
     if (agentEvidence) return agentEvidence
+    const licenseEvidence = await recognizeSpdxCatalog(target, type)
+    if (licenseEvidence) return licenseEvidence
     if (type !== 'file') return null
     const facts = await siblingFacts(directory)
     return await knownProductEvidence(target, directory, facts) || genericResourceEvidence(target, explanation, directory, facts)

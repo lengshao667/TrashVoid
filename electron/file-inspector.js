@@ -10,7 +10,7 @@ const EXPLANATION_VERSION = 5
 
 const PRESERVE_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data',
   'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
-  'database', 'program-resource', 'executable', 'unknown'])
+  'database', 'program-resource', 'license-data', 'executable', 'unknown'])
 
 function createFileInspector({ trashItem, exclusions = async () => [], now = Date.now } = {}) {
   const records = new Map()
