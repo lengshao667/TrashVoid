@@ -66,8 +66,39 @@ test('Cleanup reports which children were moved when a container is only partly 
     status: 'partial',
     count: 1,
     bytes: 5,
-    failed: 1
+    failed: 1,
+    trashedPaths: [path.join(tempRoot, 'movable.tmp')]
   })
+})
+
+test('Container cleanup revalidates every child and skips directory links', async t => {
+  const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-container-boundary-'))
+  const ruleRoot = path.join(tempRoot, 'Cache')
+  const outsideRoot = path.join(tempRoot, 'Personal')
+  await fsp.mkdir(ruleRoot)
+  await fsp.mkdir(outsideRoot)
+  const cacheFile = path.join(ruleRoot, 'cache.tmp')
+  const personalFile = path.join(outsideRoot, 'personal.txt')
+  await fsp.writeFile(cacheFile, 'cache')
+  await fsp.writeFile(personalFile, 'personal')
+  await fsp.symlink(outsideRoot, path.join(ruleRoot, 'linked-personal'), 'junction')
+  t.after(() => fsp.rm(tempRoot, { recursive: true, force: true }))
+
+  const trashed = []
+  const result = await trashSafeItems([{
+    id: 'cache-container',
+    name: '缓存目录',
+    path: ruleRoot,
+    ruleId: 'test.cache',
+    ruleRoot,
+    risk: 'safe',
+    type: 'cache'
+  }], async target => trashed.push(target))
+
+  assert.deepEqual(trashed, [cacheFile])
+  assert.equal(result.count, 1)
+  assert.equal(result.failed, 1)
+  assert.equal(trashed.includes(personalFile), false)
 })
 
 test('Rule cleanup is blocked when the target escapes its scanned rule root', async (t) => {

@@ -1,13 +1,14 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import TrashVoidMascot from '../components/TrashVoidMascot.vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import TrashVoidMascot from '../components/HomeMascot.vue'
 import FileInspector from '../components/FileInspector.vue'
-import { spaceItems, summarizeCleanup } from '../utils/space-summary.mjs'
+import { summarizeCleanup } from '../utils/space-summary.mjs'
+import { createCleanupAnimationCounter } from '../utils/cleanup-animation.mjs'
 
 const props = defineProps({
   drives: { type: Array, required: true },
   drive: { type: String, default: 'C:' },
-  categories: { type: Array, default: () => [] },
   groups: { type: Array, default: () => [] },
   scanReady: { type: Boolean, default: false },
   stale: { type: Boolean, default: false },
@@ -15,7 +16,7 @@ const props = defineProps({
   ruleError: { type: String, default: null },
   scanToken: { type: String, default: null },
   inspectionPath: { type: String, default: '' },
-  capacitySnapshot: { type: Object, default: null }
+  quickCacheRequest: { type: Object, default: null }
 })
 
 const emit = defineEmits([
@@ -25,8 +26,7 @@ const emit = defineEmits([
   'quick-cleanup-done',
   'scan-invalid',
   'show-cleanup-result',
-  'feature',
-  'settings', 'inspection-changed', 'inspection-started'
+  'inspection-changed', 'inspection-started', 'busy-change'
 ])
 
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
@@ -39,13 +39,16 @@ const cancelling = ref(false)
 const cleaning = ref(false)
 const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
 const cleanupOutcome = ref(null)
+const swallowedCount = ref(0)
+const mascotVariant = ref('pearl')
+const animationCounter = createCleanupAnimationCounter()
 let previewTimer = null
 let stopScanProgress = null
 let stopCleanupProgress = null
 
 const phases = [
   '正在检查系统缓存',
-  '正在识别软件占用',
+  '正在识别应用占用',
   '正在统计文件夹',
   '正在核对安全规则',
   '正在整理清理结果'
@@ -72,31 +75,9 @@ const cleanupPercent = computed(() => {
   return Math.min(100, Math.round((cleanupProgress.value.completed / cleanupProgress.value.total) * 100))
 })
 const busy = computed(() => scanning.value || cleaning.value)
+watch(busy, value => emit('busy-change', value), { immediate: true })
 const activePercent = computed(() => cleaning.value ? cleanupPercent.value : progress.value)
-const riskStats = computed(() => [
-  { key: 'safe', label: '可放心清理', note: '一键清理会处理', ...safeStats.value },
-  { key: 'caution', label: '需要确认', note: '默认不会处理', ...statsFor('caution') },
-  { key: 'forbidden', label: '已保护', note: '始终保持只读', ...statsFor('forbidden') }
-])
-
-const categoryByKey = computed(() => Object.fromEntries(props.categories.map((item) => [item.key, item])))
-const spaceReady = computed(() => currentScanReady.value || Boolean(props.capacitySnapshot))
-const spaceHighlights = computed(() => props.capacitySnapshot
-  ? props.capacitySnapshot.roots.slice(0, 3).map(item => ({ ...item, id: item.path, sizePartial: item.unreadable > 0 || props.capacitySnapshot.cancelled }))
-  : spaceItems(props.categories).slice(0, 3))
 const cleanupHighlights = computed(() => summarizeCleanup(props.groups).filter(group => group.risk === 'safe').slice(0, 3))
-const featureCards = computed(() => [
-  {
-    key: 'space',
-    icon: 'PieChart',
-    title: '空间去哪了',
-    description: '看懂软件和文件夹为什么占空间',
-    meta: currentScanReady.value
-      ? `${formatGb((categoryByKey.value.files?.sizeGb || 0) + (categoryByKey.value.junk?.sizeGb || 0))} GB 已归类`
-      : '扫描后查看空间去向'
-  }
-])
-
 const mascotState = computed(() => {
   if (cleaning.value) return 'cleaning'
   if (props.ruleError || errorMessage.value) return 'protected'
@@ -162,9 +143,60 @@ function formatBytes(bytes) {
   return `${value} B`
 }
 
-function formatGb(value) {
-  return Number(value || 0).toFixed(1)
+function toggleMascot() {
+  mascotVariant.value = mascotVariant.value === 'frog' ? 'pearl' : 'frog'
+  try { localStorage.setItem('trashvoid-mascot-v1', mascotVariant.value) } catch {}
 }
+
+const cacheGuides = {
+  微信: {
+    title: '微信清理指引',
+    text: '请点击微信左下角的“三横线”菜单，打开“设置”，找到“文件管理”或“存储空间”里的缓存清理入口。',
+    caution: '这里只建议清理明确标记的缓存和临时文件，不要删除聊天记录、未备份的图片视频或 WeChat Files 文件。'
+  },
+  QQ: {
+    title: 'QQ 清理指引',
+    text: '请点击 QQ 左下角的主菜单（三横线），打开“设置”，找到“文件管理”或“存储空间”里的缓存清理入口。',
+    caution: '只清理缓存、临时文件和日志；不要勾选聊天记录，也不要删除自定义保存路径中的重要文件。'
+  }
+}
+
+async function openQuickCacheApp(name) {
+  try {
+    const result = await window.trashVoidAPI?.openApplicationByName?.(name, { open: false })
+    if (result?.status === 'ready') {
+      const guide = cacheGuides[name] || cacheGuides.微信
+      await ElMessageBox.alert(
+        h('div', { style: 'line-height: 1.7;' }, [
+          h('p', { style: 'margin: 0 0 12px;' }, `点击“知道了”后将打开${result.name || name}。`),
+          h('p', { style: 'margin: 0 0 12px;' }, guide.text),
+          h('p', { style: 'margin: 0; color: #d93025; font-weight: 600;' }, [
+            h('span', '注意：'),
+            h('span', { style: 'font-weight: 400;' }, guide.caution)
+          ])
+        ]),
+        guide.title,
+        {
+          type: 'success',
+          confirmButtonText: '知道了',
+          closeOnClickModal: false,
+          closeOnPressEscape: false,
+          showClose: false
+        }
+      )
+      const opened = await window.trashVoidAPI?.openApplicationByName?.(name, { open: true })
+      if (opened?.status !== 'opened') ElMessage.error(`无法打开${name}，请手动启动应用。`)
+    } else {
+      ElMessage.warning(`没有找到${name}，请先确认应用已经安装。`)
+    }
+  } catch {
+    ElMessage.error(`无法打开${name}，请手动启动应用。`)
+  }
+}
+
+watch(() => props.quickCacheRequest?.id, async id => {
+  if (id && props.quickCacheRequest?.name) await openQuickCacheApp(props.quickCacheRequest.name)
+}, { immediate: true, flush: 'post' })
 
 function primaryAction() {
   if (busy.value) return
@@ -196,6 +228,7 @@ async function startQuickCleanup() {
   }
 
   cleaning.value = true
+  swallowedCount.value = animationCounter.reset()
   cleanupProgress.value = { completed: 0, total: itemIds.length, name: '' }
   try {
     let result
@@ -230,6 +263,8 @@ async function startQuickCleanup() {
       return
     }
 
+    for (const item of result.results || []) animationCounter.record(item)
+    swallowedCount.value = animationCounter.reconcile(result.count)
     cleanupProgress.value = {
       completed: itemIds.length,
       total: itemIds.length,
@@ -239,7 +274,9 @@ async function startQuickCleanup() {
       bytes: Number(result.bytes) || 0,
       count: Number(result.count) || 0,
       failed: Number(result.failed) || 0,
-      results: Array.isArray(result.results) ? result.results : []
+      results: Array.isArray(result.results) ? result.results : [],
+      restoreToken: result.restoreToken || null,
+      restoreCount: Number(result.restoreCount) || 0
     }
     emit('quick-cleanup-done', cleanupOutcome.value)
   } catch {
@@ -252,6 +289,7 @@ async function startQuickCleanup() {
 function startScan() {
   errorMessage.value = ''
   cleanupOutcome.value = null
+  swallowedCount.value = animationCounter.reset()
   if (!selectedDrive.value) {
     errorMessage.value = '没有读取到可扫描的磁盘，请重新打开 TrashVoid。'
     return
@@ -309,6 +347,9 @@ function cancelScan() {
 }
 
 onMounted(() => {
+  try {
+    if (localStorage.getItem('trashvoid-mascot-v1') === 'frog') mascotVariant.value = 'frog'
+  } catch {}
   stopScanProgress = window.trashVoidAPI?.onScanProgress?.((scanProgress) => {
     if (!scanning.value || scanProgress?.scanId !== activeScanId.value) return
     progress.value = Math.max(progress.value, Number(scanProgress.progress) || 0)
@@ -316,6 +357,7 @@ onMounted(() => {
   })
   stopCleanupProgress = window.trashVoidAPI?.onCleanupProgress?.((nextProgress) => {
     if (!cleaning.value) return
+    swallowedCount.value = animationCounter.record(nextProgress)
     cleanupProgress.value = {
       completed: Number(nextProgress?.completed) || 0,
       total: Number(nextProgress?.total) || safeItems.value.length,
@@ -338,46 +380,14 @@ watch(() => props.drive, () => {
 
 <template>
   <main class="dashboard-page">
-    <header class="dashboard-header">
-      <div class="dashboard-brand">
-        <span class="brand-orbit"><i></i></span>
-        <div>
-          <strong>TrashVoid</strong>
-          <span>看懂文件，再整理空间</span>
-        </div>
-      </div>
-
-      <div class="header-actions">
-        <button class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'recycle')">回收站</button>
-        <button data-guide="search" class="header-button" type="button" :disabled="busy" @click="$emit('feature', 'search')">搜索软件 / 文件</button>
-        <label class="drive-picker">
-          <span>检查磁盘</span>
-          <select :value="drive" :disabled="busy" @change="$emit('update:drive', $event.target.value)">
-            <option v-for="item in drives" :key="item.letter" :value="item.letter">
-              {{ item.letter }} {{ item.label }}
-            </option>
-          </select>
-        </label>
-        <el-dropdown :disabled="busy" @command="$emit('feature', $event)">
-          <button data-guide="more" class="header-button" type="button" :disabled="busy">更多工具</button>
-          <template #dropdown><el-dropdown-menu>
-            <el-dropdown-item command="software">软件管理与迁移</el-dropdown-item>
-            <el-dropdown-item command="memory">运行内存</el-dropdown-item>
-            <el-dropdown-item command="settings">设置与定期清理</el-dropdown-item>
-          </el-dropdown-menu></template>
-        </el-dropdown>
-        <button class="header-button settings-entry" type="button" :disabled="busy" @click="$emit('settings')">
-          <el-icon><Setting /></el-icon>
-          设置
-        </button>
-      </div>
-    </header>
-
     <section class="dashboard-content">
       <article class="clean-stage" :aria-busy="busy">
         <div class="mascot-stage">
-          <TrashVoidMascot :size="currentScanReady && !busy ? 175 : 220" :state="mascotState" :eating="cleaning" />
+          <TrashVoidMascot :size="220" :state="mascotState" :swallow-count="swallowedCount" :variant="mascotVariant" />
           <div v-if="scanning" class="scan-ring" :style="{ '--scan-progress': `${progress * 3.6}deg` }"></div>
+          <button class="mascot-swap" type="button" :disabled="busy" @click="toggleMascot">
+            {{ mascotVariant === 'frog' ? '换回原小人' : '换成青蛙' }}
+          </button>
         </div>
 
         <div class="clean-copy" aria-live="polite">
@@ -420,42 +430,8 @@ watch(() => props.drive, () => {
 
       <div class="home-workbench">
         <FileInspector :disabled="busy" :initial-path="inspectionPath" @changed="$emit('inspection-changed')" @started="$emit('inspection-started')" />
-      <div class="space-preview" data-guide="space" aria-label="空间去向">
-        <button
-          v-for="feature in featureCards"
-          :key="feature.key"
-          type="button"
-          class="feature-tile"
-          :disabled="busy"
-          @click="$emit('feature', feature.key)"
-        >
-          <span><strong>{{ feature.title }}</strong><small>{{ feature.description }}</small></span>
-          <span class="space-link">{{ spaceReady ? '查看全部' : '查看空间' }}</span>
-        </button>
-        <div v-if="spaceReady" class="space-highlights">
-          <button v-for="item in spaceHighlights" :key="item.id" type="button" :disabled="busy" @click="$emit('feature', 'space')">
-            <span><strong>{{ item.name }}</strong><small>{{ item.summary }}</small></span><b>{{ item.sizeScope === 'executable-only' ? '仅启动文件 ' : item.sizePartial ? '至少 ' : '' }}{{ formatBytes(item.bytes) }}</b>
-          </button>
-        </div>
-        <p v-else class="space-empty-note">扫描后，这里会告诉你哪些内容占空间最多，以及它们的作用。</p>
-        <button class="quiet-action" type="button" :disabled="busy" @click="$emit('feature', 'software')">管理软件或迁移到其他磁盘</button>
-      </div>
       </div>
     </section>
-
-    <footer class="risk-strip">
-      <div class="risk-intro">
-        <strong>清理边界</strong>
-        <span>{{ scanReady ? '本次扫描已按风险分组' : '扫描后显示可处理范围' }}</span>
-      </div>
-      <div v-for="item in riskStats" :key="item.key" class="risk-item" :class="item.key">
-        <i></i>
-        <span>
-          <strong>{{ item.label }}</strong>
-          <small>{{ scanReady ? `${formatBytes(item.bytes)}，${item.count} 项` : item.note }}</small>
-        </span>
-      </div>
-    </footer>
   </main>
 </template>
 
@@ -464,118 +440,7 @@ watch(() => props.drive, () => {
   min-height: 100vh;
   padding: 0 32px 24px;
   color: #17243a;
-  background:
-    radial-gradient(circle at 24% 44%, rgba(106, 218, 255, 0.13), transparent 27%),
-    #f3f7fc;
-}
-
-.dashboard-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 72px;
-  max-width: 1180px;
-  margin: 0 auto;
-}
-
-.dashboard-brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-}
-
-.dashboard-brand > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.dashboard-brand strong {
-  font-family: "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
-  font-size: 19px;
-  letter-spacing: -0.3px;
-}
-
-.dashboard-brand span {
-  color: #75869a;
-  font-size: 11px;
-}
-
-.brand-orbit {
-  position: relative;
-  width: 38px;
-  height: 38px;
-  border: 2px solid #34c9e9;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 8px 20px rgba(47, 123, 176, 0.13);
-}
-
-.brand-orbit::before,
-.brand-orbit::after,
-.brand-orbit i {
-  content: "";
-  position: absolute;
-  border-radius: 50%;
-}
-
-.brand-orbit::before {
-  inset: 9px;
-  background: #11233c;
-}
-
-.brand-orbit::after {
-  inset: 14px;
-  background: #020810;
-}
-
-.brand-orbit i {
-  width: 6px;
-  height: 6px;
-  top: 4px;
-  right: 2px;
-  background: #2ed6a1;
-}
-
-.header-actions,
-.drive-picker {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.drive-picker {
-  color: #75869a;
-  font-size: 12px;
-}
-
-.drive-picker select,
-.header-button {
-  height: 38px;
-  border: 1px solid #dce5f0;
-  border-radius: 10px;
-  background: #fff;
-  color: #24344c;
-  font: inherit;
-}
-
-.drive-picker select {
-  min-width: 140px;
-  padding: 0 32px 0 12px;
-}
-
-.header-button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 14px;
-  cursor: pointer;
-}
-
-.header-button:disabled,
-.feature-tile:disabled {
-  cursor: default;
-  opacity: 0.58;
+  background: #f3f7fc;
 }
 
 .dashboard-content {
@@ -596,9 +461,9 @@ watch(() => props.drive, () => {
   overflow: hidden;
   padding: 20px 38px 24px;
   border: 1px solid #d9e7f3;
-  border-radius: 22px;
+  border-radius: 14px;
   background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 22px 50px rgba(40, 78, 116, 0.1);
+  box-shadow: none;
   text-align: center;
 }
 
@@ -606,9 +471,34 @@ watch(() => props.drive, () => {
   position: relative;
   display: grid;
   place-items: center;
-  width: 230px;
-  height: 225px;
+  width: 260px;
+  max-width: 100%;
+  height: 250px;
   margin-top: -8px;
+}
+
+.mascot-swap {
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  padding: 5px 9px;
+  border: 1px solid #cbe1ec;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #287b86;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mascot-swap:hover:not(:disabled) {
+  border-color: #58cbb9;
+  color: #126d69;
+}
+
+.mascot-swap:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
 .scan-ring {
@@ -684,11 +574,11 @@ watch(() => props.drive, () => {
   font-size: 16px;
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 13px 28px rgba(46, 214, 161, 0.24);
+  box-shadow: none;
 }
 
 .primary-clean:hover:not(:disabled) {
-  background: #41e1af;
+  background: #26c796;
 }
 
 .primary-clean:disabled {
@@ -732,72 +622,9 @@ watch(() => props.drive, () => {
 .hero-error { color: #d64f60; }
 .hero-note { color: #a97620; }
 
-.home-workbench{display:flex;flex-direction:column;gap:18px;min-width:0}
-.space-preview{padding:22px 25px;border:1px solid #dce5f0;border-radius:18px;background:#fff;flex:1}
-.feature-tile{display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;padding:0;width:100%;color:#17243a;background:transparent;text-align:left;cursor:pointer;font:inherit}
-.feature-tile strong{font-size:20px}.feature-tile small{display:block;margin-top:6px;color:#63758b;font-size:12px}.space-link{white-space:nowrap;color:#286e9b;font-size:12px}
-.space-highlights{margin-top:14px}.space-highlights button{display:flex;width:100%;align-items:center;gap:20px;justify-content:space-between;padding:13px 0;background:none;border:0;border-top:1px solid #e4edf4;text-align:left;color:#17243a;cursor:pointer;font:inherit}.space-highlights button>span{min-width:0}.space-highlights strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}.space-highlights small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#63758b;font-size:12px;margin-top:4px;line-height:1.6}.space-highlights b{white-space:nowrap;font-size:13px}.space-empty-note{color:#63758b;font-size:13px;line-height:1.7;margin:24px 0}
+.home-workbench{display:flex;min-width:0}
+.home-workbench :deep(.file-inspector){flex:1;display:flex;flex-direction:column;justify-content:center}
 .cleanup-preview{width:100%;text-align:left;margin-top:18px}.preview-title{font-size:12px;font-weight:700;color:#63758b}.cleanup-preview>div{padding:11px 0;border-top:1px solid #e4edf4}.cleanup-preview strong{display:flex;justify-content:space-between;gap:10px;font-size:12px}.cleanup-preview span{white-space:nowrap;color:#28705b}.cleanup-preview p:not(.preview-title){font-size:11px;line-height:1.6;margin:5px 0;color:#63758b}
-.settings-entry{display:none}
-
-.risk-strip {
-  display: grid;
-  grid-template-columns: 1.2fr repeat(3, 1fr);
-  gap: 12px;
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 14px 18px;
-  border: 1px solid #dce5f0;
-  border-radius: 15px;
-  background: rgba(255, 255, 255, 0.9);
-}
-
-.risk-intro,
-.risk-item,
-.risk-item span {
-  display: flex;
-}
-
-.risk-intro,
-.risk-item span {
-  flex-direction: column;
-}
-
-.risk-intro {
-  justify-content: center;
-  gap: 3px;
-  padding-right: 12px;
-  border-right: 1px solid #e4ebf3;
-}
-
-.risk-intro strong,
-.risk-item strong {
-  font-size: 12px;
-}
-
-.risk-intro span,
-.risk-item small {
-  color: #7b8a9d;
-  font-size: 10px;
-}
-
-.risk-item {
-  align-items: center;
-  gap: 9px;
-  padding: 3px 8px;
-}
-
-.risk-item i {
-  width: 9px;
-  height: 9px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: #aeb9c7;
-}
-
-.risk-item.safe i { background: #2ed6a1; }
-.risk-item.caution i { background: #f2a93b; }
-.risk-item.forbidden i { background: #e85c6a; }
 
 button:focus-visible,
 select:focus-visible {
@@ -806,15 +633,20 @@ select:focus-visible {
 }
 
 @media (max-width: 980px) {
+  .dashboard-page { padding-inline: 16px; }
+
   .dashboard-content {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: 12px;
   }
 
   .clean-stage {
-    min-height: 540px;
+    padding-inline: 16px;
   }
 
-  .header-actions { flex-wrap:wrap; justify-content:flex-end; }
+  .primary-clean { width: min(250px, 100%); min-width: 0; }
+  .home-workbench :deep(.file-inspector) { padding: 18px; }
+
 }
 
 @media (max-width: 650px) {
@@ -822,52 +654,21 @@ select:focus-visible {
     padding: 0 16px 20px;
   }
 
-  .dashboard-header,
-  .header-actions {
-    align-items: flex-start;
-  }
-
-  .dashboard-header {
-    gap: 16px;
-    padding: 13px 0;
-  }
-
-  .header-actions {
-    flex-direction: column;
-  }
-
-  .drive-picker > span {
-    display: none;
-  }
-
   .dashboard-content {
-    grid-template-columns: 1fr;
+    min-width: 700px;
   }
 
   .clean-stage {
-    min-height: 520px;
     padding-inline: 18px;
   }
 
   .mascot-stage {
-    width: 280px;
+    width: 220px;
   }
 
-  .risk-strip {
-    grid-template-columns: 1fr;
-    grid-template-rows: none;
-  }
-
-
-  .risk-intro {
-    border-right: 0;
-    border-bottom: 1px solid #e4ebf3;
-    padding-bottom: 9px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .feature-tile,
   .compact-progress span {
     transition: none;
   }

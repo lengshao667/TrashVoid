@@ -2,13 +2,22 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('trashVoidAPI', {
   scanCapacity: (drive, scanId) => ipcRenderer.invoke('trashvoid:scan-capacity', { drive, scanId }),
+  getCapacityChildren: (capacityToken, targetPath, offset = 0, limit = 30) => ipcRenderer.invoke('trashvoid:get-capacity-children', { token: capacityToken, targetPath, offset, limit }),
   cancelCapacity: scanId => ipcRenderer.invoke('trashvoid:cancel-capacity', scanId),
+  trashSpaceAdvice: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-space-advice', { token, itemId }),
   onCapacityProgress: callback => {
     const listener = (_event, progress) => callback(progress)
     ipcRenderer.on('trashvoid:capacity-progress', listener)
     return () => ipcRenderer.removeListener('trashvoid:capacity-progress', listener)
   },
   inspectFile: (path) => ipcRenderer.invoke('trashvoid:inspect-file', path),
+  measureInspectedFolder: id => ipcRenderer.invoke('trashvoid:measure-folder-size', id),
+  cancelFolderSize: id => ipcRenderer.invoke('trashvoid:cancel-folder-size', id),
+  onFolderSizeProgress: callback => {
+    const listener = (_event, progress) => callback(progress)
+    ipcRenderer.on('trashvoid:folder-size-progress', listener)
+    return () => ipcRenderer.removeListener('trashvoid:folder-size-progress', listener)
+  },
   selectInspectionTarget: (folder = false) => ipcRenderer.invoke('trashvoid:select-inspection-target', folder),
   trashInspectedFile: (id) => ipcRenderer.invoke('trashvoid:trash-inspected-file', id),
   platform: process.platform,
@@ -20,7 +29,11 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   aiTestSearch: () => ipcRenderer.invoke('trashvoid:ai-test-search'),
   aiPreview: target => ipcRenderer.invoke('trashvoid:ai-preview', target),
   aiAnalyze: target => ipcRenderer.invoke('trashvoid:ai-analyze', target),
+  aiPreviewApplication: id => ipcRenderer.invoke('trashvoid:ai-preview-application', id),
+  aiAnalyzeApplication: id => ipcRenderer.invoke('trashvoid:ai-analyze-application', id),
   aiTest: () => ipcRenderer.invoke('trashvoid:ai-test'),
+  saveExplanationFeedback: (snapshot, dimension, verdict) => ipcRenderer.invoke('trashvoid:save-explanation-feedback', { snapshot, dimension, verdict }),
+  explanationFeedbackSummary: () => ipcRenderer.invoke('trashvoid:explanation-feedback-summary'),
   openAiSource: target => ipcRenderer.invoke('trashvoid:open-ai-source', target),
   searchLocal: (query, drive, options = {}) => ipcRenderer.invoke('trashvoid:search-local', { query, drive, options }),
   cancelSearch: () => ipcRenderer.invoke('trashvoid:cancel-search'),
@@ -31,19 +44,33 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     return () => ipcRenderer.removeListener('trashvoid:search-progress', listener)
   },
   listDrives: () => ipcRenderer.invoke('trashvoid:list-drives'),
-  findLargeFiles: (drive) => ipcRenderer.invoke('trashvoid:find-large-files', drive),
+  findLargeFiles: (drive, options = {}) => ipcRenderer.invoke('trashvoid:find-large-files', { drive, refresh: options.refresh === true }),
+  cancelAdvancedScan: feature => ipcRenderer.invoke('trashvoid:cancel-advanced-scan', feature),
+  onFilesChanged: callback => {
+    const listener = () => callback()
+    ipcRenderer.on('trashvoid:files-changed', listener)
+    return () => ipcRenderer.removeListener('trashvoid:files-changed', listener)
+  },
+  trashLargeFile: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-large-file', { token, itemId }),
   findDuplicates: (drive) => ipcRenderer.invoke('trashvoid:find-duplicates', drive),
   trashDuplicates: (token, groupId, keepPath) => ipcRenderer.invoke('trashvoid:trash-duplicates', { token, groupId, keepPath }),
   getReportData: (drive) => ipcRenderer.invoke('trashvoid:get-report-data', drive),
   listInstalledApps: () => ipcRenderer.invoke('trashvoid:list-installed-apps'),
-  selectTransferSource: () => ipcRenderer.invoke('trashvoid:select-transfer-source'),
-  selectSoftwareTransferSource: (softwareId) => ipcRenderer.invoke('trashvoid:select-software-transfer-source', softwareId),
-  selectTransferDestination: (sourceToken) => ipcRenderer.invoke('trashvoid:select-transfer-destination', sourceToken),
-  executeTransfer: (transferToken) => ipcRenderer.invoke('trashvoid:execute-transfer', transferToken),
-  onTransferProgress: (callback) => {
+  getApplicationInventory: (refresh = false) => ipcRenderer.invoke('trashvoid:application-inventory', { refresh }),
+  getApplicationDetails: () => ipcRenderer.invoke('trashvoid:application-details'),
+  prepareApplicationUninstall: reference => ipcRenderer.invoke('trashvoid:prepare-application-uninstall', {
+    id: reference.id, source: reference.source, ...(reference.source === 'advice' ? { token: reference.token } : {})
+  }),
+  executeApplicationUninstall: token => ipcRenderer.invoke('trashvoid:execute-application-uninstall', token),
+  applicationUninstallStatus: (id, recheck = false) => ipcRenderer.invoke('trashvoid:application-uninstall-status', { id, recheck }),
+  applicationUninstallRemainder: id => ipcRenderer.invoke('trashvoid:application-uninstall-remainder', id),
+  cleanUninstallResidue: (token, ids) => ipcRenderer.invoke('trashvoid:clean-uninstall-residue', { token, ids }),
+  uninstallRecoveryHistory: () => ipcRenderer.invoke('trashvoid:uninstall-recovery-history'),
+  restoreUninstallResidue: id => ipcRenderer.invoke('trashvoid:restore-uninstall-residue', id),
+  onResidueProgress: callback => {
     const listener = (_event, progress) => callback(progress)
-    ipcRenderer.on('trashvoid:transfer-progress', listener)
-    return () => ipcRenderer.removeListener('trashvoid:transfer-progress', listener)
+    ipcRenderer.on('trashvoid:residue-progress', listener)
+    return () => ipcRenderer.removeListener('trashvoid:residue-progress', listener)
   },
   getRecycleBinInfo: (retentionDays = 30) => ipcRenderer.invoke('trashvoid:get-recycle-bin-info', retentionDays),
   emptyRecycleBin: (token) => ipcRenderer.invoke('trashvoid:empty-recycle-bin', { token }),
@@ -57,9 +84,10 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   findLeftovers: () => ipcRenderer.invoke('trashvoid:find-leftovers'),
   trashLeftover: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-leftover', { token, itemId }),
   getSchedule: () => ipcRenderer.invoke('trashvoid:get-schedule'),
+  getScheduleHistory: () => ipcRenderer.invoke('trashvoid:get-schedule-history'),
   setSchedule: (config) => ipcRenderer.invoke('trashvoid:set-schedule', config),
   showItemInFolder: (targetPath) => ipcRenderer.invoke('trashvoid:show-item-in-folder', targetPath),
-  openUninstallSettings: () => ipcRenderer.invoke('trashvoid:open-uninstall-settings'),
+  openApplicationByName: (name, options = {}) => ipcRenderer.invoke('trashvoid:open-application-by-name', { name, ...options }),
   loadScanCache: () => ipcRenderer.invoke('trashvoid:load-scan-cache'),
   listCleanupExclusions: () => ipcRenderer.invoke('trashvoid:list-cleanup-exclusions'),
   addCleanupExclusion: (targetPath) => ipcRenderer.invoke('trashvoid:add-cleanup-exclusion', targetPath),
@@ -85,5 +113,6 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     ipcRenderer.on('trashvoid:cleanup-progress', listener)
     return () => ipcRenderer.removeListener('trashvoid:cleanup-progress', listener)
   },
-  openRecycleBin: () => ipcRenderer.invoke('trashvoid:open-recycle-bin')
+  openRecycleBin: () => ipcRenderer.invoke('trashvoid:open-recycle-bin'),
+  restoreLastCleanup: token => ipcRenderer.invoke('trashvoid:restore-last-cleanup', token)
 })

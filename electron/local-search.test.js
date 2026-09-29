@@ -20,7 +20,7 @@ test('Search deletion rejects protected, changed and ignored files', async t => 
 })
 
 async function searchFixture(t) {
-  const root = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'search-fixture-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-search-fixture-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const roots = ['drive-a', 'drive-b'].map(name => path.join(root, name))
   await Promise.all(roots.map(p => fs.mkdir(p)))

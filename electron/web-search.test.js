@@ -17,7 +17,7 @@ test('Search adapters keep only safe HTTPS results and bounded snippets', () => 
   ] })
   assert.equal(tavily.length, 1); assert.equal(tavily[0].title, '百度网盘下载目录'); assert.ok(tavily[0].snippet.length <= 1000)
   const brave = normalizeResults('brave', { web: { results: [{ title: '结果', url: 'https://example.com', description: '摘要' }] } })
-  assert.deepEqual(brave, [{ title: '结果', url: 'https://example.com/', snippet: '摘要' }])
+  assert.deepEqual(brave, [{ title: '结果', url: 'https://example.com/', domain: 'example.com', snippet: '摘要' }])
 })
 
 test('Unknown directories require explicit useful terms; arbitrary paths cannot become queries', () => {
@@ -43,4 +43,18 @@ test('Tavily and Brave requests follow their documented auth and response contra
     return { web: { results: [{ title: 'Direct3D', url: 'https://example.com/d3d', description: 'Graphics' }] } }
   })
   assert.equal(brave.length, 1)
+})
+
+test('Search adapters forward cancellation to the active transport', async () => {
+  const controller = new AbortController()
+  const pending = searchWeb('tavily', 'search-key', 'ImHex file purpose', async (_url, options) => {
+    assert.equal(options.signal, controller.signal)
+    return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => {
+      const error = new Error('search replaced')
+      error.code = 'AI_REQUEST_REPLACED'
+      reject(error)
+    }, { once: true }))
+  }, controller.signal)
+  controller.abort()
+  await assert.rejects(pending, error => error.code === 'AI_REQUEST_REPLACED')
 })

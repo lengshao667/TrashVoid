@@ -5,7 +5,8 @@ const path = require('node:path')
 const { createFileInspector } = require('./file-inspector')
 
 async function fixture(t) {
-  const root = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'trashvoid-inspect-'))
+  // Deletion-permission tests must stay outside Windows Temp, which is intentionally protected.
+  const root = await fs.mkdtemp(path.join(process.cwd(), '.trashvoid-inspect-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const file = path.join(root, 'notes.txt')
   await fs.writeFile(file, 'hello')

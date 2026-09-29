@@ -260,7 +260,9 @@ async function submit() {
       bytes: result.bytes,
       count: result.count,
       failed: result.failed || 0,
-      results: Array.isArray(result.results) ? result.results : []
+      results: Array.isArray(result.results) ? result.results : [],
+      restoreToken: result.restoreToken || null,
+      restoreCount: Number(result.restoreCount) || 0
     })
   } catch {
     errorMessage.value = '清理没有完成，请检查回收站权限后再试。'
@@ -293,13 +295,6 @@ async function submit() {
             <el-option v-for="option in riskOptions" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
         </div>
-      </div>
-
-      <div class="risk-legend" aria-label="清理风险颜色">
-        <span class="safe"><i></i>可放心清理</span>
-        <span class="caution"><i></i>需要你确认</span>
-        <span class="forbidden"><i></i>已保护</span>
-        <small>相同用途合并说明，展开后可逐项检查大小和位置。</small>
       </div>
 
       <section v-if="scanTruncations.length" class="scan-limit-alert panel" role="status">
@@ -350,7 +345,7 @@ async function submit() {
         <ul>
           <li><el-icon><CircleCheck /></el-icon> 只清理规则明确的缓存、日志和临时文件</li>
           <li><el-icon><Lock /></el-icon> 不碰个人文件、聊天记录、登录状态和系统核心内容</li>
-          <li><el-icon><RefreshLeft /></el-icon> 全部进入回收站，误删时仍可恢复</li>
+          <li><el-icon><RefreshLeft /></el-icon> 清理项目会进入系统回收站，可在那里查看和尝试恢复</li>
         </ul>
         <button type="button" class="quick-detail-toggle" @click="quickDetails = !quickDetails">
           {{ quickDetails ? '收起清理明细' : `查看 ${safeItems.length} 项清理解释和位置` }}
@@ -471,28 +466,26 @@ async function submit() {
               </div>
               <p class="bucket-summary">{{ bucket.summary }}</p>
               <details><summary>查看文件和位置</summary>
-            <el-checkbox-group v-model="selected">
+            <el-checkbox-group v-model="selected" class="cleanup-table data-table">
+              <div class="data-head"><span>选择</span><span>文件名</span><span>大小</span><span>位置</span><span>操作</span></div>
               <div
                 v-for="item in bucket.items.slice(0, bucketLimits[bucket.key] || 40)"
                 :key="item.id"
-                class="cleanup-item"
-                :class="`risk-${item.risk || group.key}`"
+                class="cleanup-item data-row"
               >
-                <span class="risk-dot" aria-hidden="true"></span>
-                <el-checkbox v-if="group.key !== 'forbidden'" :disabled="deleting" :value="item.id" class="item-check" />
-                <span v-else class="lock-icon"><el-icon><Lock /></el-icon></span>
-                <div class="item-main">
-                  <div class="item-title-row">
-                    <span class="item-name">{{ item.name }}</span>
-                    <span class="item-size">{{ formatBytes(item.bytes ?? Number(item.sizeGb || 0) * 1024 ** 3) }}</span>
+                <div class="cleanup-select"><el-checkbox v-if="group.key !== 'forbidden'" :disabled="deleting" :value="item.id" class="item-check" /><span v-else class="lock-icon"><el-icon><Lock /></el-icon></span></div>
+                <strong class="data-title" :title="item.name">{{ item.name }}</strong>
+                <span class="data-size">{{ formatBytes(item.bytes ?? Number(item.sizeGb || 0) * 1024 ** 3) }}</span>
+                <span class="data-ellipsis" :title="item.path">{{ item.path }}</span>
+                <div class="data-actions">
                     <button
                       type="button"
                       class="item-location"
                       @click.stop="openItemLocation(item)"
                     >
-                      查找位置
+                      位置
                     </button>
-                    <button type="button" class="item-location" @click.stop="openExplanation(item)">用途与影响</button>
+                    <button type="button" class="item-location" @click.stop="openExplanation(item)">识别</button>
                     <button
                       v-if="group.key !== 'forbidden' && desktopExclusionsAvailable"
                       type="button"
@@ -502,8 +495,6 @@ async function submit() {
                     >
                       以后忽略
                     </button>
-                  </div>
-                  <span class="bucket-path" :title="item.path">{{ item.path }}</span>
                 </div>
               </div>
             </el-checkbox-group>
@@ -557,46 +548,6 @@ async function submit() {
 
 .cleanup-head p {
   margin: 0;
-}
-
-.risk-legend {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-top: 14px;
-  padding: 11px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  font-size: 12px;
-}
-
-.risk-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 700;
-}
-
-.risk-legend i,
-.risk-dot {
-  width: 9px;
-  height: 9px;
-  flex-shrink: 0;
-  border-radius: 50%;
-}
-
-.risk-legend .safe i,
-.risk-safe .risk-dot { background: var(--green); }
-.risk-legend .caution i,
-.risk-caution .risk-dot { background: var(--amber); }
-.risk-legend .forbidden i,
-.risk-forbidden .risk-dot { background: var(--red); }
-
-.risk-legend small {
-  margin-left: auto;
-  color: var(--muted);
 }
 
 .explanation-dialog-title {
@@ -923,10 +874,6 @@ async function submit() {
   line-height: 1.5;
 }
 
-.cleanup-item .risk-dot {
-  margin-top: 9px;
-}
-
 .cleanup-item:first-child {
   border-top: 0;
 }
@@ -1123,6 +1070,11 @@ async function submit() {
   color: var(--muted);
   text-align: center;
 }
+
+.cleanup-table{--data-columns:48px minmax(210px,1.5fr) 90px minmax(185px,1.5fr) 180px;--data-min-width:790px}
+.cleanup-item.data-row{display:grid;align-items:center;gap:12px;padding:9px 12px;border-top:1px solid var(--line)}
+.cleanup-select{display:flex;align-items:center;gap:8px}
+.cleanup-item .item-check,.cleanup-item .lock-icon{margin-top:0}
 
 @media (max-width: 760px) {
   .quick-confirm {

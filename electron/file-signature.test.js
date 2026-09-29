@@ -1,12 +1,13 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 const { readFileSignature, HEADER_LIMIT } = require('./file-signature')
 const { createFileInspector } = require('./file-inspector')
 const { pe, zip } = require('../scripts/fixtures/signatures.cjs')
 async function fixture(t) {
-  const root = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'signature-test-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-signature-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   return { root, write: async (name, bytes) => { const target = path.join(root, name); await fs.writeFile(target, bytes); return target } }
 }

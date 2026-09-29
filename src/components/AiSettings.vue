@@ -47,8 +47,8 @@ async function test() {
 </script>
 <template>
   <section>
-    <h3>本地分析与可选 AI</h3>
-    <p>本地识别软件名称、存档、配置、插件、数据库和程序资源，扫描时自动生效。</p>
+    <h3>填写 AI 配置</h3>
+    <p>需要更深入的解释时再开启 AI。选择服务、填写自己的密钥，保存后先测试一次。</p>
     <el-form label-position="top" style="max-width:620px">
       <el-form-item label="AI 解释"><AiExplanationSwitch :disabled="busy" @change="config.enabled = $event.enabled; config.autoExplain = $event.autoExplain" /></el-form-item>
       <el-form-item label="接口类型"><el-select v-model="config.provider"><el-option label="通用 OpenAI 兼容接口" value="compatible" /><el-option label="通义千问 DashScope（联网搜索）" value="qwen" /></el-select></el-form-item>
@@ -70,7 +70,5 @@ async function test() {
     </el-form>
     <p role="status">{{ status }}</p>
     <SearchSettings v-if="config.provider === 'compatible'" />
-    <p class="domestic-note">日常使用建议：通义千问部分模型有地区和限时免费额度；智谱标准 API 兼容性好，但通常按量计费。免费额度、模型名称和活动以官网当前页面为准。</p>
-    <p>自动识别只发送公开软件线索和类型统计。陌生名称可主动补充搜索词，不会自动上传完整路径或正文。搜索和识别可能产生服务商费用。</p>
   </section>
 </template>

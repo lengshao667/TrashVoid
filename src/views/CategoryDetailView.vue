@@ -72,7 +72,7 @@ function plainSummaryFor(file) {
         <div class="detail-meta">
           <span v-if="category.key === 'system'" class="locked-label">只读</span>
           <span>{{ category.sizeGb }} GB</span>
-          <span>{{ category.count }} {{ category.key === 'apps' ? '个软件' : '个文件' }}</span>
+          <span>{{ category.count }} {{ category.key === 'apps' ? '个应用' : '个文件' }}</span>
         </div>
       </div>
 
@@ -106,7 +106,7 @@ function plainSummaryFor(file) {
 
       <p class="detail-tip">
         {{ category.key === 'apps'
-          ? '这里只显示符合软件定义的项目；桌面软件建议通过卸载设置移除，便携程序先检查同目录数据。'
+          ? '桌面应用可在应用管理中点击卸载；便携程序先检查同目录数据。'
           : '这里只负责看清楚占空间的文件，删除操作请回到清理清单。' }}
       </p>
     </section>

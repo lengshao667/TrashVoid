@@ -10,6 +10,8 @@ test('Technical English names become bounded public clues for translation and se
   const features = publicFeatures('D:\\BaiduNetdiskDownload', { type: 'folder' })
   assert.deepEqual(features.publicNameClues, ['baidu', 'netdisk', 'download'])
   assert.match(searchQuery(features), /baidu.*netdisk.*download/)
+  assert.deepEqual(publicNameClues('C:\\Program Files\\Cisco Packet Tracer 7.1.1', 'folder'), ['cisco', 'packet', 'tracer'])
+  assert.match(searchQuery(publicFeatures('C:\\Program Files\\Cisco Packet Tracer 7.1.1', { type: 'folder' })), /cisco.*packet.*tracer/)
 })
 
 test('Private, UUID and hash-like names are never promoted to AI clues', () => {

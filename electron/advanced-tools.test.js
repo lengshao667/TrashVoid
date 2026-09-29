@@ -10,6 +10,9 @@ const {
   parseRecycleMetadataBuffer,
   scanRecycleBinRoots,
   deleteRecycleBinItems,
+  captureRecycleBinState,
+  findNewRecycleItems,
+  restoreRecycleBinItems,
   normalizeRecycleRetentionDays,
   isRecycleManifestValid
 } = require('./advanced-tools')
@@ -62,12 +65,18 @@ test('Packaged scheduled command does not append app.asar as an app argument', (
   assert.doesNotMatch(command, /app\.asar/)
 })
 
-function makeRecycleMetadata(deletedAtMs, bytes) {
-  const buffer = Buffer.alloc(24)
+function makeRecycleMetadata(deletedAtMs, bytes, originalPath = '', version = 2) {
+  const characters = originalPath ? originalPath.length + 1 : 0
+  const buffer = Buffer.alloc(originalPath ? (version === 1 ? 24 + 520 : 28 + characters * 2) : 24)
   const fileTime = (BigInt(deletedAtMs) + 11644473600000n) * 10000n
-  buffer.writeBigInt64LE(2n, 0)
+  buffer.writeBigInt64LE(BigInt(version), 0)
   buffer.writeBigInt64LE(BigInt(bytes), 8)
   buffer.writeBigInt64LE(fileTime, 16)
+  if (originalPath && version === 1) buffer.write(originalPath + '\0', 24, 520, 'utf16le')
+  if (originalPath && version === 2) {
+    buffer.writeUInt32LE(characters, 24)
+    buffer.write(originalPath + '\0', 28, characters * 2, 'utf16le')
+  }
   return buffer
 }
 
@@ -140,4 +149,51 @@ test('Recycle Bin manifests expire and reject malformed retention ranges', () =>
   assert.equal(isRecycleManifestValid({ expiresAt: nowMs - 1, retentionDays: 30, items: [] }, nowMs), false)
   assert.equal(isRecycleManifestValid({ expiresAt: nowMs + 1000, retentionDays: 1, items: [] }, nowMs), false)
   assert.equal(isRecycleManifestValid({ expiresAt: nowMs + 1000, retentionDays: 30 }, nowMs), false)
+})
+
+test('Recycle metadata v1 and v2 retain the original path for safe restoration', () => {
+  const deletedAtMs = Date.now() - 1000
+  const originalPath = 'C:\\Users\\Test\\cache.tmp'
+  assert.equal(parseRecycleMetadataBuffer(makeRecycleMetadata(deletedAtMs, 12, originalPath, 1)).originalPath, originalPath)
+  assert.equal(parseRecycleMetadataBuffer(makeRecycleMetadata(deletedAtMs, 12, originalPath, 2)).originalPath, originalPath)
+})
+
+test('Only new paired Recycle Bin entries can be restored and existing targets are never overwritten', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-recycle-restore-'))
+  const recycleRoot = path.join(root, '$Recycle.Bin', 'S-1-test')
+  const restoreRoot = path.join(root, 'Restored')
+  await fsp.mkdir(recycleRoot, { recursive: true })
+  await fsp.mkdir(restoreRoot)
+  t.after(() => fsp.rm(root, { recursive: true, force: true }))
+
+  const deletedAtMs = Date.now() - 1000
+  const originalPath = path.join(restoreRoot, 'cache.tmp')
+  const metadataPath = path.join(recycleRoot, '$IRESTORE.tmp')
+  const payloadPath = path.join(recycleRoot, '$RRESTORE.tmp')
+  const before = await captureRecycleBinState([recycleRoot])
+  await fsp.writeFile(metadataPath, makeRecycleMetadata(deletedAtMs, 5, originalPath))
+  await fsp.writeFile(payloadPath, 'cache')
+
+  const items = await findNewRecycleItems([originalPath], before, { deletedAfterMs: deletedAtMs - 1000 })
+  assert.equal(items.length, 1)
+  const restored = await restoreRecycleBinItems(items, { allowedRoots: [recycleRoot] })
+  assert.equal(restored.count, 1)
+  assert.equal(await fsp.readFile(originalPath, 'utf8'), 'cache')
+  assert.equal(await fsp.stat(metadataPath).catch(() => null), null)
+  assert.equal(await fsp.stat(payloadPath).catch(() => null), null)
+
+  const conflictPath = path.join(restoreRoot, 'conflict.tmp')
+  const conflictMetadata = path.join(recycleRoot, '$ICONFLICT.tmp')
+  const conflictPayload = path.join(recycleRoot, '$RCONFLICT.tmp')
+  await fsp.writeFile(conflictPath, 'keep')
+  await fsp.writeFile(conflictMetadata, makeRecycleMetadata(deletedAtMs, 7, conflictPath))
+  await fsp.writeFile(conflictPayload, 'recycle')
+  const conflict = await restoreRecycleBinItems([{
+    id: 'conflict', recycleRoot, metadataPath: conflictMetadata, payloadPath: conflictPayload,
+    originalPath: conflictPath, deletedAtMs, bytes: 7
+  }], { allowedRoots: [recycleRoot] })
+  assert.equal(conflict.count, 0)
+  assert.equal(conflict.results[0].status, 'conflict')
+  assert.equal(await fsp.readFile(conflictPath, 'utf8'), 'keep')
+  assert.equal(await fsp.readFile(conflictPayload, 'utf8'), 'recycle')
 })

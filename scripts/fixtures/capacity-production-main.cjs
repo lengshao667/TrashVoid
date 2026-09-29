@@ -1,0 +1,7 @@
+const { app } = require('electron')
+const path = require('node:path')
+if (!process.env.TV_CAPACITY_TEST_DATA || !process.env.TV_CAPACITY_TEST_ASAR || process.argv.includes('--scheduled-clean')) throw Error('Isolated capacity test configuration required')
+app.setPath('userData', process.env.TV_CAPACITY_TEST_DATA)
+app.disableHardwareAcceleration()
+app.on('browser-window-created', (_event, window) => { window.hide(); window.on('ready-to-show', () => window.hide()) })
+require(path.join(process.env.TV_CAPACITY_TEST_ASAR, 'electron/main.js'))

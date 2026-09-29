@@ -90,7 +90,10 @@ const domains = [
     ['document', '漫画或图文阅读包，用于保存按顺序阅读的页面', 'cbz cbr cb7'],
     ['document', '电子书文件，用于保存可阅读的文字和排版', 'fb2 lit'],
     ['unknown', 'PDB 文件可能是程序调试符号、分子结构或电子书数据，需结合软件确认', 'pdb'],
-    ['unknown', 'PUB 文件可能是出版文档或公钥文件，需结合软件和位置确认', 'pub']
+    ['unknown', 'PUB 文件可能是出版文档或公钥文件，需结合软件和位置确认', 'pub'],
+    ['personal-data', '财务软件交换数据，可能包含账户、交易或账务记录', 'ofx qbo qfx qif iif'],
+    ['development-source', '翻译资源文件，保存界面文字及其多语言对应关系', 'po pot mo xlf xliff'],
+    ['document', 'OCR 识别结果或版面数据，可能对应扫描文档的文字层', 'hocr alto']
   ] },
   { id: 'development', name: '编程与软件开发', formats: [
     ['development-source', 'JavaScript 模块或 TypeScript 模块源文件', 'mjs cjs cts'],
@@ -176,6 +179,12 @@ const compoundFormats = [
 ]
 function contextualFormat(extension, owner = '', target = '') {
   let kind, what, domain
+  if (/剪映专业版|CapCut/i.test(owner) && extension === '.material' && /\\resources\\mixmode\\[^\\]+\\[^\\]+\.material$/i.test(target)) {
+    [kind, what, domain] = ['program-resource', 'MixMode 混合模式效果目录中的材质资源文件，供对应效果读取；具体参数和依赖关系尚未由公开资料确认', 'video']
+  }
+  if (/剪映专业版|CapCut/i.test(owner) && extension === '.xshader' && /\\resources\\mixmode\\[^\\]+\\xshader\\[^\\]+\.xshader$/i.test(target)) {
+    [kind, what, domain] = ['program-resource', 'MixMode 混合模式效果目录中的着色器资源，供画面渲染效果使用；具体参数和依赖关系尚未由公开资料确认', 'video']
+  }
   if (extension === '.mat' && /MATLAB/.test(owner)) [kind, what, domain] = ['research-data', 'MATLAB 数据文件，保存变量、矩阵或计算结果', 'geo-science']
   if (extension === '.mat' && /Unity/.test(owner)) [kind, what, domain] = ['design-project', 'Unity 材质文件，定义游戏物体表面的渲染效果', 'game']
   if (extension === '.sav' && /SPSS/.test(owner)) [kind, what, domain] = ['research-data', 'SPSS 统计数据文件，保存变量及数据记录', 'geo-science']
@@ -192,6 +201,7 @@ function contextualFormat(extension, owner = '', target = '') {
   if (extension === '.gbr' && /KiCad|Altium/.test(owner)) [kind, what, domain] = ['design-project', 'Gerber 电路板制造图层，用于生产和检查 PCB', 'engineering']
   if (extension === '.pub' && /\\(ssh|publickeys)\\/i.test(target)) [kind, what, domain] = ['security-data', '公钥文件，用于身份验证或加密配对', 'system-network']
   if (extension === '.shx' && /QGIS|ArcGIS/.test(owner)) [kind, what, domain] = ['research-data', 'Shapefile 索引，需与地图数据文件配套使用', 'geo-science']
-  return kind ? { kind, what, domain, preserve: true, confidence: 0.85 } : null
+  const ownerSpecific = /剪映专业版|CapCut/i.test(owner) && /\\resources\\mixmode\\/i.test(target)
+  return kind ? { kind, what, domain, ownerSpecific, preserve: true, confidence: 0.85 } : null
 }
 module.exports = { domains, domainFormats, compoundFormats, contextualFormat }

@@ -2,11 +2,17 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 const emit = defineEmits(['done'])
 const steps = [
-  { target: 'scan', title: '日常清理从这里开始', text: '点击这里扫描缓存。扫描结束后，先看清理说明，再决定是否一键清理。' },
-  { target: 'inspect', title: '不认识的文件，先看用途', text: '拖入文件、选择文件夹，或粘贴完整路径，即可查看用途和处理影响，不需要先扫描全盘。' },
-  { target: 'space', title: '查看空间去哪了', text: '这里按占用排序显示内容。进入后点“开始完整统计”，可遍历本盘全部可读文件。' },
-  { target: 'search', title: '按名称和大小找东西', text: '可以搜索文件或软件，并分别设置最小大小；填 0 就是不限制大小。' },
-  { target: 'more', title: '设置和更多工具在这里', text: '软件迁移、运行内存和设置都在这里。以后可进入设置，点击“重新观看新手指引”。' }
+  { target: 'scan', title: '先看日常清理', text: '扫描缓存和临时文件。结果会说明用途，确认后可移入回收站。' },
+  { target: 'drive', title: '选择磁盘', text: '在这里切换要查看的磁盘。每个磁盘的扫描结果分别显示。' },
+  { target: 'inspect', title: '看懂一个文件', text: '拖入文件或粘贴路径，查看它的用途；需要更多线索时，可在结果中开启 AI 解释。' },
+  { target: 'space', title: '查看空间目录', text: '完整统计后可逐级查看文件夹占用和用途。' },
+  { target: 'apps', title: '管理应用', text: '打开即可查看已登记的应用；先看作用，再按需分析或使用应用自带卸载程序。' },
+  { target: 'duplicates', title: '查找重复文件', text: '核对重复副本的路径，选好要保留的一份，再确认处理其他副本。' },
+  { target: 'large', title: '查找大文件', text: '按大小查看文件及用途。确认个人文件不再需要后，可移入回收站；系统与应用文件会保留。' },
+  { target: 'search', title: '搜索应用和文件', text: '按名称、路径和大小搜索，结果中可查看位置、用途及可用操作。' },
+  { target: 'recycle', title: '查看回收站', text: '清理后的文件可在这里查看；永久清空前请核对保留时间。' },
+  { target: 'settings', title: '设置 AI 与定期清理', text: '在设置中管理 AI 连接与定期清理。' },
+  { target: 'more', title: '更多工具', text: '微信和 QQ 清理指引、运行内存、恢复记录与新手指引都在这里。' }
 ]
 const step = ref(0)
 const targetRect = ref(null)

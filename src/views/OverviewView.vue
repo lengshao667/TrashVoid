@@ -41,7 +41,7 @@ const categoryMeta = {
     icon: 'Monitor'
   },
   apps: {
-    name: '软件',
+    name: '应用',
     eyebrow: '桌面快捷方式与下载的便携程序',
     badge: '按可直接使用识别',
     icon: 'Grid'
@@ -125,7 +125,7 @@ onMounted(() => {
         v-if="guideActive && guideStep === 'overview'"
         :step="3"
         title="先看懂扫描结果，再决定清理"
-        description="四张卡片分别是系统、可直接使用的软件、个人文件夹和临时文件。系统内容只读保护；下一步只会列出可处理项目。"
+        description="四张卡片分别是系统、可直接使用的应用、个人文件夹和临时文件。系统内容只读保护；下一步只会列出可处理项目。"
         action-label="下一步：查看清理清单"
         @next="goToCleanup"
         @exit="$emit('guide-exit')"
@@ -165,7 +165,7 @@ onMounted(() => {
       <div class="category-heading">
         <div>
           <h2>想进一步看看？</h2>
-          <p>按系统、软件、文件夹和临时文件查看空间去向。</p>
+          <p>按系统、应用、文件夹和临时文件查看空间去向。</p>
         </div>
       </div>
 
@@ -194,7 +194,7 @@ onMounted(() => {
           </div>
 
           <div class="category-bottom">
-            <span>{{ c.count.toLocaleString() }} {{ c.key === 'apps' ? '个软件' : '个文件' }}</span>
+            <span>{{ c.count.toLocaleString() }} {{ c.key === 'apps' ? '个应用' : '个文件' }}</span>
             <span>查看明细</span>
           </div>
         </article>

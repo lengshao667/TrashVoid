@@ -32,3 +32,11 @@ test('Cleanup exclusions can be added, applied and removed', async (t) => {
   await removeCleanupExclusion(userDataPath, ignoredPath)
   assert.deepEqual(await listCleanupExclusions(userDataPath), [])
 })
+
+test('A corrupt exclusion file fails closed instead of silently dropping user protection', async t => {
+  const userDataPath = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-exclusions-corrupt-'))
+  t.after(() => fsp.rm(userDataPath, { recursive: true, force: true }))
+  await fsp.writeFile(path.join(userDataPath, 'cleanup-exclusions.json'), '{not-json', 'utf8')
+  await assert.rejects(listCleanupExclusions(userDataPath), /避免误清理/)
+  await assert.rejects(addCleanupExclusion(userDataPath, path.join(userDataPath, 'new.cache')), /避免误清理/)
+})

@@ -33,6 +33,13 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
   const runningProcessNames = options.runningProcessNames
   const runningServiceNames = options.runningServiceNames
   const results = []
+  let cancelled = false
+  const canContinue = async () => {
+    if (!options.shouldContinue) return true
+    try { if (await options.shouldContinue()) return true } catch {}
+    cancelled = true
+    return false
+  }
   const pushResult = (item, result) => {
     const detailedResult = {
       id: item.id,
@@ -47,7 +54,9 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
         total: items.length,
         itemId: item.id,
         name: item.name || path.basename(item.path),
-        status: detailedResult.status
+        status: detailedResult.status,
+        count: detailedResult.count,
+        bytes: detailedResult.bytes
       })
     } catch {
       // Progress feedback must never interrupt the cleanup itself.
@@ -55,6 +64,7 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
   }
 
   for (const item of items) {
+    if (!await canContinue()) break
     const softwareStateUnknown = item.requiresSoftwareClosed && runningProcessNames == null
     const requiredSoftwareRunning = item.requiresSoftwareClosed && item.processNames?.some((name) => (
       runningProcessNames?.has(String(name).toLowerCase())
@@ -97,12 +107,14 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
             continue
           }
         }
+        if (!await canContinue()) break
         await trashItem(item.path)
         pushResult(item, {
           id: item.id,
           status: 'trashed',
           count: 1,
-          bytes: stat.isFile() ? stat.size : item.bytes || 0
+          bytes: stat.isFile() ? stat.size : item.bytes || 0,
+          trashedPaths: [item.path]
         })
       } catch {
         pushResult(item, { id: item.id, status: 'unreadable', count: 0, bytes: 0 })
@@ -121,14 +133,22 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     let count = 0
     let bytes = 0
     let failed = 0
+    const trashedPaths = []
 
     for (const entry of entries) {
+      if (!await canContinue()) break
       const childPath = path.join(item.path, entry.name)
       try {
+        if (!await validateCleanupTarget({ ...item, path: childPath })) {
+          failed += 1
+          continue
+        }
         const stat = await fsp.stat(childPath)
+        if (!await canContinue()) break
         await trashItem(childPath)
         count += 1
         bytes += stat.isFile() ? stat.size : 0
+        trashedPaths.push(childPath)
       } catch {
         failed += 1
       }
@@ -136,14 +156,16 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
 
     pushResult(item, {
       id: item.id,
-      status: failed > 0 ? 'partial' : 'trashed',
+      status: cancelled ? 'cancelled' : failed > 0 ? 'partial' : 'trashed',
       count,
       bytes,
-      failed
+      failed,
+      trashedPaths
     })
   }
 
   return {
+    cancelled,
     results,
     count: results.reduce((sum, result) => sum + result.count, 0),
     bytes: results.reduce((sum, result) => sum + result.bytes, 0),

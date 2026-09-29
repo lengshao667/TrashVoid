@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 const { explainFile, buildPlainSummary } = require('./file-explainer')
 const { translateTechnicalName } = require('./local-terms')
@@ -78,7 +79,7 @@ test('Protected contexts win over translated words and domain formats', () => {
 })
 
 test('Recognizing additional formats does not grant deletion permission or inspect clinical content', async t => {
-  const root = await fs.mkdtemp(path.join(__dirname, '..', 'build', 'domain-safety-'))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-domain-safety-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const inspector = createFileInspector({ trashItem: async () => assert.fail('must remain protected') })
   for (const name of ['world.uasset', 'scene.usdz', 'video.mxf', 'board.kicad_pcb', 'scan.nii.gz', 'training.npz']) {

@@ -10,6 +10,7 @@ const { describeSoftwarePurpose } = require('./software-purpose')
 const execFileAsync = promisify(execFile)
 const MAX_PORTABLE_EXECUTABLES = 300
 const MAX_DOWNLOAD_DEPTH = 2
+const MAX_APP_MEASURE_MS = 800
 const SKIPPED_DIRECTORY_NAMES = new Set([
   'node_modules',
   'resources',
@@ -113,11 +114,37 @@ async function readWindowsSubsystem(filePath) {
   }
 }
 
+async function readWindowsArchitecture(filePath) {
+  let handle
+  try {
+    handle = await fsp.open(filePath, 'r')
+    const dosHeader = Buffer.alloc(64)
+    const dosRead = await handle.read(dosHeader, 0, dosHeader.length, 0)
+    if (dosRead.bytesRead < dosHeader.length || dosHeader.toString('ascii', 0, 2) !== 'MZ') return ''
+
+    const peOffset = dosHeader.readUInt32LE(0x3c)
+    const peHeader = Buffer.alloc(6)
+    const peRead = await handle.read(peHeader, 0, peHeader.length, peOffset)
+    if (peRead.bytesRead < peHeader.length || peHeader.toString('ascii', 0, 4) !== 'PE\0\0') return ''
+    const machine = peHeader.readUInt16LE(4)
+    if (machine === 0x014c) return '32 位'
+    if (machine === 0x8664) return '64 位'
+    if (machine === 0xaa64) return 'ARM64'
+    if (machine === 0x01c0 || machine === 0x01c4) return 'ARM'
+    if (machine === 0x0200) return 'Itanium'
+    return ''
+  } catch {
+    return ''
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
 function encodePowerShell(script) {
   return Buffer.from(script, 'utf16le').toString('base64')
 }
 
-async function listDesktopShortcutEntries() {
+async function listShortcutEntries() {
   if (process.platform !== 'win32') return []
   const powershellPath = process.env.SystemRoot
     ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -126,13 +153,16 @@ async function listDesktopShortcutEntries() {
     $ErrorActionPreference = 'SilentlyContinue'
     [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     $OutputEncoding = [Console]::OutputEncoding
-    $desktopPaths = @(
-      [Environment]::GetFolderPath('Desktop'),
-      [Environment]::GetFolderPath('CommonDesktopDirectory')
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+    $shortcutLocations = @(
+      [PSCustomObject]@{ path = [Environment]::GetFolderPath('Desktop'); source = 'desktop-shortcut'; recurse = $false },
+      [PSCustomObject]@{ path = [Environment]::GetFolderPath('CommonDesktopDirectory'); source = 'desktop-shortcut'; recurse = $false },
+      [PSCustomObject]@{ path = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'; source = 'start-menu'; recurse = $true },
+      [PSCustomObject]@{ path = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'; source = 'start-menu'; recurse = $true }
+    ) | Where-Object { $_.path -and (Test-Path -LiteralPath $_.path) }
     $shell = New-Object -ComObject WScript.Shell
-    $items = foreach ($desktopPath in $desktopPaths) {
-      Get-ChildItem -LiteralPath $desktopPath -File | Where-Object { $_.Extension -in '.lnk', '.url' } | ForEach-Object {
+    $items = foreach ($location in $shortcutLocations) {
+      $files = if ($location.recurse) { Get-ChildItem -LiteralPath $location.path -File -Recurse } else { Get-ChildItem -LiteralPath $location.path -File }
+      $files | Where-Object { $_.Extension -in '.lnk', '.url' } | ForEach-Object {
         if ($_.Extension -eq '.lnk') {
           $shortcut = $shell.CreateShortcut($_.FullName)
           $expandedTarget = [Environment]::ExpandEnvironmentVariables($shortcut.TargetPath)
@@ -144,8 +174,12 @@ async function listDesktopShortcutEntries() {
             shortcutPath = $_.FullName
             targetPath = $expandedTarget
             launchTarget = $shortcut.TargetPath
+            arguments = $shortcut.Arguments
+            workingDirectory = $shortcut.WorkingDirectory
+            source = $location.source
             kind = 'lnk'
             productName = if ($versionInfo) { $versionInfo.ProductName } else { '' }
+            productVersion = if ($versionInfo) { $versionInfo.ProductVersion } else { '' }
             fileDescription = if ($versionInfo) { $versionInfo.FileDescription } else { '' }
             publisher = if ($versionInfo) { $versionInfo.CompanyName } else { '' }
           }
@@ -156,8 +190,12 @@ async function listDesktopShortcutEntries() {
             shortcutPath = $_.FullName
             targetPath = ''
             launchTarget = if ($urlLine) { $urlLine.Substring(4) } else { '' }
+            arguments = ''
+            workingDirectory = ''
+            source = $location.source
             kind = 'url'
             productName = ''
+            productVersion = ''
             fileDescription = ''
             publisher = ''
           }
@@ -184,71 +222,109 @@ async function listDesktopShortcutEntries() {
   }
 }
 
-async function buildDesktopSoftware(drive, measureDirectories = true) {
-  const shortcuts = await listDesktopShortcutEntries()
+const LAUNCHER_GAME_HINTS = new Map([
+  ['hkrpg_cn', { folder: 'Star Rail Game', executable: 'StarRail.exe' }],
+  ['nap_cn', { folder: 'ZenlessZoneZero Game', executable: 'ZenlessZoneZero.exe' }],
+  ['hk4e_cn', { folder: 'Genshin Impact Game', executable: 'YuanShen.exe' }]
+])
+
+function launcherGameLocation(shortcut, targetPath) {
+  const gameId = String(shortcut.arguments || '').match(/(?:^|\s)--game=([^\s"']+)/i)?.[1]?.toLowerCase()
+  const hint = LAUNCHER_GAME_HINTS.get(gameId)
+  if (!hint || !targetPath) return null
+  const launcherDirectory = path.dirname(targetPath)
+  const candidates = [
+    path.join(launcherDirectory, 'games', hint.folder),
+    path.join(path.parse(targetPath).root, hint.folder)
+  ]
+  const root = candidates.find((candidate) => fs.existsSync(candidate))
+  if (!root) return null
+  const executablePath = path.join(root, hint.executable)
+  return { root, executablePath: fs.existsSync(executablePath) ? executablePath : targetPath, gameId }
+}
+
+function startMenuEntryAllowed(shortcut, targetPath) {
+  if (shortcut.source !== 'start-menu') return true
+  const name = String(shortcut.name || '')
+  if (!isLikelySoftwareExecutableName(targetPath)) return false
+  if (/[/\\]windows[/\\]/i.test(targetPath)) return false
+  return !/(?:^|\s)(?:help|manual|documentation|release notes|command(?:\s+line)?|prompt|uninstall|repair|update)(?:\s|$)|帮助|文档|手册|发行说明|命令行|提示符|卸载|修复|检查更新|配置\s*java/i.test(name)
+}
+
+async function buildShortcutSoftware(drive, measureDirectories = true) {
+  const shortcuts = await listShortcutEntries()
   const software = []
   const directoryMeasurements = new Map()
+  const measuredItems = []
 
   for (const shortcut of shortcuts) {
     const targetPath = String(shortcut.targetPath || '')
     if (drive && String(targetPath || shortcut.shortcutPath || '').slice(0, 2).toUpperCase() !== String(drive).slice(0, 2).toUpperCase()) continue
     const launchTarget = String(shortcut.launchTarget || '')
+    const launchArguments = String(shortcut.arguments || '').trim()
     const isExecutableShortcut = path.extname(targetPath).toLowerCase() === '.exe'
     const targetExists = isExecutableShortcut && fs.existsSync(targetPath)
     const isApplicationUrl = shortcut.kind === 'url' && launchTarget && !/^https?:/i.test(launchTarget)
     const isShellApplicationShortcut = shortcut.kind === 'lnk' && !targetPath && !launchTarget
     if (!isExecutableShortcut && !isApplicationUrl && !isShellApplicationShortcut) continue
+    if (!startMenuEntryAllowed(shortcut, targetPath)) continue
+    if (shortcut.source === 'start-menu' && await readWindowsSubsystem(targetPath) !== 2) continue
 
     let bytes = null
     let sizePath = ''
-    let sizeFileCount = null
-    let sizePartial = false
-    let sizeScope = ''
-    if (targetExists) sizePath = softwareDirectoryForShortcut(targetPath)
-    if (targetExists && measureDirectories && sizePath) {
+  let sizeFileCount = null
+  let sizePartial = false
+  let sizeScope = ''
+    let measurementKey = ''
+    const launcherGame = targetExists ? launcherGameLocation(shortcut, targetPath) : null
+    const effectiveExecutablePath = launcherGame?.executablePath || targetPath
+    if (targetExists) sizePath = launcherGame?.root || softwareDirectoryForShortcut(targetPath)
+    if (targetExists && measureDirectories && shortcut.source !== 'start-menu' && sizePath) {
       try {
-        sizePath = softwareDirectoryForShortcut(targetPath)
-        const measurementKey = normalizeTarget(sizePath)
+        sizePath = launcherGame?.root || softwareDirectoryForShortcut(targetPath)
+        measurementKey = normalizeTarget(sizePath)
         if (!directoryMeasurements.has(measurementKey)) {
-          directoryMeasurements.set(measurementKey, await measureSoftwareDirectory(sizePath))
+          directoryMeasurements.set(measurementKey, measureSoftwareDirectory(sizePath, {
+            deadline: Date.now() + MAX_APP_MEASURE_MS
+          }).catch(() => null))
         }
-        const measurement = directoryMeasurements.get(measurementKey)
-        bytes = measurement.bytes
-        sizeFileCount = measurement.fileCount
-        sizePartial = measurement.partial
       } catch {
         continue
       }
     } else if (targetExists) {
       try {
-        sizePath = softwareDirectoryForShortcut(targetPath)
-        bytes = (await fsp.stat(targetPath)).size
+        sizePath = launcherGame?.root || softwareDirectoryForShortcut(targetPath)
+        bytes = (await fsp.stat(effectiveExecutablePath)).size
         sizeFileCount = 1
-        sizeScope = sizePath ? 'executable' : 'executable-only'
+        sizeScope = shortcut.source === 'start-menu' ? 'executable-only' : (sizePath ? 'executable' : 'executable-only')
       } catch {
         continue
       }
     }
 
-    const location = targetExists ? targetPath : String(shortcut.shortcutPath || '')
+    const location = targetExists ? effectiveExecutablePath : String(shortcut.shortcutPath || '')
     const displayName = String(shortcut.name || path.basename(targetPath, '.exe')).replace(/\.exe$/i, '')
     const productName = String(shortcut.productName || '')
+    const version = String(shortcut.productVersion || '')
     const fileDescription = String(shortcut.fileDescription || '')
     const publisher = String(shortcut.publisher || '')
+    const architectureLabel = targetExists ? await readWindowsArchitecture(targetPath) : ''
     const purpose = describeSoftwarePurpose({
       name: displayName,
       productName,
       fileDescription,
       publisher,
-      executablePath: targetPath,
+      executablePath: effectiveExecutablePath,
       location
     })
-    software.push({
-      id: softwareId('desktop', isExecutableShortcut ? targetPath : (launchTarget || shortcut.shortcutPath)),
+    const entry = {
+      id: softwareId(shortcut.source || 'desktop-shortcut', isExecutableShortcut ? `${targetPath}|${launchArguments}` : (launchTarget || shortcut.shortcutPath)),
       name: displayName,
       path: location,
       location,
-      executablePath: isExecutableShortcut ? targetPath : '',
+      executablePath: isExecutableShortcut ? effectiveExecutablePath : '',
+      launcherPath: launcherGame ? targetPath : '',
+      launchArguments,
       shortcutPath: String(shortcut.shortcutPath || ''),
       launchTarget,
       bytes,
@@ -257,20 +333,38 @@ async function buildDesktopSoftware(drive, measureDirectories = true) {
       sizeFileCount,
       sizePartial,
       sizeScope: targetExists ? (sizeScope || 'shortcut-directory') : 'unknown',
-      source: 'desktop-shortcut',
-      sourceLabel: '桌面快捷方式',
+      source: shortcut.source || 'desktop-shortcut',
+      sourceLabel: shortcut.source === 'start-menu' ? '开始菜单' : '桌面快捷方式',
       type: 'app',
       itemKind: targetExists ? 'file' : 'shortcut',
       risk: 'caution',
       productName,
+      version,
       fileDescription,
       publisher,
+      architectureLabel,
+      softwareTypeLabel: shortcut.source === 'start-menu' ? '开始菜单候选' : '桌面程序候选',
+      identitySourceLabel: shortcut.source === 'start-menu' ? '开始菜单快捷方式' : '桌面快捷方式',
       ...purpose,
       what: purpose.purposeSummary,
-      result: '需要移除时优先使用系统卸载设置，不要直接删除程序目录。',
+      result: '需要移除时先在应用管理中核对卸载入口，不要直接删除程序目录。',
       plainSummary: purpose.purposeSummary,
       uninstallAvailable: true
-    })
+    }
+    software.push(entry)
+    if (measurementKey) measuredItems.push({ entry, key: measurementKey })
+  }
+
+  if (measuredItems.length) {
+    const resolvedMeasurements = new Map(await Promise.all([...directoryMeasurements].map(async ([key, measurement]) => [key, await measurement])))
+    for (const { entry, key } of measuredItems) {
+      const measurement = resolvedMeasurements.get(key)
+      if (!measurement) { entry.sizePartial = true; continue }
+      entry.bytes = measurement.bytes
+      entry.sizeGb = toGb(measurement.bytes)
+      entry.sizeFileCount = measurement.fileCount
+      entry.sizePartial = measurement.partial
+    }
   }
 
   return software
@@ -356,6 +450,9 @@ async function buildPortableSoftware(drive) {
       sizeGb: toGb(bytes),
       source: 'downloaded-portable',
       sourceLabel: '下载的便携程序',
+      identitySourceLabel: '下载目录中的程序文件',
+      softwareTypeLabel: '便携程序候选',
+      architectureLabel: await readWindowsArchitecture(executablePath),
       type: 'app',
       itemKind: 'file',
       risk: 'caution',
@@ -374,19 +471,22 @@ function mergeSoftwareEntries(desktopSoftware, portableSoftware) {
   const merged = new Map()
   for (const software of [...desktopSoftware, ...portableSoftware]) {
     const target = software.executablePath || software.launchTarget || software.path
+    const launchIdentity = ['desktop-shortcut', 'start-menu'].includes(software.source) && software.launchArguments
+      ? `|${String(software.launchArguments).trim().toLowerCase()}`
+      : ''
     const key = /^[a-z]+:/i.test(target) && !path.win32.isAbsolute(target)
-      ? target.toLowerCase()
-      : normalizeTarget(target)
+      ? `${target.toLowerCase()}${launchIdentity}`
+      : `${normalizeTarget(target)}${launchIdentity}`
     if (!merged.has(key)) merged.set(key, software)
   }
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
 }
 
 async function listUserSoftware({ drive, measureDirectories = true } = {}) {
-  const [desktopSoftware, portableSoftware] = await Promise.all([
-    buildDesktopSoftware(drive, measureDirectories), buildPortableSoftware(drive)
+  const [shortcutSoftware, portableSoftware] = await Promise.all([
+    buildShortcutSoftware(drive, measureDirectories), buildPortableSoftware(drive)
   ])
-  const software = mergeSoftwareEntries(desktopSoftware, portableSoftware)
+  const software = mergeSoftwareEntries(shortcutSoftware, portableSoftware)
   if (!drive) return software
   const normalizedDrive = String(drive).slice(0, 2).toUpperCase()
   return software.filter((item) => String(item.executablePath || item.shortcutPath || '').slice(0, 2).toUpperCase() === normalizedDrive)
@@ -396,6 +496,7 @@ module.exports = {
   listUserSoftware,
   isLikelySoftwareExecutableName,
   readWindowsSubsystem,
+  readWindowsArchitecture,
   mergeSoftwareEntries,
   softwareDirectoryForShortcut,
   measureSoftwareDirectory

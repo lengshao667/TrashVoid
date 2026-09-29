@@ -38,6 +38,16 @@ test('Desktop shortcut definition wins when the same program is also in Download
   assert.equal(merged[0].source, 'desktop-shortcut')
 })
 
+test('Desktop games sharing one launcher remain separate when launch arguments differ', () => {
+  const launcher = 'D:\\miHoYo Launcher\\launcher.exe'
+  const merged = mergeSoftwareEntries([
+    { name: '崩坏：星穹铁道', executablePath: launcher, launchArguments: '--game=hkrpg_cn', source: 'desktop-shortcut' },
+    { name: '绝区零', executablePath: launcher, launchArguments: '--game=nap_cn', source: 'desktop-shortcut' }
+  ], [])
+  assert.equal(merged.length, 2)
+  assert.deepEqual(new Set(merged.map((item) => item.name)), new Set(['崩坏：星穹铁道', '绝区零']))
+})
+
 test('Shortcut software size root is the executable containing directory', () => {
   assert.equal(
     softwareDirectoryForShortcut('D:\\Apps\\TrashVoid\\TrashVoid.exe'),
@@ -124,14 +134,38 @@ test('Installed software without a desktop shortcut is included from registry re
   const result = mergeInstalledSoftware([
     { name: '桌面软件', executablePath: 'C:\\Apps\\Desktop\\Desktop.exe', source: 'desktop-shortcut' }
   ], [
-    { id: 'registry-a', name: '后台没有快捷方式的软件', location: 'C:\\Program Files\\Hidden App', estimatedBytes: 9 * 1024 ** 2, uninstallAvailable: true },
+    { id: 'registry-a', name: '后台没有快捷方式的软件', location: 'C:\\Program Files\\Hidden App', iconPath: 'C:\\Program Files\\Hidden App\\app.exe', estimatedBytes: 9 * 1024 ** 2, uninstallAvailable: true },
     { id: 'registry-b', name: '重复桌面软件', location: 'C:\\Apps\\Desktop', estimatedBytes: 20, uninstallAvailable: true }
   ])
   assert.equal(result.length, 2)
   const registryEntry = result.find((item) => item.source === 'installed-registry')
   assert.equal(registryEntry.bytes, 9 * 1024 ** 2)
   assert.equal(registryEntry.sizeScope, 'registry-estimate')
+  assert.equal(registryEntry.iconPath, 'C:\\Program Files\\Hidden App\\app.exe')
   assert.equal(result[0], registryEntry)
+})
+
+test('Start menu apps fill gaps without splitting a registered application suite', () => {
+  const result = mergeInstalledSoftware([
+    { id: 'start-excel', name: 'Excel', executablePath: 'C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE', source: 'start-menu' },
+    { id: 'start-chrome', name: 'Google Chrome', executablePath: 'C:\\Users\\Example\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe', source: 'start-menu' }
+  ], [
+    { id: 'registry-office', name: 'Microsoft Office', location: 'C:\\Program Files\\Microsoft Office', estimatedBytes: 500, uninstallAvailable: true }
+  ])
+  assert.equal(result.some((item) => item.name === 'Excel'), false)
+  assert.equal(result.some((item) => item.name === 'Microsoft Office'), true)
+  assert.equal(result.some((item) => item.name === 'Google Chrome'), true)
+})
+
+test('Different executable copies remain supplemental candidates without changing another program location', () => {
+  const result = mergeInstalledSoftware([
+    { id: 'desktop-app', name: 'TrashVoid', executablePath: 'D:\\Apps\\TrashVoid\\TrashVoid.exe', source: 'desktop-shortcut' },
+    { id: 'portable-a', name: 'TrashVoid', executablePath: 'D:\\Downloads\\TrashVoid-a.exe', source: 'downloaded-portable' },
+    { id: 'portable-b', name: 'TrashVoid', executablePath: 'D:\\Downloads\\TrashVoid-b.exe', source: 'downloaded-portable' }
+  ], [])
+  assert.equal(result.length, 3)
+  assert.equal(result.find(item => item.id === 'desktop-app').executablePath, 'D:\\Apps\\TrashVoid\\TrashVoid.exe')
+  assert.ok(result.every(item => item.identityVerified === false && item.uninstallAvailable === false))
 })
 
 test('Registry software is decoded, de-duplicated by product name and gets a fallback location', () => {

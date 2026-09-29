@@ -1,0 +1,121 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const { createServer } = require('vite')
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+
+async function run() {
+  const output = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-drive-regression-'))
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0 } }); await server.listen()
+  const browser = await chromium.launch({ channel: 'msedge', headless: true })
+  try {
+    const page = await browser.newPage({ viewport: { width: 1180, height: 850 } })
+    page.setDefaultTimeout(10000)
+    const errors = []; page.on('pageerror', error => errors.push(error.message))
+    await page.addInitScript(() => {
+      localStorage.setItem('trashvoid-onboarding-v1', 'done')
+      const drives = ['C:', 'D:'].map(letter => ({ letter, usedBytes: 100, freeBytes: 100, usedGb: 1, totalGb: 2 }))
+      const file = drive => ({ id: drive + '-video', name: drive[0] + '-video.mp4', path: drive + '\\Media\\video.mp4', bytes: 1000, canDelete: true, plainSummary: '个人视频。' })
+      const dir = drive => ({ name: drive[0] + '-Archive', path: drive + '\\Archive', bytes: 100, files: 2, hasChildren: true })
+      window.fixture = { calls: [], pending: {}, delayed: false, changed: null, saved: 0 }
+      const resolveScan = (feature, drive, result) => {
+        window.fixture.calls.push([feature, drive])
+        return window.fixture.delayed && drive === 'C:' ? new Promise(resolve => { window.fixture.pending[feature] = () => resolve(result) }) : Promise.resolve(result)
+      }
+      window.trashVoidAPI = {
+        listDrives: async () => drives, loadScanCache: async () => null,
+        getSchedule: async () => ({ enabled: false, registered: true, taskEnabled: true, frequency: '每天' }),
+        getScheduleHistory: async () => ({ runs: [], totalCount: 105, totalBytes: 1050 }),
+        setSchedule: async () => { window.fixture.saved++; throw Error('已停止自动清理，但系统计划任务未能移除：Access denied') },
+        aiSettings: async () => ({ enabled: false }),
+        onFilesChanged: callback => { window.fixture.changed = callback; return () => {} },
+        findLargeFiles: drive => resolveScan('large', drive, { items: [file(drive)], token: drive + '-large', scannedFiles: 1 }),
+        findDuplicates: drive => { const copies = [file(drive), { ...file(drive), id: 'copy', path: drive + '\\Media\\copy.mp4' }]; return resolveScan('duplicates', drive, { groups: [{ id: drive, name: drive[0] + '-duplicate', count: 2, bytes: 1000, files: copies.map(x => x.path), copies }], token: drive + '-duplicate' }) },
+        cancelAdvancedScan: async feature => { window.fixture.calls.push(['cancel', feature]) },
+        scanCapacity: async drive => ({ drive: drives.find(d => d.letter === drive), roots: [dir(drive)], bytes: 100, files: 2, capacityToken: drive + '-capacity', issues: [], scannedAt: new Date().toISOString() }),
+        onCapacityProgress: () => () => {}, cancelCapacity: async () => {},
+        getCapacityChildren: async (token, target) => { await new Promise(resolve => setTimeout(resolve, 50)); return { children: [{ ...dir(target.slice(0, 2)), name: 'Child', path: target + '\\Child', hasChildren: false }] } },
+        trashLargeFile: async () => { window.fixture.changed(); return { success: true } }
+      }
+    })
+    await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
+    await page.getByRole('combobox', { name: '当前磁盘' }).waitFor()
+    const select = drive => page.getByRole('combobox', { name: '当前磁盘' }).selectOption(drive)
+    const tab = name => page.locator('.workspace-subnav').getByRole('button', { name, exact: true }).click()
+    for (const [feature, name, selector] of [['large', '大文件', '.large-file-list'], ['duplicates', '重复文件', '.duplicate-list']]) {
+      await select('C:'); await tab(name)
+      await page.locator(selector).getByText(feature === 'large' ? 'C-video.mp4' : 'C-duplicate', { exact: true }).waitFor()
+      await select('D:')
+      await page.locator(selector).getByText(feature === 'large' ? 'D-video.mp4' : 'D-duplicate', { exact: true }).waitFor()
+      assert.equal((await page.locator(selector).textContent()).includes('C-'), false)
+      // A delayed C response must not overwrite the later D response.
+      await page.evaluate(() => { window.fixture.delayed = true })
+      await select('C:')
+      await page.waitForFunction(key => !!window.fixture.pending[key], feature)
+      await select('D:')
+      await page.locator(selector).waitFor()
+      await page.evaluate(key => window.fixture.pending[key](), feature)
+      await page.waitForTimeout(100)
+      assert.equal((await page.locator(selector).textContent()).includes('C-'), false)
+      await page.evaluate(() => { window.fixture.delayed = false })
+    }
+    await page.evaluate(() => {
+      const oldScan = window.trashVoidAPI.scanCapacity
+      window.fixture.pages = []
+      const rows = Array.from({ length: 65 }, (_, i) => ({ name: 'D-directory-' + i, path: 'D:\\Folder-' + i, bytes: 1, files: 1, hasChildren: false }))
+      window.trashVoidAPI.scanCapacity = async drive => { const result = await oldScan(drive); return drive === 'D:' ? { ...result, root: 'D:\\', rootCount: 65, roots: rows.slice(0, 30) } : result }
+      const oldChildren = window.trashVoidAPI.getCapacityChildren
+      window.trashVoidAPI.getCapacityChildren = async (token, target, offset = 0, limit = 30) => {
+        if (target !== 'D:\\') return oldChildren(token, target)
+        window.fixture.pages.push(offset)
+        return { total: rows.length, children: rows.slice(offset, offset + limit) }
+      }
+    })
+    await tab('空间')
+    await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
+    await page.locator('.directory-list .data-row').nth(29).waitFor()
+    await page.getByRole('button', { name: '显示更多', exact: true }).click()
+    await page.locator('.directory-list .data-row').nth(59).waitFor()
+    await page.getByRole('button', { name: '显示更多', exact: true }).click()
+    await page.locator('.directory-list .data-row').nth(64).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.fixture.pages), [30, 60])
+    assert.equal(await page.getByRole('button', { name: '显示更多', exact: true }).count(), 0)
+    // Restore a normal root for the existing drill-down and cross-drive checks.
+    await page.evaluate(() => {
+      const scan = window.trashVoidAPI.scanCapacity
+      window.trashVoidAPI.scanCapacity = async drive => ({ ...await scan(drive), rootCount: 1,
+        roots: [{ name: drive[0] + '-Archive', path: drive + '\\Archive', bytes: 100, files: 2, hasChildren: true }] })
+    })
+    await page.getByRole('button', { name: '重新完整统计', exact: true }).click()
+    await page.locator('.directory-list').getByText('D-Archive', { exact: true }).waitFor()
+    await select('C:')
+    await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
+    await page.locator('.directory-list').getByText('C-Archive', { exact: true }).waitFor()
+    await page.locator('.directory-list').getByRole('button', { name: '下一级', exact: true }).click()
+    await page.locator('.directory-list').getByText('Child', { exact: true }).waitFor()
+    await select('D:')
+    await page.locator('.directory-list').getByText('D-Archive', { exact: true }).waitFor()
+    assert.equal((await page.locator('.directory-list').textContent()).includes('C:'), false)
+    // Re-entering a cached view must initialize progress before asynchronous drill-down.
+    await tab('大文件'); await page.locator('.large-file-list').waitFor(); await tab('空间')
+    await page.locator('.directory-list').getByRole('button', { name: '下一级', exact: true }).click()
+    await page.locator('.directory-list').getByText('Child', { exact: true }).waitFor()
+    await tab('大文件')
+    await page.locator('.large-file-list').getByRole('button', { name: '移入回收站', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '移入回收站', exact: true }).click()
+    await page.waitForFunction(() => !document.querySelector('.large-file-entry'))
+    await tab('空间')
+    await page.getByRole('button', { name: '开始完整统计', exact: true }).waitFor()
+    assert.equal(await page.locator('.directory-list').count(), 0, 'deletion invalidates old capacity and directory state')
+    await page.locator('.workspace-nav-links').getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '移除残留任务', exact: true }).click()
+    await page.getByText(/已停止自动清理，但系统计划任务未能移除：Access denied/).waitFor()
+    assert.equal(await page.getByRole('switch').first().getAttribute('aria-checked'), 'false')
+    assert.match(await page.locator('.schedule-journal-stats').textContent(), /105/)
+    await page.screenshot({ path: path.join(output, 'schedule-safe-failure.png'), fullPage: true })
+    assert.deepEqual(errors, [])
+    console.log(JSON.stringify({ passed: true, checks: ['both advanced pages switch drives', 'late responses ignored', 'directory reset', 'cached drill-down', 'deletion invalidation', 'schedule failure and totals'], output }))
+  } finally { await browser.close(); await server.close() }
+}
+run().catch(error => { console.error(error); process.exitCode = 1 })

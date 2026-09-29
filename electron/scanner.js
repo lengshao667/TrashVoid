@@ -10,6 +10,7 @@ const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
 const DRIVE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const MAX_ENTRIES_PER_ROOT = 50000
 const MAX_MEASURE_MS_PER_ROOT = 5000
+const MEASURE_CONCURRENCY = 4
 const MAX_CLEANUP_ENTRIES_PER_ROOT = 500
 const MAX_CLEANUP_SCAN_MS_PER_ROOT = 3000
 const MAX_DATA_ROOT_CANDIDATES = 24
@@ -75,9 +76,11 @@ function driveRoot(letter) {
 }
 
 function readDriveStats(letter) {
+  return formatDriveStats(letter, fs.statfsSync(driveRoot(letter)))
+}
+
+function formatDriveStats(letter, stats) {
   const normalizedLetter = normalizeDriveLetter(letter)
-  const root = driveRoot(normalizedLetter)
-  const stats = fs.statfsSync(root)
   const totalBytes = Number(stats.blocks) * Number(stats.bsize)
   const freeBytes = Number(stats.bavail) * Number(stats.bsize)
 
@@ -91,6 +94,21 @@ function readDriveStats(letter) {
     freeGb: toGb(freeBytes),
     usedGb: toGb(Math.max(0, totalBytes - freeBytes))
   }
+}
+
+async function readDriveStatsAsync(letter) {
+  let timer
+  try {
+    const stats = await Promise.race([fsp.statfs(driveRoot(letter)), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('磁盘暂时没有响应，请稍后重试。')), 5000)
+    })])
+    return formatDriveStats(letter, stats)
+  } finally { clearTimeout(timer) }
+}
+async function listDrivesAsync() {
+  if (process.platform !== 'win32') return []
+  const results = await Promise.allSettled(DRIVE_LETTERS.split('').map(readDriveStatsAsync))
+  return results.filter(result => result.status === 'fulfilled').map(result => result.value)
 }
 
 function listDrives() {
@@ -168,45 +186,50 @@ async function measureDirectory(root, state) {
 async function measureCandidates(candidates, signal, onProgress) {
   const seen = new Set()
   const state = { signal, visited: 0 }
-  const results = []
-
+  const jobs = []
   for (let index = 0; index < candidates.length; index += 1) {
     const candidate = candidates[index]
-    if (signal?.aborted) throw new Error('Scan cancelled')
-    try {
-      const normalizedRoot = path.win32.normalize(candidate.root).toLowerCase()
-      if (seen.has(normalizedRoot)) continue
-      seen.add(normalizedRoot)
-
-      if (!fs.existsSync(candidate.root)) continue
-
-      const stat = await fsp.stat(candidate.root)
-      const measured = candidate.measurementOverride || (stat.isDirectory()
-        ? await measureDirectory(candidate.root, state)
-        : {
-            bytes: stat.size,
-            fileCount: 1,
-            folderCount: 0,
-            unreadableCount: 0,
-            partial: false
-          })
-      results.push({
-        ...candidate,
-        ...measured,
-        sizeGb: toGb(measured.bytes)
-      })
-    } catch (error) {
-      if (signal?.aborted) throw error
-    } finally {
-      reportProgress(onProgress, {
-        progress: 5 + Math.round(((index + 1) / Math.max(1, candidates.length)) * 65),
-        phase: `正在统计：${candidate.name}`,
-        visited: state.visited
-      })
+    const normalizedRoot = path.win32.normalize(candidate.root).toLowerCase()
+    if (seen.has(normalizedRoot)) continue
+    seen.add(normalizedRoot)
+    if (fs.existsSync(candidate.root)) jobs.push({ candidate, index })
+  }
+  const results = new Array(jobs.length)
+  let cursor = 0
+  async function worker() {
+    while (cursor < jobs.length) {
+      const job = jobs[cursor++]
+      const { candidate, index } = job
+      if (signal?.aborted) throw new Error('Scan cancelled')
+      try {
+        const stat = await fsp.stat(candidate.root)
+        const measured = candidate.measurementOverride || (stat.isDirectory()
+          ? await measureDirectory(candidate.root, state)
+          : {
+              bytes: stat.size,
+              fileCount: 1,
+              folderCount: 0,
+              unreadableCount: 0,
+              partial: false
+            })
+        results[job.index] = {
+          ...candidate,
+          ...measured,
+          sizeGb: toGb(measured.bytes)
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error
+      } finally {
+        reportProgress(onProgress, {
+          progress: 5 + Math.round(((index + 1) / Math.max(1, candidates.length)) * 65),
+          phase: '正在统计：' + candidate.name,
+          visited: state.visited
+        })
+      }
     }
   }
-
-  return results
+  await Promise.all(Array.from({ length: Math.min(MEASURE_CONCURRENCY, jobs.length) }, worker))
+  return results.filter(Boolean)
 }
 
 async function collectCleanupEntries(measurements, risks, signal, onProgress) {
@@ -639,6 +662,7 @@ function removeSoftwareOverlap(measurements) {
 async function scanDrive(letter, { signal, onProgress } = {}) {
   reportProgress(onProgress, { progress: 2, phase: '正在读取磁盘信息' })
   const drive = readDriveStats(letter)
+  reportProgress(onProgress, { progress: 3, phase: '正在识别已安装应用' })
   const candidateBuild = await createCandidates(drive.letter)
   const candidates = candidateBuild.candidates
   reportProgress(onProgress, { progress: 5, phase: '正在准备安全扫描范围' })
@@ -704,6 +728,8 @@ async function scanDrive(letter, { signal, onProgress } = {}) {
 
 module.exports = {
   listDrives,
+  listDrivesAsync,
+  readDriveStatsAsync,
   scanDrive,
   normalizeDriveLetter,
   measureCandidates,
@@ -711,6 +737,7 @@ module.exports = {
   removeSoftwareOverlap,
   matchesFilePattern,
   ruleAllowsFile,
+  adjustRiskForExplanation,
   determineBaseRisk,
   collectCleanupEntries,
   loadRuleCandidatesFailClosed,

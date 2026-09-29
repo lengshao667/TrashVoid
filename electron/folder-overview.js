@@ -8,13 +8,14 @@ const labels = { document: '文档或表格', 'media-file': '图片、音频或�
   installer: '安装包', executable: '程序文件', 'program-resource': '程序组件', 'development-source': '源代码',
   'development-dependency': '开发依赖', 'software-config': '配置文件', database: '数据库',
   'ai-model': 'AI 模型', 'design-project': '工程文件', 'game-save': '游戏存档', 'backup-file': '备份文件',
+  'cursor-resource': '鼠标指针资源',
   'virtual-disk': '虚拟磁盘', 'disk-image': '磁盘镜像', 'log-file': '日志', 'temporary-file': '临时文件',
   'partial-download': '未完成下载', 'mail-data': '邮件资料', 'personal-data': '个人资料', 'research-data': '科研或分析数据', 'medical-data': '医学或生物数据' }
 const kinds = new Map(formats.flatMap(([kind, , extensions]) => extensions.split(' ').map(ext => ['.' + ext, kind])))
 for (const [ext, kind] of [['.exe', 'executable'], ['.msi', 'installer'], ['.tmp', 'temporary-file'], ['.log', 'log-file'], ['.crdownload', 'partial-download'], ['.part', 'partial-download']]) kinds.set(ext, kind)
 const identityMatches = (a, b) => ['dev', 'ino', 'mtimeMs', 'ctimeMs'].every(key => a[key] === b[key])
-async function readFolderOverview(target, { role, expectedStat, maxEntries = LIMIT, maxDurationMs = 350 } = {}) {
-  const empty = status => ({ status, scope: '仅当前层，未递归、未读取文件正文', files: 0, folders: 0, skipped: 0, examined: 0, partial: false, types: [], summary: '' })
+async function readFolderOverview(target, { role, expectedStat, maxEntries = LIMIT, maxDurationMs = 350, includeBytes = false } = {}) {
+  const empty = status => ({ status, scope: '仅当前层，未递归、未读取文件正文', files: 0, folders: 0, skipped: 0, examined: 0, partial: false, types: [], summary: '', ...(includeBytes ? { bytes: null } : {}) })
   if (SKIP.has(role) || !path.isAbsolute(target) || /^\\\\/.test(target)) return empty('skipped')
   let handle
   try {
@@ -26,6 +27,7 @@ async function readFolderOverview(target, { role, expectedStat, maxEntries = LIM
       const next = path.dirname(parent); if (next === parent) break; parent = next
     }
     const result = empty('complete'), counts = new Map(), start = Date.now()
+    if (includeBytes) result.bytes = 0
     handle = await fs.opendir(target)
     // Directory entry types suffice; no contents, filenames or recursive totals leave this function.
     while (true) {
@@ -33,9 +35,16 @@ async function readFolderOverview(target, { role, expectedStat, maxEntries = LIM
       if (!entry) break
       if (result.examined >= Math.min(LIMIT, maxEntries) || Date.now() - start > maxDurationMs) { result.partial = true; break }
       result.examined++
-      if (entry.isSymbolicLink()) { result.skipped++; continue }
+      if (entry.isSymbolicLink()) { result.skipped++; if (includeBytes) result.partial = true; continue }
       if (entry.isDirectory()) { result.folders++; continue }
       if (!entry.isFile()) { result.skipped++; continue }
+      if (includeBytes) {
+        try {
+          const child = await fs.lstat(path.join(target, entry.name))
+          if (child.isSymbolicLink() || !child.isFile()) { result.skipped++; result.partial = true; continue }
+          result.bytes += child.size
+        } catch { result.skipped++; result.partial = true; continue }
+      }
       result.files++
       const compound = compoundFormats.find(([suffix]) => entry.name.toLowerCase().endsWith(suffix))
       const label = labels[compound?.[1] || kinds.get(path.extname(entry.name).toLowerCase())] || '其他或未确定类型'

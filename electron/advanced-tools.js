@@ -4,8 +4,10 @@ const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
+const { fileIdentity, hashFileSnapshot } = require('./file-operation-guard')
 const { listUserSoftware } = require('./software-catalog')
 const { describeSoftwarePurpose } = require('./software-purpose')
+const { mergeInstalledSoftware } = require('./application-identity')
 const { explainFile, buildPlainSummary } = require('./file-explainer')
 
 const MAX_ROOTS = 24
@@ -34,18 +36,30 @@ function decodeWindowsRegistryOutput(output) {
 }
 
 function executablePathFromRegistryValue(value) {
-  const text = String(value || '').trim()
+  const text = String(value || '').trim().replace(/%([^%]+)%/g, (original, key) =>
+    Object.entries(process.env).find(([name]) => name.toLowerCase() === key.toLowerCase())?.[1] || original)
   const quoted = text.match(/"([^"\r\n]+\.exe)"/i)
   if (quoted) return quoted[1]
-  const plain = text.match(/([A-Za-z]:\\[^\r\n]+?\.exe)(?:,\d+)?(?:\s|$)/i)
+  const plain = text.match(/([A-Za-z]:\\[^\r\n]+?\.exe)(?:,-?\d+)?(?:\s|$)/i)
+  return plain?.[1] || ''
+}
+
+function iconPathFromRegistryValue(value) {
+  const text = String(value || '').trim().replace(/%([^%]+)%/g, (original, key) =>
+    Object.entries(process.env).find(([name]) => name.toLowerCase() === key.toLowerCase())?.[1] || original)
+  const extensions = '(?:exe|dll|ico|png|jpe?g|bmp)'
+  const quoted = text.match(new RegExp('"([^"\\r\\n]+?\\.' + extensions + ')(?:,\\s*-?\\d+)?"', 'i'))
+  if (quoted) return quoted[1]
+  const plain = text.match(new RegExp('([A-Za-z]:\\\\[^\\r\\n"]+?\\.' + extensions + ')(?:,\\s*-?\\d+)?(?=\\s|$)', 'i'))
   return plain?.[1] || ''
 }
 
 function locationFromRegistryRecord(record) {
   const explicit = String(record.installlocation || '').trim().replace(/^"|"$/g, '')
   if (explicit) return explicit
-  const executable = executablePathFromRegistryValue(record.displayicon || record.uninstallstring)
-  return executable ? path.dirname(executable) : ''
+  const executable = executablePathFromRegistryValue(record.displayicon)
+  return executable && !/^(?:msiexec|unins\d*|uninstall|setup|update)\.exe$/i.test(path.win32.basename(executable))
+    ? path.win32.dirname(executable) : ''
 }
 
 function normalizeProductName(value) {
@@ -107,32 +121,36 @@ async function getUserAnalysisRoots(drive) {
   })
 }
 
-async function collectFiles(roots, { maxFiles = MAX_FILES, maxDurationMs = MAX_FULL_SCAN_MS } = {}) {
+async function collectFiles(roots, { maxFiles = MAX_FILES, maxDurationMs = MAX_FULL_SCAN_MS, signal } = {}) {
   const queue = [...roots]
   let queueIndex = 0
   const files = []
+  let unreadable = 0, linksSkipped = 0
   const deadline = Date.now() + maxDurationMs
 
-  while (queueIndex < queue.length && files.length < maxFiles && Date.now() < deadline) {
+  while (queueIndex < queue.length && files.length < maxFiles && Date.now() < deadline && !signal?.aborted) {
     const current = queue[queueIndex]
     queueIndex += 1
     let entries
     try {
       entries = await fsp.readdir(current, { withFileTypes: true })
     } catch {
+      unreadable++
       continue
     }
 
     for (const entry of entries) {
-      if (files.length >= maxFiles || Date.now() >= deadline) break
+      if (files.length >= maxFiles || Date.now() >= deadline || signal?.aborted) break
       const entryPath = path.join(current, entry.name)
       try {
+        if (entry.isSymbolicLink()) { linksSkipped++; continue }
         if (entry.isDirectory()) queue.push(entryPath)
         else if (entry.isFile()) {
           const stat = await fsp.stat(entryPath)
-          files.push({ path: entryPath, size: stat.size, modifiedAt: stat.mtimeMs })
+          files.push({ path: entryPath, size: stat.size, modifiedAt: stat.mtimeMs, fileIdentity: fileIdentity(stat) })
         }
       } catch {
+        unreadable++
         // Files can disappear or be protected during analysis.
       }
     }
@@ -142,7 +160,8 @@ async function collectFiles(roots, { maxFiles = MAX_FILES, maxDurationMs = MAX_F
   return {
     files,
     scannedFiles: files.length,
-    partial: queueIndex < queue.length || files.length >= maxFiles || Date.now() >= deadline
+    unreadable, linksSkipped, maxFiles, maxDurationMs,
+    partial: Boolean(unreadable || signal?.aborted || queueIndex < queue.length || files.length >= maxFiles || Date.now() >= deadline)
   }
 }
 
@@ -195,8 +214,8 @@ function explainAdvancedFile(targetPath) {
   }
 }
 
-async function findLargeFiles(drive) {
-  const result = await collectFiles(getFullDriveRoots(drive))
+async function findLargeFiles(drive, options = {}) {
+  const result = await collectFiles(getFullDriveRoots(drive), options)
   return {
     items: result.files
       .sort((a, b) => b.size - a.size)
@@ -208,27 +227,24 @@ async function findLargeFiles(drive) {
           name: path.basename(file.path),
           path: file.path,
           bytes: file.size,
+          mtimeMs: file.modifiedAt,
+          fileIdentity: file.fileIdentity,
           sizeGb: toGb(file.size),
           modified: new Date(file.modifiedAt).toLocaleDateString('zh-CN'),
           ...explanation
         }
       }),
     scannedFiles: result.scannedFiles,
-    partial: result.partial
+    partial: result.partial, unreadable: result.unreadable, source: 'fresh', scopeLabel: '所选磁盘根目录',
+    displayLimit: 50, resultLimited: result.files.length > 50,
+    sourceNote: `独立扫描所选磁盘，最多检查 ${result.maxFiles} 个文件、遍历 ${result.maxDurationMs / 1000} 秒，展示容量最大的 50 项。`
   }
 }
 
-async function hashFile(filePath) {
-  const hash = crypto.createHash('sha256')
-  const stream = fs.createReadStream(filePath)
-  for await (const chunk of stream) hash.update(chunk)
-  return hash.digest('hex')
-}
-
-async function findDuplicates(drive) {
+async function findDuplicates(drive, { signal } = {}) {
   const result = await collectFiles(await getUserAnalysisRoots(drive), {
     maxFiles: MAX_HASH_FILES,
-    maxDurationMs: 30000
+    maxDurationMs: 30000, signal
   })
   const files = result.files
   const bySize = new Map()
@@ -240,32 +256,39 @@ async function findDuplicates(drive) {
   }
 
   const groups = []
+  let hashFailures = 0
   for (const sameSize of bySize.values()) {
+    if (signal?.aborted) break
     if (sameSize.length < 2) continue
     const byHash = new Map()
     for (const file of sameSize) {
+      if (signal?.aborted) break
       try {
-        const hash = await hashFile(file.path)
+        const { hash } = await hashFileSnapshot({ path: file.path, bytes: file.size, mtimeMs: file.modifiedAt, fileIdentity: file.fileIdentity }, [], { signal })
         const sameHash = byHash.get(hash) || []
         sameHash.push(file)
         byHash.set(hash, sameHash)
       } catch {
         // Ignore files that cannot be read.
+        hashFailures++
       }
     }
-    for (const duplicateFiles of byHash.values()) {
+    for (const [hash, duplicateFiles] of byHash) {
       if (duplicateFiles.length < 2) continue
       const copies = duplicateFiles.map((file, index) => ({
         id: `copy-${groups.length}-${index}`,
         name: path.basename(file.path),
         path: file.path,
         bytes: file.size,
+        mtimeMs: file.modifiedAt,
+        fileIdentity: file.fileIdentity,
         sizeGb: toGb(file.size),
         modified: new Date(file.modifiedAt).toLocaleDateString('zh-CN'),
         ...explainAdvancedFile(file.path)
       }))
       groups.push({
         id: `duplicate-${groups.length}`,
+        hash,
         name: path.basename(duplicateFiles[0].path),
         bytes: duplicateFiles[0].size,
         sizeGb: toGb(duplicateFiles[0].size),
@@ -284,7 +307,9 @@ async function findDuplicates(drive) {
       .sort((a, b) => b.reclaimableBytes - a.reclaimableBytes || b.bytes - a.bytes)
       .slice(0, 50),
     scannedFiles: result.scannedFiles,
-    partial: result.partial
+    partial: Boolean(result.partial || hashFailures || signal?.aborted), hashFailures, unreadable: result.unreadable,
+    scopeLabel: '用户资料与选定目录，非全盘', displayLimit: 50, resultLimited: groups.length > 50,
+    sourceNote: `在用户资料与选定目录中最多收集 ${MAX_HASH_FILES} 个文件，再逐份核对内容；展示最多 50 组。这里不是完整磁盘查重。`
   }
 }
 
@@ -356,18 +381,22 @@ function parseRecycleMetadataBuffer(buffer) {
 
   const deletedAtMs = Number((deletedFileTime / 10000n) - WINDOWS_FILETIME_EPOCH_MS)
   if (!Number.isSafeInteger(deletedAtMs) || deletedAtMs <= 0 || deletedAtMs > Date.now() + 24 * 60 * 60 * 1000) return null
-  return { bytes: Number(originalBytes), deletedAtMs }
+  let originalPath = ''
+  if (version === 1n && buffer.length > 24) {
+    originalPath = buffer.subarray(24, Math.min(buffer.length, 24 + 520)).toString('utf16le').split('\0')[0]
+  } else if (version === 2n && buffer.length >= 28) {
+    const characterCount = buffer.readUInt32LE(24)
+    const end = 28 + characterCount * 2
+    if (characterCount < 1 || characterCount > 32768 || end > buffer.length) return null
+    originalPath = buffer.subarray(28, end).toString('utf16le').replace(/\0+$/g, '')
+  }
+  return { bytes: Number(originalBytes), deletedAtMs, originalPath }
 }
 
 async function readRecycleMetadata(metadataPath) {
-  const handle = await fsp.open(metadataPath, 'r')
-  try {
-    const buffer = Buffer.alloc(24)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-    return bytesRead === buffer.length ? parseRecycleMetadataBuffer(buffer) : null
-  } finally {
-    await handle.close()
-  }
+  const stat = await fsp.stat(metadataPath)
+  if (!stat.isFile() || stat.size < 24 || stat.size > 64 * 1024) return null
+  return parseRecycleMetadataBuffer(await fsp.readFile(metadataPath))
 }
 
 async function listCurrentUserRecycleRoots() {
@@ -555,6 +584,143 @@ async function verifyNoRecycleLinks(payloadPath) {
   return true
 }
 
+function isSafeRecycleOriginalPath(originalPath, recycleRoot) {
+  if (typeof originalPath !== 'string' || !path.isAbsolute(originalPath) || /^\\\\/.test(originalPath)) return false
+  const originalRoot = path.parse(originalPath).root.toLowerCase()
+  const recycleDrive = path.parse(recycleRoot).root.toLowerCase()
+  if (!originalRoot || originalRoot !== recycleDrive) return false
+  const original = normalizeRecyclePath(originalPath)
+  const recycle = normalizeRecyclePath(recycleRoot)
+  return original !== recycle && !original.startsWith(`${recycle}\\`)
+}
+
+async function listPairedRecycleEntries(roots) {
+  const items = []
+  for (const recycleRoot of roots) {
+    let entries
+    try {
+      entries = await fsp.readdir(recycleRoot, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^\$I.+/i.test(entry.name)) continue
+      const metadataPath = path.join(recycleRoot, entry.name)
+      const payloadPath = path.join(recycleRoot, `$R${entry.name.slice(2)}`)
+      try {
+        const [metadata, payloadStat] = await Promise.all([
+          readRecycleMetadata(metadataPath),
+          fsp.lstat(payloadPath)
+        ])
+        if (!metadata?.originalPath || payloadStat.isSymbolicLink()) continue
+        items.push({
+          id: crypto.createHash('sha256').update(`${recycleRoot}\0${entry.name}\0${metadata.deletedAtMs}`).digest('hex').slice(0, 24),
+          recycleRoot: path.resolve(recycleRoot),
+          metadataPath,
+          payloadPath,
+          metadataName: entry.name,
+          originalPath: path.resolve(metadata.originalPath),
+          bytes: metadata.bytes,
+          deletedAtMs: metadata.deletedAtMs
+        })
+      } catch {
+        // The Recycle Bin can change while it is being inspected.
+      }
+    }
+  }
+  return items
+}
+
+async function captureRecycleBinState(roots) {
+  const allowedRoots = roots || await listCurrentUserRecycleRoots()
+  const entries = await listPairedRecycleEntries(allowedRoots)
+  return {
+    roots: allowedRoots,
+    metadataPaths: entries.map(item => normalizeRecyclePath(item.metadataPath))
+  }
+}
+
+async function findNewRecycleItems(originalPaths, beforeState, { deletedAfterMs = 0, nowMs = Date.now() } = {}) {
+  if (!beforeState?.roots?.length || !Array.isArray(originalPaths)) return []
+  const before = new Set(beforeState.metadataPaths || [])
+  const wanted = new Set(originalPaths.filter(value => typeof value === 'string' && path.isAbsolute(value)).map(normalizeRecyclePath))
+  const matches = new Map()
+  for (const item of await listPairedRecycleEntries(beforeState.roots)) {
+    const original = normalizeRecyclePath(item.originalPath)
+    if (before.has(normalizeRecyclePath(item.metadataPath)) || !wanted.has(original)) continue
+    if (item.deletedAtMs < deletedAfterMs - 5000 || item.deletedAtMs > nowMs + 5000) continue
+    if (!isSafeRecycleOriginalPath(item.originalPath, item.recycleRoot)) continue
+    const previous = matches.get(original)
+    if (!previous || previous.deletedAtMs < item.deletedAtMs) matches.set(original, item)
+  }
+  return [...matches.values()]
+}
+
+async function verifyRestoreParent(originalPath) {
+  let current = path.dirname(originalPath)
+  while (true) {
+    const stat = await fsp.lstat(current)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false
+    const parent = path.dirname(current)
+    if (parent === current) return true
+    current = parent
+  }
+}
+
+async function restoreRecycleBinItems(items, { allowedRoots } = {}) {
+  const roots = (allowedRoots || await listCurrentUserRecycleRoots()).map(normalizeRecyclePath)
+  const results = []
+  let count = 0
+  let bytes = 0
+  for (const item of Array.isArray(items) ? items : []) {
+    let status = 'error'
+    try {
+      const recycleRoot = normalizeRecyclePath(item.recycleRoot)
+      const metadataPath = path.resolve(item.metadataPath)
+      const payloadPath = path.resolve(item.payloadPath)
+      const metadataName = path.basename(metadataPath)
+      const expectedPayloadName = `$R${metadataName.slice(2)}`
+      const immediateChildren = normalizeRecyclePath(path.dirname(metadataPath)) === recycleRoot
+        && normalizeRecyclePath(path.dirname(payloadPath)) === recycleRoot
+      if (!roots.includes(recycleRoot) || !immediateChildren || !/^\$I.+/i.test(metadataName)
+        || path.basename(payloadPath) !== expectedPayloadName || !isSafeRecycleOriginalPath(item.originalPath, item.recycleRoot)) {
+        status = 'unsafe-path'
+      } else {
+        const [metadataStat, payloadStat, metadata] = await Promise.all([
+          fsp.lstat(metadataPath),
+          fsp.lstat(payloadPath),
+          readRecycleMetadata(metadataPath)
+        ])
+        const unchanged = metadata
+          && normalizeRecyclePath(metadata.originalPath) === normalizeRecyclePath(item.originalPath)
+          && metadata.deletedAtMs === item.deletedAtMs
+        if (!metadataStat.isFile() || metadataStat.isSymbolicLink() || payloadStat.isSymbolicLink() || !unchanged) {
+          status = 'changed'
+        } else if (await fsp.lstat(item.originalPath).then(() => true, error => error.code === 'ENOENT' ? false : Promise.reject(error))) {
+          status = 'conflict'
+        } else if (!await verifyRestoreParent(item.originalPath) || !await verifyNoRecycleLinks(payloadPath)) {
+          status = 'unsafe-path'
+        } else {
+          await fsp.rename(payloadPath, item.originalPath)
+          try {
+            await fsp.unlink(metadataPath)
+            status = 'restored'
+          } catch {
+            status = 'partial'
+          }
+          count += 1
+          bytes += Number(item.bytes) || 0
+        }
+      }
+    } catch (error) {
+      status = error?.code === 'ENOENT' ? 'missing' : 'error'
+    }
+    results.push({ id: item.id, originalPath: item.originalPath, status, bytes: ['restored', 'partial'].includes(status) ? item.bytes : 0 })
+  }
+  const failed = results.filter(item => !['restored', 'partial'].includes(item.status)).length
+  return { count, bytes, failed, results, status: failed ? 'partial' : 'done' }
+}
+
 async function deleteRecycleBinItems(items, {
   retentionDays = 30,
   allowedRoots,
@@ -723,123 +889,200 @@ function explainProcess(name, executablePath) {
   return '这是当前正在运行的进程，系统未提供程序位置，不建议在不了解用途时强制结束。'
 }
 
+function parseRegisteredApps(output) {
+  const records = []
+  let current = null
+  const finish = () => {
+    if (!current?.displayname) return
+    const registryKey = current.key
+    const estimatedSizeKb = parseRegistryNumber(current.estimatedsize)
+    const iconPath = iconPathFromRegistryValue(current.displayicon)
+    const executable = executablePathFromRegistryValue(current.displayicon)
+    records.push({
+      id: `app-registry-${crypto.createHash('sha256').update(registryKey.toLowerCase()).digest('hex').slice(0, 20)}`,
+      name: current.displayname,
+      version: current.displayversion || '', publisher: current.publisher || '', installed: current.installdate || '',
+      location: locationFromRegistryRecord(current), iconPath,
+      executablePath: /^(?:msiexec|unins\d*|uninstall|setup|update)\.exe$/i.test(path.win32.basename(executable)) ? '' : executable,
+      estimatedBytes: estimatedSizeKb > 0 ? estimatedSizeKb * 1024 : null,
+      systemComponent: parseRegistryNumber(current.systemcomponent) === 1,
+      uninstallCommand: current.uninstallstring || '',
+      windowsInstaller: parseRegistryNumber(current.windowsinstaller) === 1,
+      noRemove: parseRegistryNumber(current.noremove) === 1,
+      uninstallAvailable: Boolean(current.uninstallstring) && parseRegistryNumber(current.noremove) !== 1,
+      registryKey, registryView: /WOW6432Node/i.test(registryKey) ? '32 位注册视图' : 'Windows 安装登记',
+      architectureLabel: ''
+    })
+  }
+  for (const line of decodeWindowsRegistryOutput(output).split(/\r?\n/)) {
+    if (/^HKEY[^\r\n]+$/i.test(line.trim())) {
+      finish()
+      current = { key: line.trim() }
+      continue
+    }
+    const value = line.match(/^\s+(DisplayName|DisplayVersion|InstallDate|InstallLocation|UninstallString|QuietUninstallString|DisplayIcon|Publisher|EstimatedSize|SystemComponent|WindowsInstaller|NoRemove)\s+REG_\w+\s+(.*)$/i)
+    if (current && value) current[value[1].toLowerCase()] = value[2].trim()
+  }
+  finish()
+  return records.filter(record => !record.systemComponent)
+}
+
 async function listRegisteredApps() {
   if (process.platform !== 'win32') return []
   const registryRoots = [
     'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKCU\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
     'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
     'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
   ]
-  const apps = new Map()
-
-  for (const registryRoot of registryRoots) {
-    let output
-    try {
-      output = decodeWindowsRegistryOutput(await execFileAsync('reg.exe', ['query', registryRoot, '/s'], { encoding: 'buffer' }))
-    } catch {
-      continue
-    }
-
-    let current = null
-    for (const line of output.split(/\r?\n/)) {
-      const keyMatch = line.match(/^HKEY[^\s]+/i)
-      if (keyMatch) {
-        current = { key: keyMatch[0] }
-        continue
-      }
-      const valueMatch = line.match(/^\s{4}(DisplayName|DisplayVersion|InstallDate|InstallLocation|UninstallString|DisplayIcon|Publisher|EstimatedSize|SystemComponent)\s+REG_\w+\s+(.*)$/i)
-      if (!current || !valueMatch) continue
-      current[valueMatch[1].toLowerCase()] = valueMatch[2].trim()
-      if (current.displayname) {
-        const estimatedSizeKb = parseRegistryNumber(current.estimatedsize)
-        apps.set(current.displayname.toLowerCase(), {
-          id: `app-${Buffer.from(current.displayname).toString('base64url').slice(0, 24)}`,
-          name: current.displayname,
-          version: current.displayversion || '',
-          publisher: current.publisher || '',
-          installed: current.installdate || '',
-          location: locationFromRegistryRecord(current),
-          estimatedBytes: estimatedSizeKb > 0 ? estimatedSizeKb * 1024 : null,
-          sizeGb: estimatedSizeKb > 0 ? Number((estimatedSizeKb / 1024 / 1024).toFixed(2)) : null,
-          systemComponent: parseRegistryNumber(current.systemcomponent) === 1,
-          uninstallAvailable: Boolean(current.uninstallstring)
-        })
-      }
-    }
-  }
-
-  return [...apps.values()]
-    .filter((app) => !app.systemComponent)
+  const results = await Promise.allSettled(registryRoots.map(root => execFileAsync('reg.exe', ['query', root, '/s'], {
+    encoding: 'buffer', windowsHide: true, timeout: 12000, maxBuffer: 8 * 1024 * 1024
+  })))
+  if (results.every(result => result.status === 'rejected')) throw new Error('无法读取 Windows 应用安装登记，请刷新重试。')
+  return results.flatMap(result => result.status === 'fulfilled' ? parseRegisteredApps(result.value) : [])
     .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
-    .slice(0, 500)
 }
 
-function mergeInstalledSoftware(userSoftware, registeredApps) {
-  const result = userSoftware.map((item) => ({
-    ...item,
-    ...describeSoftwarePurpose(item)
-  }))
-  const knownTargets = result
-    .map((item) => String(item.executablePath || item.location || '').toLowerCase())
-    .filter(Boolean)
-  const knownNames = new Set(result.map((item) => normalizeProductName(item.name)).filter((name) => name.length >= 3))
-
-  for (const app of registeredApps) {
-    const productName = normalizeProductName(app.name)
-    const location = String(app.location || '')
-    const normalizedLocation = location.toLowerCase().replace(/[\\/]$/, '')
-    const alreadyListed = knownTargets.some((target) =>
-      target === normalizedLocation ||
-      (normalizedLocation && (target.startsWith(`${normalizedLocation}\\`) || normalizedLocation.startsWith(`${target}\\`))))
-    if (alreadyListed || (productName.length >= 3 && knownNames.has(productName))) continue
-
-    const bytes = Number.isFinite(app.estimatedBytes) ? app.estimatedBytes : null
-    const purpose = describeSoftwarePurpose({
-      name: app.name,
-      publisher: app.publisher,
-      location
+async function listWindowsAppxApps() {
+  if (process.platform !== 'win32') return []
+  const powershellPath = process.env.SystemRoot
+    ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    : 'powershell.exe'
+  const script = String.raw`
+    $ErrorActionPreference = 'Stop'
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [Console]::OutputEncoding
+    $startApps = @(Get-StartApps -ErrorAction SilentlyContinue)
+    $apps = @(Get-AppxPackage -ErrorAction Stop | Where-Object { -not $_.IsFramework -and -not $_.IsResourcePackage } | ForEach-Object {
+      $package = $_
+      $family = [string]$package.PackageFamilyName
+      $start = $startApps | Where-Object { ([string]$_.AppID).StartsWith(($family + '!'), [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+      $appxIconPath = ''
+      try {
+        $packagePath = [IO.Path]::GetFullPath([string]$package.InstallLocation)
+        if ($packagePath -and (Test-Path -LiteralPath $packagePath -PathType Container)) {
+          $manifest = Get-AppxPackageManifest -Package $package -ErrorAction Stop
+          $applicationId = if ($start -and $start.AppID -match '!([^!]+)$') { $Matches[1] } else { '' }
+          $application = @($manifest.Package.Applications.Application | Where-Object { !$applicationId -or [string]$_.Id -eq $applicationId } | Select-Object -First 1)[0]
+          if (!$application) { $application = @($manifest.Package.Applications.Application | Select-Object -First 1)[0] }
+          $visual = $application.VisualElements
+          $logos = @($visual.Square44x44Logo, $visual.Square150x150Logo, $visual.Wide310x150Logo) | Where-Object { $_ }
+          foreach ($logo in $logos) {
+            $candidate = [IO.Path]::GetFullPath((Join-Path $packagePath ([string]$logo)))
+            if ($candidate.StartsWith(($packagePath.TrimEnd('\') + '\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+              if (Test-Path -LiteralPath $candidate -PathType Leaf) { $appxIconPath = $candidate; break }
+              $logoDirectory = [IO.Path]::GetDirectoryName($candidate)
+              if (Test-Path -LiteralPath $logoDirectory -PathType Container) {
+                $logoBase = [IO.Path]::GetFileNameWithoutExtension($candidate) + '.'
+                $logoExtension = [IO.Path]::GetExtension($candidate)
+                $variants = @(Get-ChildItem -LiteralPath $logoDirectory -File -ErrorAction Stop |
+                  Where-Object { $_.Name.StartsWith($logoBase, [StringComparison]::OrdinalIgnoreCase) -and $_.Extension -ieq $logoExtension } |
+                  Sort-Object @{Expression={ if ($_.Name -match '(?i)targetsize-(?:48|64|96)(?:[^0-9]|$)') { 0 } elseif ($_.Name -match '(?i)scale-200(?:[^0-9]|$)') { 1 } else { 2 } }}, Name |
+                  Select-Object -First 1)
+                if ($variants.Count) { $appxIconPath = [string]$variants[0].FullName; break }
+              }
+            }
+          }
+          if (!$appxIconPath) {
+            $assetsPath = Join-Path $packagePath 'Assets'
+            if (Test-Path -LiteralPath $assetsPath -PathType Container) {
+              $candidates = @(Get-ChildItem -LiteralPath $assetsPath -File -ErrorAction Stop |
+                Where-Object { $_.Extension -match '^\.(?:png|ico|jpe?g|bmp)$' -and $_.BaseName -match '(?i)(logo|store|icon)' } |
+                Select-Object -First 256)
+              $selected = $candidates | Sort-Object @{Expression={ if ($_.BaseName -match '(?i)^(StoreLogo|Square44x44Logo)(?:[._-]|$)') { 0 } elseif ($_.BaseName -match '(?i)(Square44|StoreLogo|Logo)') { 1 } else { 2 } }}, Name | Select-Object -First 1
+              if ($selected) { $appxIconPath = [string]$selected.FullName }
+            }
+          }
+        }
+      } catch { $appxIconPath = '' }
+      [PSCustomObject]@{
+        name = if ($start -and $start.Name) { [string]$start.Name } else { [string]$package.Name }
+        packageName = [string]$package.Name
+        packageFullName = [string]$package.PackageFullName
+        packageFamilyName = $family
+        appUserModelId = if ($start) { [string]$start.AppID } else { '' }
+        iconPath = $appxIconPath
+        publisher = [string]$package.Publisher
+        version = [string]$package.Version
+        location = [string]$package.InstallLocation
+        architecture = [string]$package.Architecture
+        nonRemovable = [bool]$package.NonRemovable
+        hasStartEntry = [bool]$start
+      }
     })
-    result.push({
-      id: app.id,
-      name: app.name,
-      path: location,
-      location,
-      executablePath: '',
-      shortcutPath: '',
-      bytes,
-      sizeGb: bytes == null ? null : toGb(bytes),
-      sizePartial: false,
-      sizeScope: bytes == null ? 'unknown' : 'registry-estimate',
-      source: 'installed-registry',
-      sourceLabel: '系统安装记录',
-      type: 'app',
-      itemKind: 'file',
-      risk: 'caution',
-      ...purpose,
-      what: purpose.purposeSummary,
-      result: '需要移除时请使用系统卸载入口，不要直接删除安装目录。',
-      plainSummary: purpose.purposeSummary,
-      uninstallAvailable: app.uninstallAvailable,
-      version: app.version,
-      publisher: app.publisher,
-      installed: app.installed
+    @($apps) | ConvertTo-Json -Compress -Depth 4
+  `
+  try {
+    const output = await execFileAsync(powershellPath, [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')
+    ], { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 2 * 1024 * 1024 })
+    const parsed = JSON.parse(output || '[]')
+    const packages = Array.isArray(parsed) ? parsed : parsed ? [parsed] : []
+    return packages.filter(item => item.hasStartEntry || !item.nonRemovable).map((item) => {
+      const architecture = String(item.architecture || '').toLowerCase()
+      const architectureLabel = architecture === 'x86' ? '32 位'
+        : architecture === 'x64' ? '64 位'
+          : architecture === 'arm64' ? 'ARM64'
+            : architecture === 'arm' ? 'ARM' : architecture === 'neutral' ? '通用' : ''
+      const packageKey = String(item.packageFullName || item.packageFamilyName || item.packageName || item.name)
+      const publisherSubject = String(item.publisher || '')
+      const publisherName = publisherSubject.match(/(?:^|,\s*)CN=(?:"([^"]+)"|([^,]+))/i)
+      const publisher = (publisherName?.[1] || publisherName?.[2] || publisherSubject).trim()
+      const purpose = describeSoftwarePurpose({
+        name: item.name,
+        productName: item.packageName,
+        publisher,
+        identityVerified: true
+      })
+      return {
+        id: `app-appx-${crypto.createHash('sha256').update(packageKey.toLowerCase()).digest('hex').slice(0, 20)}`,
+        name: String(item.name || item.packageName || 'Windows 应用'),
+        path: String(item.location || ''),
+        location: String(item.location || ''),
+        executablePath: '',
+        iconPath: String(item.iconPath || ''),
+        shortcutPath: '',
+        bytes: null,
+        sizeGb: null,
+        sizePartial: false,
+        sizeScope: 'unknown',
+        source: 'appx',
+        sourceLabel: 'Windows 应用包',
+        identitySourceLabel: 'Windows 应用包清单',
+        identityVerified: true,
+        softwareTypeLabel: 'Windows 应用',
+        architectureLabel,
+        packageName: String(item.packageName || ''),
+        packageFullName: String(item.packageFullName || ''),
+        packageFamilyName: String(item.packageFamilyName || ''),
+        appUserModelId: String(item.appUserModelId || ''),
+        type: 'app',
+        itemKind: 'appx',
+        risk: 'caution',
+        ...purpose,
+        what: purpose.purposeSummary,
+        plainSummary: purpose.purposeSummary,
+        uninstallAvailable: item.nonRemovable !== true,
+        nonRemovable: item.nonRemovable === true,
+        version: String(item.version || ''),
+        publisher,
+        publisherIdentity: publisherSubject,
+        installed: ''
+      }
     })
-    if (productName.length >= 3) knownNames.add(productName)
+  } catch {
+    throw new Error('Windows 应用包清单未能读取，当前先显示已读取的桌面应用。')
   }
-
-  return result.sort((a, b) => {
-    const sizeA = a.bytes != null ? Number(a.bytes) : (Number(a.sizeMb) || 0) * 1024 ** 2
-    const sizeB = b.bytes != null ? Number(b.bytes) : (Number(b.sizeMb) || 0) * 1024 ** 2
-    return sizeB - sizeA || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')
-  })
 }
 
-async function listInstalledApps({ measureDirectories = true } = {}) {
-  const [userSoftware, registeredApps] = await Promise.all([
+async function listInstalledApps({ measureDirectories = false } = {}) {
+  const [userSoftware, registeredApps, appxApps] = await Promise.all([
     listUserSoftware({ measureDirectories }),
-    listRegisteredApps()
+    listRegisteredApps(),
+    listWindowsAppxApps().catch(() => [])
   ])
-  return mergeInstalledSoftware(userSoftware, registeredApps)
+  return mergeInstalledSoftware(userSoftware, registeredApps, appxApps)
 }
 
 async function findLeftovers() {
@@ -907,6 +1150,9 @@ async function findLeftovers() {
 }
 
 module.exports = {
+  parseRegisteredApps,
+  listRegisteredApps,
+  listWindowsAppxApps,
   findLargeFiles,
   findDuplicates,
   getReportData,
@@ -915,6 +1161,7 @@ module.exports = {
   mergeInstalledSoftware,
   decodeWindowsRegistryOutput,
   executablePathFromRegistryValue,
+  iconPathFromRegistryValue,
   locationFromRegistryRecord,
   findLeftovers,
   getRecycleBinInfo,
@@ -922,6 +1169,9 @@ module.exports = {
   deleteRecycleBinItems,
   scanRecycleBinRoots,
   parseRecycleMetadataBuffer,
+  captureRecycleBinState,
+  findNewRecycleItems,
+  restoreRecycleBinItems,
   normalizeRecycleRetentionDays,
   isRecycleManifestValid,
   listMemoryProcesses,

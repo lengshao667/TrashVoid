@@ -41,7 +41,7 @@ export const categories = [
         modified: '持续更新',
         type: 'folder',
         what: '系统用来存放多个程序文件的受保护目录，它本身不算一个软件。',
-        result: '不要直接删除；需要移除其中的软件时请使用卸载设置。'
+        result: '不要直接删除；需要移除其中的软件时请在应用管理中启动卸载程序。'
       },
       {
         id: 'sys-pagefile',
@@ -83,7 +83,7 @@ export const categories = [
         softwareSource: 'desktop-shortcut',
         softwareSourceLabel: '桌面快捷方式',
         what: '桌面上有快捷方式、可以直接打开并使用的软件。',
-        result: '需要移除时优先使用系统卸载设置。'
+        result: '需要移除时请在应用管理中启动卸载程序。'
       },
       {
         id: 'app-wechat',
@@ -95,7 +95,7 @@ export const categories = [
         softwareSource: 'desktop-shortcut',
         softwareSourceLabel: '桌面快捷方式',
         what: '桌面上有快捷方式、可以直接打开并使用的软件。',
-        result: '需要移除时优先使用系统卸载设置。'
+        result: '需要移除时请在应用管理中启动卸载程序。'
       },
       {
         id: 'app-qq',
@@ -107,7 +107,7 @@ export const categories = [
         softwareSource: 'desktop-shortcut',
         softwareSourceLabel: '桌面快捷方式',
         what: '桌面上有快捷方式、可以直接打开并使用的软件。',
-        result: '需要移除时优先使用系统卸载设置。'
+        result: '需要移除时请在应用管理中启动卸载程序。'
       },
       {
         id: 'app-edge',
@@ -119,7 +119,7 @@ export const categories = [
         softwareSource: 'desktop-shortcut',
         softwareSourceLabel: '桌面快捷方式',
         what: '桌面上有快捷方式、可以直接打开并使用的软件。',
-        result: '需要移除时优先使用系统卸载设置。'
+        result: '需要移除时请在应用管理中启动卸载程序。'
       },
       {
         id: 'app-portable',
@@ -311,7 +311,7 @@ export const cleanupGroups = [
         path: 'C:\\Program Files',
         sizeGb: 14.2,
         what: '存放多个程序文件的受保护目录，它本身不算一个软件。',
-        result: '不要直接删除；需要移除其中的软件时请使用卸载设置。'
+        result: '不要直接删除；需要移除其中的软件时请在应用管理中启动卸载程序。'
       },
       {
         id: 'pagefile',

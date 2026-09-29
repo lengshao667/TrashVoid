@@ -3,12 +3,11 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { explainAdvancedFile, listInstalledApps } = require('./advanced-tools')
 const { measureSoftwareDirectory } = require('./software-catalog')
+const { validateFileSnapshot, fileIdentity } = require('./file-operation-guard')
+const { fileActionPolicy } = require('./file-action-policy')
 const MAX_SEARCH_MS = 30000
 const MAX_RESULTS = 1000
 const SKIPPED_DIRECTORIES = new Set(['$recycle.bin', 'system volume information'])
-const PRESERVED_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data',
-  'cloud-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
-  'database', 'program-resource', 'executable', 'unknown'])
 
 function normalizeSearchOptions(options = {}) {
   if (!options || typeof options !== 'object') throw new Error('搜索条件无效')
@@ -57,6 +56,7 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
   let lastProgressAt = 0
   const deadline = Date.now() + MAX_SEARCH_MS
   const maxResults = dependencies.maxResults ?? MAX_RESULTS
+  const actionContext = dependencies.fileContext ? await dependencies.fileContext() : { apps: [], exclusions: [] }
   const stopped = () => {
     if (signal?.aborted) stopReason = 'cancelled'
     else if (Date.now() >= deadline) stopReason = 'time-limit'
@@ -74,11 +74,9 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     if (!key.includes(needle) || seen.has(key)) return
     if (stat.size < filters.minFileMB * 1024 ** 2) { filteredBySize++; return }
     const explanation = explainAdvancedFile(target)
-    const protectedPath = /[\\/](windows|program files(?: \(x86\))?|programdata|appdata|\$recycle.bin|system volume information)([\\/]|$)/i.test(target)
-    items.push({ id: randomUUID(), name: path.basename(target), path: target, bytes: stat.size,
-      mtimeMs: stat.mtimeMs, kind: 'file', ...explanation,
-      canDelete: !protectedPath && explanation.risk !== 'forbidden' &&
-        !PRESERVED_KINDS.has(explanation.explanationKind) && !/\.(exe|dll|sys|lnk|url)$/i.test(target) })
+    const item = { id: randomUUID(), name: path.basename(target), path: target, bytes: stat.size,
+      mtimeMs: stat.mtimeMs, fileIdentity: fileIdentity(stat), kind: 'file', ...explanation }
+    items.push({ ...item, ...fileActionPolicy(item, actionContext) })
     seen.add(key)
   }
   publish('正在准备搜索', true)
@@ -169,19 +167,12 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     searchedRoots: searchRoots, maxDurationMs: MAX_SEARCH_MS, maxResults, filters }
 }
 
-async function validateSearchDeletion(item, exclusions) {
+async function validateSearchDeletion(item, exclusions, apps) {
   if (!item?.canDelete || item.kind !== 'file') throw new Error('此项请通过软件卸载或保留')
-  const target = path.resolve(item.path)
-  if (exclusions.some(e => target.toLowerCase() === e.path.toLowerCase() || target.toLowerCase().startsWith(e.path.toLowerCase().replace(/[\\/]$/, '') + path.sep))) throw new Error('此文件已在忽略清单中')
-  let current = target
-  while (true) {
-    if ((await fs.lstat(current)).isSymbolicLink()) throw new Error('路径已变化，请重新搜索')
-    const parent = path.dirname(current)
-    if (parent === current) break
-    current = parent
+  if (apps !== undefined) {
+    const decision = fileActionPolicy(item, { apps, exclusions })
+    if (!decision.canDelete) throw new Error(decision.reason)
   }
-  const stat = await fs.lstat(target)
-  if (!stat.isFile() || stat.size !== item.bytes || stat.mtimeMs !== item.mtimeMs) throw new Error('文件已变化，请重新搜索')
-  return target
+  return (await validateFileSnapshot(item, exclusions)).target
 }
 module.exports = { searchLocal, validateSearchDeletion, normalizeSearchOptions }
