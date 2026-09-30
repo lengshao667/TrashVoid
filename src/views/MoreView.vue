@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import { storageTipGroups, storageTipsCheckedAt } from '../data/storage-tips.mjs'
 const emit = defineEmits(['feature', 'quick-cache', 'guide'])
 const api = window.trashVoidAPI
+const orderedGroups = storageTipGroups.map(group => ({ ...group, items: [...group.items].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)) }))
 async function openSource(url) {
   try {
     if (!api?.openAiSource) throw new Error('desktop API unavailable')
@@ -15,7 +16,7 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
 <template>
   <main class="more-page">
     <header class="more-heading">
-      <div><h1>更多</h1><p>不常用的工具与空间整理技巧</p></div>
+      <div><h1>更多</h1><p>不常用的工具与冷门技巧</p></div>
     </header>
     <section class="more-tools" data-guide="cache" aria-label="其他工具">
       <button type="button" @click="emit('quick-cache', '微信')">微信缓存</button>
@@ -26,12 +27,12 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
       <button type="button" @click="emit('guide')">新手指引</button>
     </section>
     <section class="more-tips" aria-labelledby="more-tips-title">
-      <div class="more-section-heading"><h2 id="more-tips-title">容易忽略的空间技巧</h2><p>点开查看适用情况、做法和教程。</p></div>
+      <div class="more-section-heading"><h2 id="more-tips-title">冷门技巧</h2><p>按上手难度和见效时间排序；点开查看操作步骤和教程。</p></div>
       <p class="more-sources">链接核对：{{ storageTipsCheckedAt }}。</p>
-      <section v-for="group in storageTipGroups" :key="group.title" class="tip-group">
-        <h3>{{ group.title }}</h3>
+      <section v-for="group in orderedGroups" :key="group.title" class="tip-group">
+        <h3 v-if="orderedGroups.length > 1">{{ group.title }}</h3>
         <details v-for="tip in group.items" :key="tip.id" class="more-tip">
-          <summary><strong>{{ tip.title }}</strong><span>{{ tip.summary }}</span></summary>
+          <summary><strong>{{ tip.title }}</strong><span>{{ tip.summary }}</span><span class="tip-meta">{{ tip.difficulty }} · {{ tip.effect }}</span></summary>
           <div class="more-tip-detail">
             <p><b>适合谁</b>{{ tip.audience }}</p>
             <p><b>怎么做</b>{{ tip.action }}</p>
@@ -56,7 +57,7 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
 .more-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:23px 0 8px}
 .more-section-heading h2{margin:0;font-size:16px}
 .more-section-heading p{margin:0;color:#728195;font-size:12px}
-.more-sources{margin:0 0 20px;color:#728195;font-size:12px;line-height:1.6}.tip-group{margin-top:24px}.tip-group h3{margin:0 0 8px;color:#236854;font-size:14px}
+.more-sources{margin:0 0 12px;color:#728195;font-size:12px;line-height:1.6}.tip-group{margin-top:8px}.tip-group h3{margin:0 0 8px;color:#236854;font-size:14px}
 .more-tip{border-top:1px solid #dce5f0}
 .more-tip:last-child{border-bottom:1px solid #dce5f0}
 .more-tip summary{display:flex;align-items:center;gap:18px;min-height:48px;cursor:pointer;list-style:none}
@@ -64,10 +65,10 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
 .more-tip summary::before{width:8px;color:#159f78;font-size:16px;content:'›'}
 .more-tip[open] summary::before{content:'⌄'}
 .more-tip summary strong{flex:0 0 285px;font-size:13px;line-height:1.6}
-.more-tip summary span{color:#63758b;font-size:12px}
+.more-tip summary span{color:#63758b;font-size:12px}.more-tip summary .tip-meta{margin-left:auto;color:#477865;font-size:11px;white-space:nowrap}
 .more-tip-detail{padding:0 0 15px 26px}
 .more-tip-detail p{max-width:900px;margin:0 0 9px;color:#44566b;font-size:13px;line-height:1.65}
 .more-tip-detail p b{display:inline-block;min-width:56px;margin-right:8px;color:#30455d;font-size:12px}.more-tip-detail .tip-note{color:#617084}.tip-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.more-tip-detail .tip-discussion{margin-top:9px;padding:3px 0;border:0;background:transparent;color:#718298;font-size:11px;text-align:left}
 .more-page button:focus-visible,.more-tip summary:focus-visible{outline:2px solid #168d6c;outline-offset:2px}
-@media(max-width:700px){.more-page{padding:20px 14px}.more-section-heading{align-items:flex-start;flex-direction:column;gap:5px}.more-tip summary{align-items:flex-start;flex-direction:column;gap:4px;padding:12px 0}.more-tip summary::before{position:absolute}.more-tip summary strong,.more-tip summary span{margin-left:16px}.more-tip summary strong{flex-basis:auto}}
+@media(max-width:700px){.more-page{padding:20px 14px}.more-section-heading{align-items:flex-start;flex-direction:column;gap:5px}.more-tip summary{align-items:flex-start;flex-direction:column;gap:4px;padding:12px 0}.more-tip summary::before{position:absolute}.more-tip summary strong,.more-tip summary span{margin-left:16px}.more-tip summary .tip-meta{margin-left:16px}.more-tip summary strong{flex-basis:auto}}
 </style>

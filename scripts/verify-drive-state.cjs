@@ -23,8 +23,12 @@ async function run() {
         window.fixture.calls.push([feature, drive])
         return window.fixture.delayed && drive === 'C:' ? new Promise(resolve => { window.fixture.pending[feature] = () => resolve(result) }) : Promise.resolve(result)
       }
+      const dailyScan = token => ({ drive: drives[0], categories: [{ key: 'system', name: '旧分类', sizeGb: 1,
+        files: [{ id: 'legacy', name: 'LEGACY-CATEGORY', path: 'C:\\Legacy', bytes: 100 }] }], cleanupGroups: [], scanToken: token, partial: true })
       window.trashVoidAPI = {
-        listDrives: async () => drives, loadScanCache: async () => null,
+        listDrives: async () => drives, loadScanCache: async () => dailyScan('cached-daily'),
+        scanDrive: async () => { window.fixture.calls.push(['daily', 'C:']); return dailyScan('fresh-daily') },
+        onScanProgress: () => () => {},
         getSchedule: async () => ({ enabled: false, registered: true, taskEnabled: true, frequency: '每天' }),
         getScheduleHistory: async () => ({ runs: [], totalCount: 105, totalBytes: 1050 }),
         setSchedule: async () => { window.fixture.saved++; throw Error('已停止自动清理，但系统计划任务未能移除：Access denied') },
@@ -43,6 +47,35 @@ async function run() {
     await page.getByRole('combobox', { name: '当前磁盘' }).waitFor()
     const select = drive => page.getByRole('combobox', { name: '当前磁盘' }).selectOption(drive)
     const tab = name => page.locator('.workspace-subnav').getByRole('button', { name, exact: true }).click()
+    const assertNoLegacy = async () => {
+      assert.equal(await page.locator('.space-categories,.quick-list,.space-filters').count(), 0)
+      assert.equal(await page.getByRole('button', { name: '应用与快速扫描', exact: true }).count(), 0)
+      assert.equal(await page.getByText('LEGACY-CATEGORY', { exact: true }).count(), 0)
+    }
+    await tab('空间')
+    await page.getByRole('heading', { name: '还没有容量统计', exact: true }).waitFor()
+    await assertNoLegacy()
+    const checkCompactSpace = async (panelLimit, emptyLimit) => {
+      const panel = await page.locator('.capacity-panel').boundingBox()
+      const frame = await page.locator('.space-page').boundingBox()
+      const empty = await page.locator('.space-empty').boundingBox()
+      assert.ok(panel.height <= panelLimit, 'capacity controls stay compact')
+      assert.ok(empty.y - frame.y <= emptyLimit, 'empty state does not reserve a large blank area')
+    }
+    await checkCompactSpace(80, 190)
+    await page.setViewportSize({ width: 680, height: 850 })
+    await checkCompactSpace(125, 230)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2))
+    await page.screenshot({ path: path.join(output, 'space-compact-680.png'), fullPage: false })
+    await page.setViewportSize({ width: 1180, height: 850 })
+    await tab('日常清理')
+    await page.locator('.primary-clean').click()
+    await page.waitForFunction(() => window.fixture.calls.some(call => call[0] === 'daily') && !document.querySelector('.primary-clean')?.disabled)
+    await tab('空间')
+    await page.getByRole('heading', { name: '还没有容量统计', exact: true }).waitFor()
+    await assertNoLegacy()
+    await page.screenshot({ path: path.join(output, 'space-without-legacy.png'), fullPage: false })
+    await select('D:'); await assertNoLegacy(); await select('C:'); await assertNoLegacy()
     for (const [feature, name, selector] of [['large', '大文件', '.large-file-list'], ['duplicates', '重复文件', '.duplicate-list']]) {
       await select('C:'); await tab(name)
       await page.locator(selector).getByText(feature === 'large' ? 'C-video.mp4' : 'C-duplicate', { exact: true }).waitFor()
@@ -75,6 +108,9 @@ async function run() {
     await tab('空间')
     await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
     await page.locator('.directory-list .data-row').nth(29).waitFor()
+    const table = await page.locator('.directory-list').boundingBox()
+    const frame = await page.locator('.space-page').boundingBox()
+    assert.ok(table.y - frame.y <= 360, 'completed statistics leave room for the directory results')
     await page.getByRole('button', { name: '显示更多', exact: true }).click()
     await page.locator('.directory-list .data-row').nth(59).waitFor()
     await page.getByRole('button', { name: '显示更多', exact: true }).click()
@@ -97,6 +133,7 @@ async function run() {
     await select('D:')
     await page.locator('.directory-list').getByText('D-Archive', { exact: true }).waitFor()
     assert.equal((await page.locator('.directory-list').textContent()).includes('C:'), false)
+    await assertNoLegacy()
     // Re-entering a cached view must initialize progress before asynchronous drill-down.
     await tab('大文件'); await page.locator('.large-file-list').waitFor(); await tab('空间')
     await page.locator('.directory-list').getByRole('button', { name: '下一级', exact: true }).click()
@@ -108,6 +145,7 @@ async function run() {
     await tab('空间')
     await page.getByRole('button', { name: '开始完整统计', exact: true }).waitFor()
     assert.equal(await page.locator('.directory-list').count(), 0, 'deletion invalidates old capacity and directory state')
+    await assertNoLegacy()
     await page.locator('.workspace-nav-links').getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '移除残留任务', exact: true }).click()
     await page.getByText(/已停止自动清理，但系统计划任务未能移除：Access denied/).waitFor()
@@ -115,7 +153,7 @@ async function run() {
     assert.match(await page.locator('.schedule-journal-stats').textContent(), /105/)
     await page.screenshot({ path: path.join(output, 'schedule-safe-failure.png'), fullPage: true })
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ passed: true, checks: ['both advanced pages switch drives', 'late responses ignored', 'directory reset', 'cached drill-down', 'deletion invalidation', 'schedule failure and totals'], output }))
+    console.log(JSON.stringify({ passed: true, checks: ['compact space controls', 'compact empty state', 'directory results near the top', 'cached daily scan cannot show legacy space', 'fresh daily scan cannot show legacy space', 'both advanced pages switch drives', 'late responses ignored', 'directory reset', 'cached drill-down', 'deletion invalidation', 'schedule failure and totals'], output }))
   } finally { await browser.close(); await server.close() }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })

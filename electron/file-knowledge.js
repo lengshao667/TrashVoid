@@ -117,7 +117,34 @@ const advice = {
   'disk-image': '不建议直接删除，先确认是否还需要安装、挂载或恢复其中内容。',
   'backup-file': '不建议直接删除，先确认原文件正常且不再需要恢复旧版本。',
   shortcut: '删除通常只移除入口，不会卸载软件或清理目标文件。',
-  'download-task': '不再需要这个下载任务时可以删除，不会一并删除已下载内容。'
+  'download-task': '不再需要这个下载任务时可以删除，不会一并删除已下载内容。',
+  // Generic fallbacks for every kind reachable through an extension or name rule.
+  // They must stay generic on purpose: without an explicit key the lookup in
+  // file-context.js falls back to the first same-kind role, which is frequently a
+  // product-specific entry (for example the NetEase CloudMusic database rule).
+  database: '建议保留，可能包含业务资料、聊天内容或软件状态；先确认所属软件再处理。',
+  'game-save': '建议保留，删除可能丢失游戏进度；请通过游戏或平台自带的存档管理功能处理。',
+  'software-config': '建议保留，删除可能重置设置或影响软件启动；请通过所属软件管理。',
+  'software-plugin': '建议通过所属软件管理，直接删除可能让附加功能失效。',
+  'development-dependency': '建议保留，直接删除可能影响项目运行或丢失版本记录。',
+  'virtual-disk': '建议保留，其中可能包含完整系统及个人资料。',
+  'design-project': '建议保留，删除会丢失可编辑的项目内容。',
+  'update-package': '可能仍在等待安装；请先让应用完成更新并退出，再通过应用清理更新文件。',
+  'license-data': '建议保留，这是确认软件许可条件和归属的重要依据；删除通常不影响软件运行。',
+  'shader-cache': '可以在日常清理中按缓存规则处理；关闭相关软件后清理，之后可能重新编译并短暂卡顿。',
+  'application-cache': '清理可能失去保存的中间数据；先确认所属应用已经退出且不再需要。',
+  'thumbnail-cache': '删除后系统或软件会按需重新生成，首次浏览文件夹时可能稍慢。',
+  'crash-dump': '如果不需要用它排查问题，可以删除；删除不会修复或损坏原程序。',
+  'trace-log': '如果需要保留历史诊断记录请勿删除；是否可清理请结合所在位置判断。',
+  'log-file': '如果不需要排查问题，可以删除；软件之后通常会继续生成新日志。',
+  'windows-update-cache': '删除后 Windows 可能在下次更新时重新下载；请通过系统更新功能管理。',
+  'browser-cache': '删除后浏览器会重新下载需要的内容，登录信息和收藏夹通常不受影响。',
+  'browser-code-cache': '删除后浏览器会按需重新生成，首次加载网页脚本可能稍慢。',
+  'browser-gpu-cache': '删除后浏览器会按需重新生成，首次打开部分网页可能稍慢。',
+  'development-data': '这是开发工具的工作数据，先确认所属项目和是否仍需要，再决定是否清理。',
+  'temporary-file': '关闭相关软件后通常不再需要；正在使用的文件可能无法处理。',
+  'temporary-directory-item': '通常由软件临时生成；请结合危险等级和文件是否正在使用判断。',
+  'program-resource': '建议保留，删除可能导致软件缺少功能或无法启动。'
 }
 
 module.exports = { software, formats, advice }

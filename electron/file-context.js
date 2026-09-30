@@ -41,7 +41,7 @@ const roles = [
 const extensionRoles = new Map()
 for (const [kind, what, extensions, metadata = {}] of formats) {
   for (const extension of extensions.split(' ')) {
-    extensionRoles.set('.' + extension, { kind, what, ...metadata, result: advice[kind] || roles.find(r => r.kind === kind)?.result || '建议保留，先确认所属软件和用途再处理。' })
+    extensionRoles.set('.' + extension, { kind, what, ...metadata, result: advice[kind] || roles.find(r => r.kind === kind && !r.pattern)?.result || '建议保留，先确认所属软件和用途再处理。' })
   }
 }
 const namedRoles = new Map([
@@ -132,7 +132,10 @@ function contextFor(target = '', type) {
     const named = namedRoles.get(path.basename(normalized).toLowerCase())
     if (named) {
       const [kind, what] = named
-      role = { kind, what, result: advice[kind] || roles.find(r => r.kind === kind)?.result }
+      // A project manifest identifies its ecosystem, not an application named in an ancestor folder.
+      if (['software-config', 'development-source', 'development-dependency'].includes(kind) &&
+          !/\\(?:appdata|program files(?: \(x86\))?|steamapps)\\/i.test(normalized)) owner = ''
+      role = { kind, what, result: advice[kind] || roles.find(r => r.kind === kind && !r.pattern)?.result || '建议保留，先确认所属软件和用途再处理。' }
       evidence = '已知项目或配置文件名'
     } else {
       const compound = compoundFormats.find(([suffix]) => normalized.toLowerCase().endsWith(suffix))
@@ -165,7 +168,9 @@ function enrichExplanation(input, original) {
   if (context.role) {
     const ownerPrefix = context.owner && !context.role.what.toLowerCase().startsWith(context.owner.toLowerCase()) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
     const keepNarrowDownloadWording = original.source === 'narrow-folder-rule' && context.role.kind === 'personal-data'
-    return { kind: context.role.kind, owner: context.owner, what: keepNarrowDownloadWording ? original.what : `${ownerPrefix}${context.role.what}。`,
+    // Spread the local explanation first so recognitionTier / recognitionConfidence /
+    // recognitionBasis survive; the explicit keys below still override semantics.
+    return { ...original, kind: context.role.kind, owner: context.owner, what: keepNarrowDownloadWording ? original.what : `${ownerPrefix}${context.role.what}。`,
       result: keepNarrowDownloadWording ? original.result : context.role.result, source: 'context-rule', domain: context.role.domain, preserve: context.role.preserve === true,
       ...(context.role.cleanupRoute ? { cleanupRoute: context.role.cleanupRoute } : {}),
       confidence: context.role.confidence ?? (original.kind === context.role.kind ? Math.max(0.85, original.confidence || 0) : 0.85),

@@ -27,7 +27,9 @@ function tierFor(explanation = {}, { type = 'file', signature, contextRole, purp
 
 function recognitionPolicy({ explanation = {}, type = 'file', signature, contextRole, purpose } = {}) {
   const tier = tierFor(explanation, { type, signature, contextRole, purpose })
-  const confidence = clamp(Math.max(explanation.confidence || 0, purpose?.purposeConfidence || 0))
+  const rawConfidence = clamp(Math.max(explanation.confidence || 0, purpose?.purposeConfidence || 0))
+  const nameOrLocationOnly = signature?.status !== 'verified' && ['local-rule', 'context-rule', 'narrow-folder-rule'].includes(explanation.source)
+  const confidence = nameOrLocationOnly ? Math.min(rawConfidence, 0.89) : rawConfidence
   const localConclusion = tier === 'insufficient-evidence'
     ? '本地证据不足，不能把名称或后缀当成确定用途。'
     : tier === 'weak-local-rule'

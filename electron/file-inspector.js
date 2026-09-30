@@ -34,7 +34,7 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     const decision = fileActionPolicy({ path: target, kind: type, bytes: stat.isFile() ? stat.size : null, mtimeMs: stat.mtimeMs,
       roleKind: explanation.kind, formatKind: signature.formatKind, preserve: explanation.preserve || stat.isSymbolicLink() }, context)
     const risk = decision.canDelete ? 'caution' : 'forbidden'
-    const summary = purpose?.purposeConfidence > 0 ? purpose.purposeSummary : buildPlainSummary(explanation, risk)
+    const summary = buildPlainSummary(explanation, risk)
     const item = {
       id: randomUUID(), path: target, name: path.basename(target), kind: type,
       bytes: stat.isFile() ? stat.size : null,
@@ -46,9 +46,9 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
       folderOverview,
       owner: explanation.owner || (purpose?.purposeConfidence > 0 ? path.basename(target, '.exe') : '未确定'),
       formatKind: signature.formatKind, formatLabel: signature.formatLabel, signatureStatus: signature.status,
-      risk, what: purpose?.purposeConfidence > 0 ? purpose.purposeSummary : explanation.what,
-      impact: isProgram ? '移除程序可能导致软件无法运行，建议使用软件卸载入口。' : explanation.result,
-      plainSummary: purpose?.purposeConfidence > 0 ? purpose.purposeSummary : signature.status === 'verified' ? explanation.what : summary,
+      risk, what: explanation.what,
+      impact: explanation.result,
+      plainSummary: signature.status === 'verified' ? explanation.what : summary,
       evidence: [...(explanation.evidence || []), ...signature.evidence, ...(folderOverview?.summary ? [folderOverview.summary] : [])],
       label: stat.isSymbolicLink() ? '链接或目录联接' : purpose?.purposeLabel || (type === 'folder' ? '文件夹' : extension || '无扩展名文件'),
       recommendation: risk === 'forbidden' ? '建议保留' : '确认需要后再处理',

@@ -1,5 +1,10 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
+// The deletion policy is the single source of truth for which roles it protects. The
+// recognition layer only reads the set so that re-typing a file from a verified header can
+// never turn a protected role into a deletable one; it never changes the policy itself, and
+// it never sets `preserve` (see layeredDescription).
+const { PRESERVED_KINDS } = require('./file-action-policy')
 const blocked = new Set(['system-data', 'security-data', 'account-data', 'chat-data', 'cloud-data', 'medical-data'])
 const resourceExtensions = new Set(['.pkg', '.pak', '.pck', '.vpk', '.bsa', '.ba2', '.rpf', '.ucas', '.utoc', '.bundle', '.asar', '.assets', '.ress', '.resource'])
 const resourceDirectory = /^(pkg_assets|assets|resources|res|content|paks|data|streamingassets)$/i
@@ -195,9 +200,36 @@ function resolveRecognition(explanation, signature, evidence) {
   if (evidence && signature?.formatKind === evidence.kind) return { ...explanation, ...evidence, confidence: Math.max(evidence.confidence, explanation.confidence || 0) }
   return explanation
 }
+// Roles that are inferred only from a file name or its containing folder. When a real
+// file header has confirmed a concrete format, these guesses must not silently override
+// it, but the role information still has to be reported.
+const LOCATION_GUESS_ROLES = new Set([
+  'crash-dump', 'trace-log', 'log-file', 'thumbnail-cache', 'shader-cache',
+  'browser-cache', 'browser-code-cache', 'browser-gpu-cache', 'application-cache',
+  'backup-file', 'temporary-file', 'temporary-directory-item', 'game-save', 'software-plugin'
+])
+// Formats a real file header can confirm precisely enough to re-type a guessed role.
+const HEADER_PROVEN_FORMATS = new Set(['executable', 'program-resource', 'database', 'design-project', 'ai-model', 'shortcut', 'media-file'])
+// Cache roles describe a *location*, and their whole point is that the bytes inside are
+// arbitrary payload — an image or a document turning up in a cache is the expected case, not
+// conflicting evidence. Re-typing those roles would also throw away the one label the user
+// needs when they want to clear a cache, so they are excluded from the re-typing below.
+const CACHE_ROLES = new Set([
+  'application-cache', 'browser-cache', 'browser-code-cache', 'browser-gpu-cache', 'thumbnail-cache', 'shader-cache'
+])
+const REASSIGN_EXCLUDED_FORMATS = new Set(['media-file', 'document', 'archive'])
+const GUESS_ROLE_LABELS = {
+  'crash-dump': '程序崩溃转储', 'trace-log': '事件跟踪日志', 'log-file': '软件运行日志',
+  'thumbnail-cache': '缩略图缓存', 'shader-cache': '着色器缓存', 'browser-cache': '浏览器网页缓存',
+  'browser-code-cache': '浏览器脚本缓存', 'browser-gpu-cache': '浏览器图形缓存',
+  'application-cache': '软件缓存', 'backup-file': '备份文件', 'temporary-file': '临时文件',
+  'temporary-directory-item': '临时目录内容', 'game-save': '游戏存档', 'software-plugin': '插件或扩展目录'
+}
 function layeredDescription(explanation, signature) {
   if (explanation.source === 'verified-context' && explanation.confidence >= 0.95) {
-    return { roleKind: explanation.kind, what: explanation.what, impact: explanation.result }
+    const formatDetail = signature?.status === 'verified' && signature.formatKind !== explanation.kind && !explanation.what.includes(signature.formatLabel)
+      ? ` 文件头识别出的格式为 ${signature.formatLabel}。` : ''
+    return { roleKind: explanation.kind, what: explanation.what + formatDetail, impact: explanation.result }
   }
   if (signature.status !== 'verified') return { what: explanation.what, impact: explanation.result, roleKind: explanation.kind }
   const roleKind = explanation.kind
@@ -211,7 +243,14 @@ function layeredDescription(explanation, signature) {
       'medical-data': '可能包含医学或生物资料，建议保留并确认来源。',
       'program-resource': '删除可能导致依赖它的软件功能失效，需要先确认所属软件。'
     }
-    return { roleKind: signature.formatKind, what: `文件头显示这是 ${signature.formatLabel}；文件名或目录看似临时，也不能按普通临时文件处理。`, impact: impacts[signature.formatKind] }
+    // Only a genuinely temporary location keeps the "looks temporary" wording.
+    // For an unknown/program-resource role the file is not temporary at all, so the
+    // phrase would be misleading (for example a .dll under an installer folder).
+    const looksTemporary = roleKind === 'temporary-file' || roleKind === 'temporary-directory-item'
+    const what = looksTemporary
+      ? `文件头显示这是 ${signature.formatLabel}；文件名或目录看似临时，也不能按普通临时文件处理。`
+      : `文件头已确证这是 ${signature.formatLabel}，不是普通缓存或临时数据，不能按可再生的临时内容清理。`
+    return { roleKind: signature.formatKind, what, impact: impacts[signature.formatKind] }
   }
   if (roleKind === 'partial-download') return { roleKind, what: `这是标记为未完成下载的 ${signature.formatLabel}，下载状态和内部格式是两回事。`, impact: '继续下载可能会用到它；移除会丢失当前已下载的部分内容。' }
   if (archive && roleKind === 'temporary-file') return { roleKind, what: `这是以临时文件形式保存的 ${signature.formatLabel}，可能用于下载、安装或解包。`, impact: '如果任务仍在进行，移除可能中断任务；需要先确认所属软件和包内内容是否还需要。' }
@@ -219,9 +258,40 @@ function layeredDescription(explanation, signature) {
     roleKind: 'program-resource', what: '这是供软件加载的本地程序组件，用于提供软件功能，文件名里有 tmp 也不能当作普通临时垃圾。', impact: '移除可能导致依赖它的软件功能失效，需要先确认所属软件是否仍在使用。'
   }
   if (roleKind === 'temporary-file') return { roleKind, what: `这是以临时文件形式保存的 ${signature.formatLabel}，不能只凭临时文件名判断是否还需要。`, impact: '可能仍被下载、安装或软件工作过程使用；请先确认任务状态和内容。' }
-  if (roleKind === 'unknown') return { roleKind: signature.formatKind, what: `文件头显示这是 ${signature.formatLabel}；具体来源和用途还需要确认。`, impact: '格式已识别，但尚未验证具体内容，建议先查看所属软件或资料。' }
+  // 'unknown' means no role was ever established, and the deletion policy already treats that
+  // role as "needs review". Adopting a format kind the policy does NOT protect would silently
+  // unlock deletion — the exact opposite of what an unverified role should do — so the kind is
+  // adopted only when it is protected on its own. Either way the wording is sharpened.
+  if (roleKind === 'unknown') return { roleKind: PRESERVED_KINDS.has(signature.formatKind) ? signature.formatKind : roleKind, what: `文件头显示这是 ${signature.formatLabel}；具体来源和用途还需要确认。`, impact: '格式已识别，但尚未验证具体内容，建议先查看所属软件或资料。' }
+  // A verified file header outranks a role that was guessed only from the name or the
+  // containing folder. Two limits keep that re-typing from weakening the deletion stance or
+  // from destroying a useful label:
+  //   * a cache role is left alone for media/document/archive headers (a cache holding media
+  //     is the expected case, and "缓存管理" is the label the user needs);
+  //   * a role the deletion policy protects keeps its kind, so the file stays in "需确认"
+  //     instead of being unlocked by a format kind that is not itself protected.
+  // The recognition layer never sets `preserve`, so deletion permission stays entirely with
+  // file-action-policy. The role information is still stated so nothing is lost.
+  if (LOCATION_GUESS_ROLES.has(roleKind) && HEADER_PROVEN_FORMATS.has(signature.formatKind) && roleKind !== signature.formatKind &&
+    !(CACHE_ROLES.has(roleKind) && REASSIGN_EXCLUDED_FORMATS.has(signature.formatKind))) {
+    // R2c: the two cases need different advice. When the role is one the deletion policy
+    // protects (for example `game-save`), the location role is exactly what is being trusted
+    // to keep the file in "需确认", so telling the user not to trust the location would
+    // contradict the decision. There we keep the role's own conclusion as the impact. For a
+    // role the policy does not protect, the verified header genuinely overrides the guessed
+    // location, so the "do not trust name/location" warning is correct and stays.
+    const keepRole = PRESERVED_KINDS.has(roleKind)
+    return {
+      roleKind: keepRole ? roleKind : signature.formatKind,
+      what: `文件头已确证这是 ${signature.formatLabel}；它位于${GUESS_ROLE_LABELS[roleKind] || roleKind}位置，${keepRole ? '这个位置是判断它用途的主要依据。' : '具体用途还需确认。'}`,
+      impact: keepRole
+        ? (explanation.result || '建议保留，先确认所属软件是否仍在使用。')
+        : '不要仅凭文件名或所在位置处理它；请先核对来源和所属软件。'
+    }
+  }
   if (['media-file', 'document', 'archive', 'executable', 'installer', 'program-resource'].includes(roleKind) && roleKind !== signature.formatKind && !(roleKind === 'installer' && signature.formatKind === 'executable')) {
-    return { roleKind: signature.formatKind, what: `文件头显示这是 ${signature.formatLabel}，与文件名称所示的类型不同；具体用途需要确认。`, impact: '不要仅凭文件名打开或处理它；请先核对来源和所属软件。' }
+    return { roleKind: PRESERVED_KINDS.has(roleKind) ? roleKind : signature.formatKind,
+      what: `文件头显示这是 ${signature.formatLabel}，与文件名称所示的类型不同；具体用途需要确认。`, impact: '不要仅凭文件名打开或处理它；请先核对来源和所属软件。' }
   }
   return { roleKind, what: explanation.what, impact: explanation.result }
 }

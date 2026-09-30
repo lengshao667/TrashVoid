@@ -99,8 +99,8 @@ onMounted(async () => {
 
 function handleScanDone(result) {
   if (result?.drive) currentDrive.value = result.drive.letter
-  if (result?.categories?.length) categories.value = result.categories
-  if (result?.cleanupGroups?.length) cleanupGroups.value = result.cleanupGroups
+  categories.value = Array.isArray(result?.categories) ? result.categories : []
+  cleanupGroups.value = Array.isArray(result?.cleanupGroups) ? result.cleanupGroups : []
   scanToken.value = result?.scanToken || null
   scanPartial.value = result?.partial === true
   cleanupScanTruncations.value = Array.isArray(result?.cleanupScanTruncations)
@@ -265,7 +265,7 @@ function goHome() {
       @inspection-started="inspectionPath = ''"
       @busy-change="workspaceBusy = $event"
     />
-    <SpaceView v-else-if="view === 'space'" :categories="categories" :drive="currentDrive" :ready="scanReady" :partial="scanPartial" :capacity-snapshot="capacityResults[currentDrive]" @capacity-done="handleCapacityDone" @feature="openFeature" @inspect="inspectPath" @busy-change="workspaceBusy = $event" />
+    <SpaceView v-else-if="view === 'space'" :key="currentDrive" :drive="currentDrive" :capacity-snapshot="capacityResults[currentDrive]" @capacity-done="handleCapacityDone" @feature="openFeature" @inspect="inspectPath" @busy-change="workspaceBusy = $event" />
     <CleanupView
       v-else-if="view === 'cleanup'"
       :groups="cleanupGroups"

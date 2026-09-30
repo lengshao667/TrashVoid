@@ -9,6 +9,12 @@ const REGENERABLE_CACHE_EXTENSIONS = new Set([
   '', '.tmp', '.temp', '.cache', '.log', '.dmp', '.etl', '.pid',
   '.lck', '.lock', '.idx', '.bin', '.db'
 ])
+// Program-class extensions whose identity is fixed by the executable/PE format.
+// A product name that merely contains "crash"/"dump" must not override them
+// (for example "Adobe Crash Processor.exe", a real PE executable). Note that
+// .exe/.com/.scr/.ocx/.cpl are not represented in `knownFileExtensions`, so this
+// explicit set is the authoritative guard for the name-based crash-dump guess.
+const PROGRAM_CLASS_EXTENSIONS = new Set(['.exe', '.dll', '.sys', '.msi', '.com', '.scr', '.ocx', '.cpl'])
 
 function createExplanation({ kind, what, result, source = 'local-rule', confidence, evidence }) {
   return annotateExplanation({
@@ -86,10 +92,10 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
     if (folderSpecific) {
       return createExplanation({ kind: 'application-folder', ...folderSpecific, source: 'narrow-folder-rule', evidence: [folderSpecific.evidence], confidence: 0.99 })
     }
-    const folderPurpose = describeSoftwarePurpose({ name: resolvedName, location: targetPath })
+    const folderPurpose = describeSoftwarePurpose({ name: resolvedName })
     const fileLikeSuffix = knownFileExtensions.has(extension)
     const stemPurpose = fileLikeSuffix
-      ? describeSoftwarePurpose({ name: winPath.basename(resolvedName, extension), location: winPath.dirname(targetPath) })
+      ? describeSoftwarePurpose({ name: winPath.basename(resolvedName, extension) })
       : folderPurpose
     const purposeExistsWithoutSuffix = !fileLikeSuffix || (
       stemPurpose.purposeConfidence >= 0.9 && stemPurpose.purposeCategory === folderPurpose.purposeCategory
@@ -143,7 +149,9 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
     })
   }
 
-  if (extension === '.dmp' || lowerPath.includes('\\crashdumps\\') || hasNameToken(/(^|[._ -])(crash|dump)([._ -]|$)/i)) {
+  const isProgramClassExtension = PROGRAM_CLASS_EXTENSIONS.has(extension)
+  if (!isProgramClassExtension &&
+    (extension === '.dmp' || lowerPath.includes('\\crashdumps\\') || hasNameToken(/(^|[._ -])(crash|dump)([._ -]|$)/i))) {
     return createExplanation({
       kind: 'crash-dump',
       what: '程序或系统崩溃时生成的内存转储，用于排查故障。',
@@ -462,4 +470,7 @@ function buildPlainSummary(explanation = {}, risk = 'caution') {
 }
 
 const { enrichExplanation } = require('./file-context')
-module.exports = { explainFile: input => enrichExplanation(input, explainFile(input)), buildPlainSummary }
+module.exports = {
+  explainFile: input => annotateExplanation(enrichExplanation(input, explainFile(input)), { type: input?.type || 'file' }),
+  buildPlainSummary
+}

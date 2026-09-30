@@ -1,6 +1,16 @@
-# “更多”空间技巧的来源与取舍
+# “冷门技巧”的来源与取舍
 
-核对日期：2026-09-28。内容位于 `src/data/storage-tips.mjs`，共 13 条。社区内容用于发现容易忽略的问题，操作说明以软件官方或项目作者文档核对。未运行讨论中的脚本，也未把社区所称的节省容量当作保证。
+当前核对日期：2026-09-30。界面有 5 条技巧，标题统一为“冷门技巧”。按上手难度和见效时间排序：先介绍能腾出已有空间的操作，再介绍只影响以后下载的设置，最后列出有条件限制的分区扩容。
+
+- 下载位置：用 [Chrome 官方教程](https://support.google.com/chrome/answer/95759?hl=zh-Hans)和 [Edge 官方教程](https://support.microsoft.com/en-gb/microsoft-edge/change-the-downloads-folder-location-in-microsoft-edge-4049e93b-0ef6-e44f-aca0-7d5f37a39294)核对。修改浏览器默认下载目录；不再用 Windows“保存新内容的位置”代替浏览器下载设置。
+- 桌面、文档、下载：按 [微软个人文件夹移动说明](https://learn.microsoft.com/zh-cn/troubleshoot/windows-client/shell-experience/change-personal-folder-location-fails#more-information)操作“属性 → 位置 → 移动”，各目录独立选择目标。
+- 微信文件：依据 [腾讯客服迁移说明](https://kf.qq.com/faq/190425ZFBzqa190425ZNNzQv.html)，更改保存位置，按版本提示迁移；手动处理须退出后复制，确认可读取后再清理旧副本。
+- 还原点上限：依据 [微软系统保护说明](https://support.microsoft.com/zh-cn/windows/experience/backup-recovery/system-protection)，调整空间上限，说明失去较旧还原点的影响。
+- 合并分区：依据 [微软扩展卷教程](https://learn.microsoft.com/zh-cn/windows-server/storage/disk-management/extend-a-basic-volume)，仅在同一块磁盘上且未分配空间紧邻 C 盘时使用系统自带“扩展卷”；扩容不会清理文件。
+
+## 2026-09-28 的历史研究记录
+
+当时核对日期：2026-09-28，该版本共有 13 条。以下是历史来源记录，不代表当前界面条目数量。操作说明以软件官方或项目作者文档核对，未运行讨论中的脚本，也未把社区所称的节省容量当作保证。
 
 本次社区线索包括[贴吧 AppData 讨论](https://tieba.baidu.com/hottopic/browse/hottopic?topic_id=2329616)、[贴吧游戏存档主题](https://tieba.baidu.com/mo/q/newtopic/topicTemplate?topic_id=3022688)、[抖音 OneDrive 讨论](https://www.douyin.com/video/7609500725135166755)、[抖音 C 盘整理讨论](https://www.douyin.com/video/7078113109864484103)、[WSL 官方仓库空间回收议题](https://github.com/microsoft/WSL/issues/4699)，以及 ComfyUI、CompactGUI 的作者文档。
 

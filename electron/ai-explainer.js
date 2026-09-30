@@ -310,7 +310,7 @@ function createAiService({ directory, encryption, request = requestJson, search 
       // A known Windows resource directory has a complete local answer; do not replace it with a model guess.
       const hasAuthoritativeLocalPurpose = features.recognitionTier === 'verified-context' && features.recognitionConfidence >= 0.95 && features.preserve
       const isKnownWindowsResource = features.objectType === '文件夹' && features.kind === 'system-data' &&
-        features.software === 'Windows' && features.recognitionConfidence >= 0.99 && features.localDescription?.startsWith('Windows ')
+        features.software === 'Windows' && features.knownSystemDirectory === true && features.localDescription?.startsWith('Windows ')
       if (hasAuthoritativeLocalPurpose || isKnownWindowsResource) {
         const result = { text: features.localDescription, sources: [], grounded: false, features,
           cached: false, searchProvider: configuredSearch, search: { status: 'not-needed', sourceCount: 0 } }

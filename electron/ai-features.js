@@ -8,7 +8,7 @@ const { recognitionPolicy } = require('./recognition-policy')
 const { resolveRecognition, layeredDescription } = require('./recognition-evidence')
 const { PRESERVED_KINDS } = require('./file-action-policy')
 
-const FEATURE_VERSION = 16
+const FEATURE_VERSION = 17
 // Only canonical public product names may leave the machine, never a raw filename.
 const EXECUTABLE_PRODUCTS = new Map([
   ['steam', 'Steam'], ['origin', 'EA Origin'], ['originpro', 'OriginPro'],
@@ -54,6 +54,8 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview, r
   let explanation = resolvedExplanation || resolveRecognition(explainFile({ path: normalized, type: isFolder ? 'folder' : 'file' }), signature, recognitionEvidence)
   const description = resolvedExplanation ? { roleKind: explanation.kind, what: explanation.what, impact: explanation.result } : layeredDescription(explanation, signature || { status: 'unknown' })
   const formatConflict = description.roleKind !== explanation.kind
+  // Mirror recognition-engine: the description sharpens the statement only and must not inject
+  // a `preserve` flag, which would change deletion permission from the recognition layer.
   explanation = { ...explanation, kind: description.roleKind, what: description.what, result: description.impact }
   const nameClues = ['medical-data', 'security-data', 'account-data', 'chat-data'].includes(explanation.kind) ? [] : publicNameClues(normalized, isFolder ? 'folder' : type)
   const extension = !isFolder && /^\.[a-z0-9]{1,16}$/i.test(context.extension) ? context.extension : '未知'
@@ -80,17 +82,26 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview, r
   const category = explanation.kind === 'executable' && purpose?.purposeConfidence > 0
     ? `${purpose.purposeLabel}程序`
     : KIND_LABELS[explanation.kind] || context.role?.what || '未确定'
-  const policy = recognitionPolicy({ explanation, type: isFolder ? 'folder' : type, signature, contextRole: context.role, purpose })
+  const policy = recognitionPolicy({ explanation, type: isFolder ? 'folder' : type, signature,
+    contextRole: recognitionEvidence || (context.role?.pattern ? context.role : null), purpose: resolvedExplanation ? undefined : purpose })
+  const basename = path.basename(normalized)
+  const publicNames = new Set([software, ...nameClues].map(name => name.toLowerCase()))
+  const publicDescription = text => {
+    const value = String(text || '')
+    return basename.length > 1 && !publicNames.has(basename.toLowerCase())
+      ? value.split(basename).join(isFolder ? '这个文件夹' : '这个文件') : value
+  }
   return {
     schemaVersion: FEATURE_VERSION,
     objectType: isFolder ? '文件夹' : type === 'file' ? '文件' : '对象类型尚未核实',
     software,
     softwarePurpose: purpose?.purposeLabel || '未确定',
-    softwarePurposeSummary: purpose?.purposeSummary || '具体软件作用尚未确认',
+    softwarePurposeSummary: publicDescription(purpose?.purposeSummary || '具体软件作用尚未确认'),
     softwarePurposeConfidence: purpose?.purposeConfidence || 0,
     extension: isFolder ? '不适用（文件夹）' : extension,
     category,
-    localDescription: (!isFolder && !['unknown', 'executable'].includes(explanation.kind)) || explanation.kind === 'system-data' || explanation.source === 'verified-context' || formatConflict || (context.role && explanation.source === 'context-rule') || (isFolder && context.role?.ownerSpecific) ? explanation.what : purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category),
+    localDescription: publicDescription(resolvedExplanation || signature?.status === 'verified' || (!isFolder && !['unknown', 'executable'].includes(explanation.kind)) || explanation.kind === 'system-data' || explanation.source === 'verified-context' || formatConflict || (context.role && explanation.source === 'context-rule') || (isFolder && context.role?.ownerSpecific) ? explanation.what : purpose?.purposeSummary || (explanation.localTranslation ? explanation.what : context.role ? `${software !== '未确定' ? software + '相关的' : ''}${context.role.what}。` : category)),
+    knownSystemDirectory: isFolder && context.role?.owner === 'Windows' && context.role?.confidence >= 0.99,
     publicNameClues: nameClues,
     publicContextClues: publicContextClues(normalized, isFolder ? 'folder' : type),
     translatedNameClues: nameClues.filter(word => termMeanings.has(word)).map(word => ({ word, meaning: termMeanings.get(word) })),
@@ -98,7 +109,7 @@ function publicFeatures(target, { type = 'unknown', signature, folderOverview, r
     kind: explanation.kind,
     verifiedFormat: isFolder ? '不适用（文件夹）' : signature?.status === 'verified' ? signature.formatLabel : '尚未核实',
     formatKind: signature?.status === 'verified' ? signature.formatKind : null,
-    impact: explanation.result || '具体处理影响尚未确认。',
+    impact: publicDescription(explanation.result || '具体处理影响尚未确认。'),
     preserve: explanation.preserve === true || isFolder || PRESERVED_KINDS.has(explanation.kind) || signature?.formatKind === 'executable' || PRESERVED_KINDS.has(signature?.formatKind),
     preserveReason: isFolder ? '不提供整夹删除，不代表目录用途未知；可建议逐项检查内容' : '用途说明不会改变本地清理权限',
     recognitionTier: policy.tier,
