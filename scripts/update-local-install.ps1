@@ -1,9 +1,12 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$InstalledArchive,
-  [string]$CandidateArchive = (Join-Path $PSScriptRoot '..\release\win-unpacked\resources\app.asar')
+  [string]$CandidateArchive
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $CandidateArchive) {
+  $CandidateArchive = Join-Path $PSScriptRoot '..\release\win-unpacked\resources\app.asar'
+}
 $installed = [IO.Path]::GetFullPath($InstalledArchive)
 $candidate = [IO.Path]::GetFullPath($CandidateArchive)
 $resources = Split-Path -Parent $installed

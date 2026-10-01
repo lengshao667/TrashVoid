@@ -7,11 +7,12 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.c
 
 async function run() {
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-readable-lists-'))
-  const server = await createServer({ server: { host: '127.0.0.1', port: 0 } }); await server.listen()
+  const server = await createServer({ cacheDir: path.join(output,'vite-cache'), server: { host: '127.0.0.1', port: 0 } }); await server.listen()
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
     const page = await browser.newPage({ viewport: { width: 1180, height: 900 } }); page.setDefaultTimeout(12000)
-    const errors = []; page.on('pageerror', error => errors.push(error.message))
+    const errors = []; page.on('pageerror', error => { errors.push(error.message); console.error('Page error: '+error.message) })
+    page.on('console', message => { if(message.type()==='error') console.error(message.text()) })
     await page.addInitScript(() => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
       const GB = 1024 ** 3, drive = { letter: 'C:', usedGb: 190, totalGb: 256, usedBytes: 190 * GB, freeBytes: 66 * GB }
@@ -30,12 +31,19 @@ async function run() {
         { id: 'unknown-app', kind: 'software', name: '便携开发工具_尚未完成空间统计', path: 'D:\\Portable\\DeveloperUtilities\\Application.exe', bytes: null, purposeSummary: '这是一个便携开发工具，当前尚未取得完整的占用容量。' }]
       const removableLarge = { id: 'personal-video', name: '个人旅途录像_已备份_2026.mp4', path: 'D:\\Downloads\\个人旅途录像_已备份_2026.mp4', bytes: 2.3 * GB, plainSummary: '这是保存到下载目录中的个人视频，确认已有备份且不再需要时可以处理。', canDelete: true }
       window.layoutFixture = { copyPaths, file, directory, removableLarge, searchCalls: [], deletedSearchIds: [], deletedLarge: [] }
+      apps.forEach((item,index) => {
+        const purpose = [['office','办公软件'],['games','游戏平台'],['hardware','硬件与驱动']][index]
+        Object.assign(item,{purposeCategory:purpose[0],purposeLabel:purpose[1]})
+      })
       window.trashVoidAPI = {
         listDrives: async () => [drive], loadScanCache: async () => ({ drive, categories, cleanupGroups, scanToken: 'layout-scan' }),
         inspectFile: async target => ({ id: 'inspected-fixture', name: target.split(/[\\/]/).pop(), path: target, bytes: 1024, canDelete: false, what: '个人项目备份文件，用于恢复工作资料。', impact: '删除后可能无法恢复归档内容。' }),
         getApplicationInventory: async () => ({ items: apps, phase: 'complete', warnings: [] }),
         getApplicationDetails: async () => ({ items: apps, phase: 'complete', warnings: [] }),
-        getSchedule: async () => ({ enabled: false }), getScheduleHistory: async () => ({ runs: [] }), aiSettings: async () => ({ enabled: false }),
+        getSchedule: async () => ({ enabled: false, registered: false }), getScheduleHistory: async () => ({ runs: [], totalCount: 0, totalBytes: 0 }), aiSettings: async () => ({ enabled: false }),
+        getRecycleBinInfo: async () => ({ count: 12, bytes: GB, eligibleCount: 0, eligibleBytes: 0 }),
+        listMemoryProcesses: async () => ({ usedGb: 8, totalGb: 16, freeGb: 8, processes: [{ pid: 1234, name: 'LongApplicationProcessName2026.exe', executablePath: file.path, memoryMb: 512, plainSummary: '这是开发工具运行的进程，先确认正在进行的任务，再决定是否退出。' }] }),
+        findLeftovers: async () => ({ items: [], token: 'leftovers' }),
         findDuplicates: async () => ({ groups: [duplicate], token: 'duplicates', scannedFiles: 123456, partial: false }),
         findLargeFiles: async () => ({ token: 'large-fixture', items: [{ ...file, canDelete: false }, { ...file, id: 'large2', name: 'ProductionDatabaseBackup20260927WithLongUnbrokenVersionIdentifier9876543210123456789.bak', path: 'C:\\Backups\\ProductionDatabaseBackup20260927WithLongUnbrokenVersionIdentifier9876543210123456789.bak', plainSummary: '这是数据库备份文件，可用于恢复数据。删除前请确认已有可用的其他备份。', canDelete: false }, removableLarge], scannedFiles: 123456, partial: false }),
         trashLargeFile: async (token, itemId) => { if (token !== 'large-fixture' || itemId !== removableLarge.id) throw Error('invalid large-file selection'); window.layoutFixture.deletedLarge.push(itemId); return { success: true } },
@@ -48,14 +56,49 @@ async function run() {
       }
     })
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
+    async function checkFrame(name) {
+      const frame = page.locator('main.workspace-page > .workspace-panel')
+      assert.equal(await frame.count(), 1, `${name} has one shared workspace frame`)
+      const metrics = await frame.evaluate(el => {
+        const style = getComputedStyle(el), rect = el.getBoundingClientRect()
+        const heading = el.querySelector('h1,h2')
+        return { background: style.backgroundColor, border: style.borderTopWidth,
+          radius: style.borderTopLeftRadius, headingSize: heading && parseFloat(getComputedStyle(heading).fontSize),
+          clippedPaths: [...el.querySelectorAll('.item-path')].filter(item => item.scrollWidth > item.clientWidth + 2 || getComputedStyle(item).textOverflow === 'ellipsis').length,
+          contentOutside: [...el.querySelectorAll('.more-tip summary > *, .more-tip-detail p, .row-item > *')].some(item => item.getBoundingClientRect().right > rect.right - parseFloat(style.paddingRight) + 1),
+          right: rect.right, overflow: document.documentElement.scrollWidth > innerWidth + 2 }
+      })
+      assert.equal(metrics.background, 'rgb(255, 255, 255)')
+      assert.equal(metrics.border, '0px')
+      assert.equal(metrics.radius, '0px')
+      assert.ok(!metrics.headingSize || [22,24].includes(metrics.headingSize), `${name} consistent heading size`)
+      assert.equal(metrics.overflow, false, `${name} page fits viewport`)
+      assert.equal(metrics.clippedPaths, 0, `${name} paths remain readable`)
+      assert.equal(metrics.contentOutside, false, `${name} content fits inside the frame`)
+    }
+    async function checkToolFrame(name) {
+      for (const width of [390, 768, 1180]) {
+        await page.setViewportSize({ width, height: 900 })
+        await checkFrame(name)
+        await page.screenshot({ path: path.join(output, name + '-frame-' + width + '.png'), fullPage: true })
+      }
+    }
     await page.locator('.dashboard-content .file-inspector').waitFor()
+    assert.equal(await page.locator('.workspace-panel').count(), 0, 'daily cleaning keeps its own layout')
     assert.equal(await page.locator('.space-preview,.risk-strip').count(), 0)
     assert.equal(await page.locator('.workspace-subnav [data-guide="space"]').count(), 1)
+    const theme = await page.locator('.workspace-nav').evaluate(el => ({side:getComputedStyle(el).backgroundColor,background:getComputedStyle(document.body).backgroundColor,accent:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),width:el.getBoundingClientRect().width}))
+    assert.equal(theme.side, 'rgb(245, 246, 248)')
+    assert.equal(theme.background, 'rgb(255, 255, 255)')
+    assert.equal(theme.accent, '#002fa7')
+    assert.equal(theme.width, 174)
+    assert.equal(await page.locator('.home-schedule').count(),0)
+    assert.equal(await page.getByText('定期清理',{exact:true}).count(),0,'daily cleaning has no schedule section')
     const cards = await page.locator('.dashboard-content').evaluate(el => {
       const left = el.querySelector('.clean-stage').getBoundingClientRect(), right = el.querySelector('.file-inspector').getBoundingClientRect()
-      return { topDifference: Math.abs(left.top - right.top), heightDifference: Math.abs(left.height - right.height) }
+      return { topDifference: Math.abs(left.top - right.top), sideBySide:left.right < right.left, inspectorHeight:right.height, bottom:Math.max(left.bottom,right.bottom) }
     })
-    assert.ok(cards.topDifference < 2 && cards.heightDifference < 2, 'inspector fills the space beside the mascot')
+    assert.ok(cards.topDifference < 2 && cards.sideBySide && cards.inspectorHeight < 400 && cards.bottom < 900,'daily regions fit their content and remain side by side')
     await page.screenshot({ path: path.join(output, 'dashboard-1180.png'), fullPage: true })
     await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(await page.evaluate(() => window.layoutFixture.directory.path + '\\重要归档文件_2026_最终确认版本.zip'))
     await page.getByRole('button', { name: '看用途', exact: true }).click()
@@ -63,6 +106,8 @@ async function run() {
     assert.equal(await page.locator('.inspector-path').evaluate(el => el.scrollWidth > el.clientWidth + 2), false)
     await page.screenshot({ path: path.join(output, 'dashboard-inspection-1180.png'), fullPage: true })
     await page.locator('.workspace-nav-links').getByRole('button', { name: '更多', exact: true }).click()
+    await page.locator('.more-tip').first().locator('summary').click()
+    await checkToolFrame('more')
     await page.getByRole('button', { name: '新手指引', exact: true }).click()
     const guideTargets = ['scan', 'drive', 'inspect', 'space', 'apps', 'duplicates', 'large', 'search', 'recycle', 'settings', 'more']
     for (const [index, guideTarget] of guideTargets.entries()) {
@@ -77,9 +122,9 @@ async function run() {
     assert.equal(await page.locator('.dashboard-content').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 2)
     const narrowCards = await page.locator('.dashboard-content').evaluate(el => {
       const left = el.querySelector('.clean-stage').getBoundingClientRect(), right = el.querySelector('.file-inspector').getBoundingClientRect()
-      return { topDifference: Math.abs(left.top - right.top), heightDifference: Math.abs(left.height - right.height), sideBySide: left.right < right.left }
+      return { topDifference: Math.abs(left.top - right.top), sideBySide: left.right < right.left }
     })
-    assert.ok(narrowCards.sideBySide && narrowCards.topDifference < 2 && narrowCards.heightDifference < 2)
+    assert.ok(narrowCards.sideBySide && narrowCards.topDifference < 2)
     assert.equal(await page.locator('.dashboard-page').evaluate(el => el.scrollWidth > el.clientWidth + 2), false)
     await page.screenshot({ path: path.join(output, 'dashboard-768.png'), fullPage: true })
     await page.setViewportSize({ width: 1180, height: 900 })
@@ -87,6 +132,7 @@ async function run() {
       const table = page.locator(selector).first(); await table.waitFor()
       for (const width of [960, 1180, 1440, 768]) {
         await page.setViewportSize({ width, height: 960 })
+        await checkFrame(name)
         const metrics = await table.evaluate(el => {
           const truncated = [...el.querySelectorAll('.data-title,.data-subtitle,.data-path,.data-ellipsis')].filter(item => item.getBoundingClientRect().width > 0).filter(item => {
             const style = getComputedStyle(item)
@@ -109,22 +155,56 @@ async function run() {
     }
     await page.getByRole('button', { name: '应用', exact: true }).click()
     await checkLayout('applications', '.application-list')
+    assert.equal(await page.locator('.application-purpose-heading').count(),0,'default list is not grouped')
+    assert.deepEqual(await page.locator('.application-expand').allInnerTexts(),['Steam','Microsoft Office 家庭和学生版 2021 - zh-cn','NVIDIA Graphics Driver / 图形驱动程序与设备组件'])
+    await page.locator('.application-toolbar .el-select').nth(1).click()
+    await page.getByRole('option',{name:'按用途分类',exact:true}).click()
+    assert.deepEqual(await page.locator('.application-purpose-heading h3').allInnerTexts(),['游戏平台','办公软件','硬件与驱动'])
+    assert.equal(await page.locator('.application-row').count(),3,'classification does not hide other purposes')
+    await page.locator('.application-toolbar .el-select').nth(1).click()
+    await page.getByRole('option',{name:'所有用途',exact:true}).click()
+    assert.equal(await page.locator('.application-purpose-heading').count(),0)
     assert.equal(await page.locator('.application-row').count(), 3)
+    const officeRow = page.locator('.application-row').filter({hasText:'Microsoft Office 家庭和学生版 2021 - zh-cn'})
+    await officeRow.locator('.application-expand').click()
+    await officeRow.locator('.application-details').waitFor()
     assert.match(await page.locator('.application-list').textContent(), /16\.0\.20326\.20158/)
+    await officeRow.getByRole('button', {name:'收起 Microsoft Office 家庭和学生版 2021 - zh-cn',exact:true}).click()
+    assert.equal(await officeRow.locator('.application-details').count(),0)
+    await officeRow.locator('.application-expand').click()
+    assert.ok(await officeRow.locator('.application-details').isVisible())
     await page.getByRole('textbox', { name: '搜索应用', exact: true }).fill('家庭和学生版')
     await page.waitForFunction(() => document.querySelectorAll('.application-row').length === 1)
     assert.equal(await page.locator('.application-row').count(), 1)
     await page.getByRole('textbox', { name: '搜索应用', exact: true }).fill('')
     await page.evaluate(() => { document.body.style.minHeight = '2400px'; window.scrollTo(0, 700) })
     await page.waitForFunction(() => window.scrollY > 300)
-    await page.locator('.workspace-nav-links').getByRole('button', { name: '清理', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.waitForFunction(() => window.scrollY === 0)
     await page.evaluate(() => window.scrollTo(0, 700))
     await page.waitForFunction(() => window.scrollY > 300)
-    await page.locator('.workspace-nav-links').getByRole('button', { name: '清理', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.waitForFunction(() => window.scrollY === 0)
     await page.evaluate(() => { document.body.style.minHeight = '' })
+    await page.locator('.workspace-nav-links').getByRole('button', { name: '回收站', exact: true }).click()
+    await page.getByText('当前可恢复内容', { exact: true }).waitFor()
+    await checkToolFrame('recycle')
+    await page.locator('.workspace-nav-links').getByRole('button', { name: '设置', exact: true }).click()
+    await checkToolFrame('settings')
+    await page.locator('.feature-card').filter({ hasText: '智能解释' }).click()
+    await checkToolFrame('ai-settings')
+    await page.locator('.workspace-nav-links').getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('button', { name: '运行内存', exact: true }).click()
+    await page.getByText('LongApplicationProcessName2026.exe', { exact: true }).waitFor()
+    await checkToolFrame('memory')
+    await page.locator('.workspace-nav-links').getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('button', { name: '卸载残留', exact: true }).click()
+    await checkToolFrame('leftovers')
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.getByRole('button', { name: '重复文件', exact: true }).click()
+    assert.equal(await page.getByRole('heading',{name:'重复文件',exact:true}).count(),1)
+    assert.equal(await page.locator('.advanced-panel .panel-title').count(),0)
+    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新查找',exact:true}).isVisible())
     await checkLayout('duplicates', '.duplicate-list')
     assert.equal(await page.locator('.analysis-risk-dot').count(), 0)
     await page.getByRole('button', { name: '查看副本', exact: true }).click()
@@ -134,6 +214,8 @@ async function run() {
     await page.locator('.duplicate-copy').nth(1).getByRole('button', { name: '位置', exact: true }).click()
     assert.equal(await page.evaluate(() => window.layoutFixture.lastLocation === window.layoutFixture.copyPaths[1]), true)
     await page.getByRole('button', { name: '大文件', exact: true }).click()
+    assert.equal(await page.getByText('全局大文件',{exact:true}).count(),0)
+    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描',exact:true}).isVisible())
     await checkLayout('large-files', '.large-file-list')
     assert.equal(await page.locator('.analysis-risk-dot').count(), 0)
     const protectedLarge = page.locator('.large-file-entry').filter({ hasText: 'Android_API_36' })
@@ -160,7 +242,9 @@ async function run() {
     assert.ok(await page.locator('.advice-list').getByRole('button', { name: '卸载', exact: true }).isVisible())
     assert.equal(await page.getByRole('button', { name: '应用与快速扫描', exact: true }).count(), 0)
     assert.equal(await page.locator('.quick-list,.space-categories').count(), 0)
-    await page.locator('.workspace-nav-links').getByRole('button', { name: '清理', exact: true }).click()
+    await page.getByRole('button', { name: '导出分析报告', exact: true }).click()
+    await checkToolFrame('reports')
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.getByRole('button', { name: '查看与选择清理内容', exact: true }).click()
     await page.locator('.plan-toggle').first().click()
     assert.equal(await page.locator('.cleanup-item').count(), 1)
@@ -209,7 +293,7 @@ async function run() {
     await page.getByText('当前条件下没有结果，可降低最小大小、切换磁盘或输入完整路径', { exact: true }).waitFor()
     await page.evaluate(() => { document.body.style.minHeight = '2400px'; window.scrollTo(0, 700) })
     await page.waitForFunction(() => window.scrollY > 300)
-    await page.locator('.workspace-nav-links').getByRole('button', { name: '清理', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.waitForFunction(() => window.scrollY === 0)
     await page.evaluate(() => { document.body.style.minHeight = '' })
     assert.deepEqual(errors, [])

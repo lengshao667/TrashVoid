@@ -14,7 +14,8 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
 </script>
 
 <template>
-  <main class="more-page">
+  <main class="more-page workspace-page">
+    <section class="workspace-panel">
     <header class="more-heading">
       <div><h1>更多</h1><p>不常用的工具与冷门技巧</p></div>
     </header>
@@ -43,32 +44,32 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
         </details>
       </section>
     </section>
+    </section>
   </main>
 </template>
 
 <style scoped>
-.more-page{max-width:1180px;min-height:calc(100vh - 58px);margin:0 auto;padding:28px 32px 40px;color:#17243a}
 .more-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
-.more-heading h1{margin:0;font-size:24px;letter-spacing:-.5px}
+.more-heading h1{margin:0;font-size:24px;line-height:1.35}
 .more-heading p{margin:5px 0 0;color:#63758b;font-size:13px}
 .more-tools{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:12px 0;border-top:1px solid #dce5f0;border-bottom:1px solid #dce5f0}
 .more-tools button,.more-tip-detail button{padding:7px 11px;border:1px solid #dce5f0;border-radius:7px;background:#fff;color:#30455d;font:inherit;font-size:12px;cursor:pointer}
-.more-tools button:hover,.more-tip-detail button:hover{border-color:#2ed6a1;color:#087c60}
+.more-tools button:hover,.more-tip-detail button:hover{border-color:var(--accent);color:var(--accent)}
 .more-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:23px 0 8px}
 .more-section-heading h2{margin:0;font-size:16px}
 .more-section-heading p{margin:0;color:#728195;font-size:12px}
-.more-sources{margin:0 0 12px;color:#728195;font-size:12px;line-height:1.6}.tip-group{margin-top:8px}.tip-group h3{margin:0 0 8px;color:#236854;font-size:14px}
+.more-sources{margin:0 0 12px;color:var(--muted);font-size:12px;line-height:1.6}.tip-group{margin-top:8px}.tip-group h3{margin:0 0 8px;color:var(--text);font-size:14px}
 .more-tip{border-top:1px solid #dce5f0}
 .more-tip:last-child{border-bottom:1px solid #dce5f0}
-.more-tip summary{display:flex;align-items:center;gap:18px;min-height:48px;cursor:pointer;list-style:none}
+.more-tip summary{display:grid;grid-template-columns:8px minmax(180px,.9fr) minmax(0,1.5fr) minmax(110px,.65fr);align-items:center;gap:14px;min-height:48px;padding:10px 0;cursor:pointer;list-style:none}
 .more-tip summary::-webkit-details-marker{display:none}
-.more-tip summary::before{width:8px;color:#159f78;font-size:16px;content:'›'}
+.more-tip summary::before{width:8px;color:var(--accent);font-size:16px;content:'›'}
 .more-tip[open] summary::before{content:'⌄'}
-.more-tip summary strong{flex:0 0 285px;font-size:13px;line-height:1.6}
-.more-tip summary span{color:#63758b;font-size:12px}.more-tip summary .tip-meta{margin-left:auto;color:#477865;font-size:11px;white-space:nowrap}
+.more-tip summary strong{min-width:0;font-size:13px;line-height:1.6}
+.more-tip summary span{min-width:0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.more-tip summary .tip-meta{color:var(--muted);font-size:12px;text-align:right;line-height:1.6}
 .more-tip-detail{padding:0 0 15px 26px}
 .more-tip-detail p{max-width:900px;margin:0 0 9px;color:#44566b;font-size:13px;line-height:1.65}
 .more-tip-detail p b{display:inline-block;min-width:56px;margin-right:8px;color:#30455d;font-size:12px}.more-tip-detail .tip-note{color:#617084}.tip-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.more-tip-detail .tip-discussion{margin-top:9px;padding:3px 0;border:0;background:transparent;color:#718298;font-size:11px;text-align:left}
-.more-page button:focus-visible,.more-tip summary:focus-visible{outline:2px solid #168d6c;outline-offset:2px}
-@media(max-width:700px){.more-page{padding:20px 14px}.more-section-heading{align-items:flex-start;flex-direction:column;gap:5px}.more-tip summary{align-items:flex-start;flex-direction:column;gap:4px;padding:12px 0}.more-tip summary::before{position:absolute}.more-tip summary strong,.more-tip summary span{margin-left:16px}.more-tip summary .tip-meta{margin-left:16px}.more-tip summary strong{flex-basis:auto}}
+.more-page button:focus-visible,.more-tip summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:700px){.more-section-heading{align-items:flex-start;flex-direction:column;gap:5px}.more-tip summary{grid-template-columns:8px minmax(0,1fr);align-items:start;gap:4px 8px;padding:12px 0}.more-tip summary strong,.more-tip summary span{grid-column:2}.more-tip summary .tip-meta{text-align:left}}
 </style>

@@ -26,7 +26,7 @@ async function run() {
       const groups = [
         { key: 'safe', items: ['a', 'b'].map((id, i) => ({ id, name: id + '.tmp', path: 'C:\\Cache\\' + id + '.tmp',
           risk: 'safe', ruleId: 'browser.cache', ruleLabel: '浏览器网页缓存', bytes: (i + 1) * 10, plainSummary: '网页临时缓存。' })) },
-        { key: 'caution', items: [{ id: 'c', name: 'shader.bin', path: 'C:\\Graphics\\shader.bin', risk: 'caution',
+        { key: 'caution', items: [{ id: 'c', name: '着色器缓存_' + '6be4b32a815743d70875948c10b275fe_'.repeat(5) + '0_0.4.bin', path: 'C:\\Graphics\\' + '6be4b32a815743d70875948c10b275fe_'.repeat(5) + '0_0.4.bin', risk: 'caution',
           ruleId: 'shader.cache', ruleLabel: '显卡着色器缓存', bytes: 40, plainSummary: '清理后可能重新编译着色器。' }] },
         { key: 'forbidden', items: [{ id: 'system', name: 'do-not-delete.sys', path: 'C:\\Windows\\System32\\do-not-delete.sys', risk: 'forbidden', bytes: 100 }] }
       ]
@@ -34,6 +34,7 @@ async function run() {
       window.cleanupFixture = { groups, calls: [], done: [], mode: 'normal' }
       window.trashVoidAPI = {
         onCleanupProgress: callback => { progress = callback; return () => {} },
+        addCleanupExclusion: async () => [], listCleanupExclusions: async () => [],
         showItemInFolder: async () => {}, aiSettings: async () => ({ enabled: false }),
         cleanup: async (token, ids, allowCaution) => {
           window.cleanupFixture.calls.push({ token, ids, allowCaution })
@@ -68,6 +69,25 @@ async function run() {
     const cautionGroup = selection.locator('.choice-group').filter({ has: page.getByRole('heading', { name: '需确认项目', exact: true }) })
     const caution = cautionGroup.getByRole('checkbox', { name: '选择本组', exact: true })
     assert.equal(await caution.isChecked(), false)
+    await cautionGroup.locator('summary').click()
+    for (const width of [1180, 800, 390]) {
+      await page.setViewportSize({ width, height: 850 })
+      const layout = await cautionGroup.locator('.choice-file').evaluate(row => {
+        const title = row.querySelector('strong')
+        const filename = title.getBoundingClientRect()
+        const pathname = row.querySelector('small').getBoundingClientRect()
+        const bounds = row.getBoundingClientRect()
+        return { name: title.textContent, lineHeight: parseFloat(getComputedStyle(title).lineHeight),
+          nameBottom: filename.bottom, pathTop: pathname.top,
+          overflow: row.scrollWidth - row.clientWidth, rowRight: bounds.right, windowWidth: innerWidth }
+      })
+      assert.match(layout.name, /^着色器缓存_.*0_0\.4\.bin$/)
+      assert.ok(layout.lineHeight >= 16, 'long filenames need a readable line height')
+      assert.ok(layout.nameBottom <= layout.pathTop + 1, 'filename and path must not overlap')
+      assert.ok(layout.overflow <= 2 && layout.rowRight <= layout.windowWidth, 'file rows must fit the dialog')
+      await page.screenshot({ path: path.join(output, 'cleanup-adjust-long-name-' + width + '.png'), fullPage: false })
+    }
+    await page.setViewportSize({ width: 1180, height: 850 })
     await cautionGroup.getByText('选择本组', { exact: true }).click()
     await selection.getByRole('button', { name: '完成调整', exact: true }).click()
     assert.match(await page.locator('.cleanup-summary').innerText(), /本次 3 个文件，共 70 B/)
@@ -105,7 +125,7 @@ async function run() {
     assert.equal(await page.locator('.cleanup-plan-bucket').count(), 0)
     assert.equal(await page.getByRole('button', { name: '确认清理', exact: true }).isDisabled(), true)
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ checks: ['only selected files', 'safe defaults', 'keep and adjust', 'caution confirmation', 'changed-token guard', 'expired-token guard', 'exact submitted IDs', 'rule failure', 'responsive layout'], output }))
+    console.log(JSON.stringify({ checks: ['only selected files', 'safe defaults', 'keep and adjust', 'caution confirmation', 'changed-token guard', 'expired-token guard', 'exact submitted IDs', 'rule failure', 'responsive layout', 'long filenames and paths do not overlap'], output }))
   } finally { await browser.close(); await server.close() }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })

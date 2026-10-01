@@ -380,10 +380,11 @@ watch(() => props.drive, () => {
 
 <template>
   <main class="dashboard-page">
+    <header class="dashboard-heading"><div><h1>日常清理</h1><p>清理缓存，也可以先弄清不认识的文件。</p></div><span>{{ drive }} 本地磁盘</span></header>
     <section class="dashboard-content">
       <article class="clean-stage" :aria-busy="busy">
         <div class="mascot-stage">
-          <TrashVoidMascot :size="220" :state="mascotState" :swallow-count="swallowedCount" :variant="mascotVariant" />
+          <TrashVoidMascot :size="160" :state="mascotState" :swallow-count="swallowedCount" :variant="mascotVariant" />
           <div v-if="scanning" class="scan-ring" :style="{ '--scan-progress': `${progress * 3.6}deg` }"></div>
           <button class="mascot-swap" type="button" :disabled="busy" @click="toggleMascot">
             {{ mascotVariant === 'frog' ? '换回原小人' : '换成青蛙' }}
@@ -391,7 +392,7 @@ watch(() => props.drive, () => {
         </div>
 
         <div class="clean-copy" aria-live="polite">
-          <h1 :title="heroTitle">{{ heroTitle }}</h1>
+          <h2 :title="heroTitle">{{ heroTitle }}</h2>
           <p>{{ heroDescription }}</p>
         </div>
 
@@ -438,62 +439,63 @@ watch(() => props.drive, () => {
 <style scoped>
 .dashboard-page {
   min-height: 100vh;
-  padding: 0 32px 24px;
-  color: #17243a;
-  background: #f3f7fc;
+  padding: 28px var(--page-gutter);
+  color: var(--text);
+  background: var(--bg);
+  container-type: inline-size;
 }
+.dashboard-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}.dashboard-heading h1{margin:0;font-size:22px;font-weight:650;line-height:1.5}.dashboard-heading p{margin:4px 0 0;color:var(--muted);font-size:12px}.dashboard-heading>span{padding:5px 10px;border:1px solid var(--line);border-radius:4px;font-size:11px;color:var(--muted);white-space:nowrap}
 
 .dashboard-content {
   display: grid;
-  grid-template-columns: minmax(310px, 0.8fr) minmax(440px, 1.2fr);
-  gap: 20px;
-  max-width: 1180px;
-  min-height: 520px;
-  margin: 8px auto 18px;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: 28px;
+  align-items: start;
+  margin: 0 auto 18px;
 }
 
 .clean-stage {
   position: relative;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
   overflow: hidden;
-  padding: 20px 38px 24px;
-  border: 1px solid #d9e7f3;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.92);
+  padding: 10px 0 20px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
-  text-align: center;
+  text-align: left;
 }
 
 .mascot-stage {
   position: relative;
   display: grid;
   place-items: center;
-  width: 260px;
+  width: 176px;
   max-width: 100%;
-  height: 250px;
-  margin-top: -8px;
+  height: 184px;
+  margin-top: 0;
 }
 
 .mascot-swap {
   position: absolute;
   right: 0;
-  bottom: -4px;
+  bottom: 0;
   padding: 5px 9px;
-  border: 1px solid #cbe1ec;
-  border-radius: 999px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
   background: rgba(255, 255, 255, 0.9);
-  color: #287b86;
+  color: var(--muted);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
 }
 
 .mascot-swap:hover:not(:disabled) {
-  border-color: #58cbb9;
-  color: #126d69;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .mascot-swap:disabled {
@@ -505,7 +507,7 @@ watch(() => props.drive, () => {
   position: absolute;
   inset: 25px 30px;
   border-radius: 50%;
-  background: conic-gradient(#2ed6a1 var(--scan-progress), #e7eef6 0);
+  background: conic-gradient(var(--accent) var(--scan-progress), var(--panel-2) 0);
   mask: radial-gradient(circle, transparent 69%, #000 70%);
   opacity: 0.9;
 }
@@ -513,23 +515,22 @@ watch(() => props.drive, () => {
 .clean-copy {
   display: flex;
   width: 100%;
-  height: 96px;
+  margin-top: 12px;
   min-width: 0;
-  flex: 0 0 96px;
+  flex: 0 0 auto;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
 }
 
-.clean-copy h1 {
+.clean-copy h2 {
   width: 100%;
-  margin: 3px 0 8px;
+  margin: 0 0 8px;
   overflow: hidden;
-  color: #17243a;
-  font-size: clamp(22px, 2.1vw, 28px);
-  line-height: 1.16;
-  letter-spacing: -1px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.5;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
 
 .clean-copy p {
@@ -537,8 +538,8 @@ watch(() => props.drive, () => {
   max-width: 520px;
   margin: 0;
   overflow: hidden;
-  color: #708196;
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 12px;
   line-height: 1.65;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -557,28 +558,28 @@ watch(() => props.drive, () => {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #2ed6a1, #39bfe8);
+  background: var(--accent);
   transition: width 0.2s ease;
 }
 
 .primary-clean {
-  min-width: 250px;
-  min-height: 52px;
+  min-width: 180px;
+  min-height: 36px;
   margin-top: 16px;
   padding: 0 28px;
   border: 0;
-  border-radius: 13px;
-  background: #2ed6a1;
-  color: #0b3b35;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #fff;
   font: inherit;
-  font-size: 16px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
   box-shadow: none;
 }
 
 .primary-clean:hover:not(:disabled) {
-  background: #26c796;
+  background: var(--accent-hover);
 }
 
 .primary-clean:disabled {
@@ -623,8 +624,8 @@ watch(() => props.drive, () => {
 .hero-note { color: #a97620; }
 
 .home-workbench{display:flex;min-width:0}
-.home-workbench :deep(.file-inspector){flex:1;display:flex;flex-direction:column;justify-content:center}
-.cleanup-preview{width:100%;text-align:left;margin-top:18px}.preview-title{font-size:12px;font-weight:700;color:#63758b}.cleanup-preview>div{padding:11px 0;border-top:1px solid #e4edf4}.cleanup-preview strong{display:flex;justify-content:space-between;gap:10px;font-size:12px}.cleanup-preview span{white-space:nowrap;color:#28705b}.cleanup-preview p:not(.preview-title){font-size:11px;line-height:1.6;margin:5px 0;color:#63758b}
+.home-workbench :deep(.file-inspector){flex:1;display:flex;flex-direction:column;justify-content:flex-start}
+.cleanup-preview{width:100%;text-align:left;margin-top:18px}.preview-title{font-size:12px;font-weight:600;color:var(--muted)}.cleanup-preview>div{padding:11px 0;border-top:1px solid var(--line)}.cleanup-preview strong{display:flex;justify-content:space-between;gap:10px;font-size:12px}.cleanup-preview span{white-space:nowrap;color:var(--text)}.cleanup-preview p:not(.preview-title){font-size:11px;line-height:1.6;margin:5px 0;color:var(--muted)}
 
 button:focus-visible,
 select:focus-visible {
@@ -632,41 +633,21 @@ select:focus-visible {
   outline-offset: 2px;
 }
 
-@media (max-width: 980px) {
-  .dashboard-page { padding-inline: 16px; }
-
+@container (max-width: 760px) {
   .dashboard-content {
-    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-    gap: 12px;
+    gap: 16px;
   }
 
   .clean-stage {
-    padding-inline: 16px;
+    padding-inline: 0;
   }
 
-  .primary-clean { width: min(250px, 100%); min-width: 0; }
+  .primary-clean { width: min(180px, 100%); min-width: 0; }
   .home-workbench :deep(.file-inspector) { padding: 18px; }
 
 }
 
-@media (max-width: 650px) {
-  .dashboard-page {
-    padding: 0 16px 20px;
-  }
-
-  .dashboard-content {
-    min-width: 700px;
-  }
-
-  .clean-stage {
-    padding-inline: 18px;
-  }
-
-  .mascot-stage {
-    width: 220px;
-  }
-
-}
+@container (max-width:560px){.dashboard-content{grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:12px}.clean-copy h2{font-size:18px}.mascot-stage{width:160px}.home-workbench :deep(.file-inspector){padding:14px}.dashboard-heading>span{padding:4px 6px}.primary-clean{padding-inline:10px}}
 
 @media (prefers-reduced-motion: reduce) {
   .compact-progress span {

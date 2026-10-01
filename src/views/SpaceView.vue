@@ -144,7 +144,8 @@ async function trashAdvice(item) {
 }
 </script>
 <template>
-  <main class="space-page">
+  <main class="space-page workspace-page">
+    <section class="workspace-panel">
     <header><h1>{{ drive }} 空间去哪了？</h1><p>查看占用，再决定保留、清理或卸载。</p></header>
     <section class="capacity-panel" aria-label="完整磁盘容量统计">
       <div class="capacity-heading">
@@ -218,16 +219,20 @@ async function trashAdvice(item) {
       <el-button v-if="capacityTotal > limit" :disabled="busy" @click="loadMoreCapacity">显示更多</el-button>
     </template>
     <div v-else-if="!busy" class="space-empty"><h2>还没有容量统计</h2><p>点击“开始完整统计”查看本盘目录占用。</p></div>
+    </section>
   </main>
 </template>
 <style scoped>
 .capacity-panel{padding:12px 14px;margin:12px 0;border:1px solid #cfe1ef;border-radius:10px;background:#fff}.capacity-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 16px}.capacity-copy{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}.capacity-copy strong{font-size:14px;white-space:nowrap}.capacity-copy p{margin:0;font-size:12px}.capacity-actions{display:flex;flex-wrap:wrap;gap:6px;margin:0}.capacity-actions :deep(.el-button+.el-button){margin-left:0}.capacity-panel>div[role="status"]{margin-top:10px}.capacity-panel>div[role="status"] p{font-size:12px;margin:6px 0}.capacity-totals{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:10px 0;padding-top:10px;border-top:1px solid #e1eaf2}.capacity-totals>div{display:flex;flex-direction:column;gap:3px}.capacity-totals strong{font-size:20px}.capacity-totals small{color:#63758b;font-size:12px}.capacity-panel>p{margin:6px 0;font-size:12px}.capacity-issue{overflow-wrap:anywhere;font-size:12px}.capacity-panel summary{font-size:12px;color:#3974a1;cursor:pointer}@media(max-width:700px){.capacity-totals{grid-template-columns:1fr;gap:8px}.capacity-totals>div{flex-direction:row;align-items:baseline;justify-content:space-between}}
-.space-page{max-width:1480px;margin:auto;padding:16px 24px;color:#17243a}header{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px}h1{font-size:24px;margin:0}header p{font-size:12px;margin:0}p{color:#63758b;line-height:1.7;font-size:14px}.space-note{font-size:12px}.space-description{min-width:0}.space-actions{display:flex;gap:5px}.space-empty{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;padding:12px 2px}.space-empty h2{font-size:15px;margin:0}.space-empty p{font-size:12px;margin:0}
+header{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px}h1{font-size:24px;line-height:1.35;margin:0}header p{font-size:13px;margin:0}p{color:#63758b;line-height:1.7;font-size:13px}.space-note{font-size:12px}.space-description{min-width:0}.space-actions{display:flex;gap:5px}.space-empty{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;padding:12px 2px}.space-empty h2{font-size:15px;margin:0}.space-empty p{font-size:12px;margin:0}
 .advice-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:18px 20px;margin-bottom:14px;border:1px solid #cfe1ef;border-radius:14px;background:#fff}.advice-intro h2{margin:0 0 5px}.advice-intro p{margin:0}.advice-partial{color:#a45d14}.advice-group{margin:14px 0 24px;padding:0 12px 12px;border:1px solid #dce6ef;border-left-width:5px;border-radius:14px;background:#fff}.advice-priority{border-left-color:#28ba91}.advice-confirm{border-left-color:#d39a31}.advice-forbidden{border-left-color:#c75b68}.advice-heading{width:100%;display:flex;align-items:center;gap:10px;padding:11px 10px;border:0;border-bottom:1px solid #cfeee2;border-radius:8px;background:#e9faf4;color:#177d69;text-align:left;font:inherit;cursor:pointer}.advice-heading:hover{background:#d9f5eb}.advice-heading:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}.advice-chevron{width:16px;font-size:20px;line-height:1}.advice-heading-main{display:flex;align-items:baseline;gap:10px;min-width:0;flex:1}.advice-heading-main strong{font-size:15px;white-space:nowrap}.advice-heading-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#4c8d7e}.advice-heading>b{white-space:nowrap;font-size:12px;color:#287064}.advice-impact{color:#8a672c!important}.advice-blocked{padding:5px 9px;border-radius:7px;background:#f7e7e9;color:#a73949;font-size:12px;font-weight:700}.advice-row .space-actions{min-width:205px;justify-content:flex-end;flex-wrap:wrap}
-@media(max-width:700px){.space-page{padding:16px}header{align-items:flex-start}}
+@media(max-width:700px){header{align-items:flex-start}}
 .advice-list{--data-columns:minmax(260px,1.8fr) 110px minmax(185px,1fr) 150px;--data-min-width:800px;margin-top:10px}
 .directory-list{--data-columns:minmax(320px,1fr) 140px 135px 164px;--data-min-width:840px}
 .space-row.data-row{display:grid;align-items:start;gap:16px;padding:16px;border-top:1px solid var(--line);border-bottom:0}
 .space-actions.data-actions{justify-content:flex-start;flex-wrap:wrap;gap:8px 6px}
 .space-actions.data-actions :deep(.el-button+.el-button){margin-left:0}
+</style>
+<style scoped>
+.capacity-panel{border-color:var(--line);border-radius:6px}.advice-intro,.advice-group{border-color:var(--line);border-radius:6px}.advice-heading{background:var(--accent-soft);color:var(--text);border-color:var(--line)}.advice-heading:hover{background:#e3eaf8}.advice-heading-main small,.advice-heading>b{color:var(--muted)}
 </style>

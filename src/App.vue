@@ -134,7 +134,7 @@ function navigatePrimary(section) {
 
 function openCleanSection(section) {
   cleanSection.value = section
-  if (section === 'daily') { view.value = 'dashboard'; return }
+  if (section === 'daily') { goHome(); return }
   if (section === 'space') { view.value = 'space'; return }
   selectedFeature.value = section
   view.value = 'advanced'
@@ -227,7 +227,7 @@ function goHome() {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'has-workspace-nav': view !== 'cleanup' && view !== 'result' }">
     <WorkspaceNav
       v-if="view !== 'cleanup' && view !== 'result'"
       :active="primaryNavigation"

@@ -7,7 +7,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.c
 
 async function run() {
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-uninstall-ui-'))
-  const server = await createServer({ server: { host: '127.0.0.1', port: 5194, strictPort: true } })
+  const server = await createServer({ cacheDir:path.join(output,'vite-cache'), server: { host: '127.0.0.1', port: 5194, strictPort: true } })
   await server.listen()
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
@@ -63,8 +63,8 @@ async function run() {
     await row.waitFor()
     assert.equal(await page.getByRole('button', { name: '更多', exact: true }).count(), 1) // Only the main navigation remains.
     assert.equal(await page.getByText('辅助迁移', { exact: true }).count(), 0)
-    const bounds = await row.evaluate(el => ({ sizeRight: el.querySelector('.application-size').getBoundingClientRect().right, versionLeft: el.querySelector('.application-version').getBoundingClientRect().left }))
-    assert.ok(bounds.sizeRight <= bounds.versionLeft)
+    const bounds = await row.evaluate(el => ({ titleRight: el.querySelector('.application-ident').getBoundingClientRect().right, sizeLeft: el.querySelector('.application-size').getBoundingClientRect().left }))
+    assert.ok(bounds.titleRight <= bounds.sizeLeft)
     await page.screenshot({ path: path.join(output, 'applications.png') })
     await row.getByRole('button', { name: '卸载', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: /卸载/ })
@@ -119,7 +119,7 @@ async function run() {
     await dialog.getByRole('button', { name: '开始卸载' }).waitFor()
     assert.equal(await page.evaluate(() => window.uninstallFixture.prepared.at(-1).source), 'search')
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
-    await page.locator('.workspace-nav-links').getByRole('button', { name: '清理', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.getByRole('button', { name: '空间', exact: true }).click()
     await page.getByRole('button', { name: '开始完整统计' }).click()
     await page.getByRole('button', { name: '清除建议', exact: true }).click()

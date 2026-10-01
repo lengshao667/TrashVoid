@@ -125,7 +125,7 @@ watch(() => props.initialPath, value => {
 
 <template>
   <section class="file-inspector" data-guide="inspect" aria-labelledby="inspector-title" @dragover.prevent @drop.prevent="!disabled && drop($event)">
-    <div class="inspector-heading"><span class="explain-symbol" aria-hidden="true">?</span><div>
+    <div class="inspector-heading"><div>
       <h2 id="inspector-title">这个文件是什么？</h2>
       <p>拖入文件、选择文件夹或粘贴路径，马上了解用途和处理影响。</p>
     </div></div>
@@ -168,14 +168,14 @@ watch(() => props.initialPath, value => {
 </template>
 
 <style scoped>
-.file-inspector{padding:25px;border:1px solid #cce3f1;border-radius:20px;background:#fff;text-align:left;color:#17243a;min-width:0}
-.inspector-heading{display:flex;align-items:flex-start;gap:12px}.explain-symbol{display:grid;place-items:center;background:#e8f8fc;color:#1685a1;border-radius:12px;width:40px;height:40px;flex-shrink:0;font-size:25px;font-weight:700}
-h2{margin:0 0 6px;font-size:22px}p{font-size:13px;line-height:1.65;margin:6px 0;color:#63758b}
+.file-inspector{padding:23px;border:1px solid #eceff3;border-radius:7px;background:#fff;text-align:left;color:var(--text);min-width:0}
+.inspector-heading{display:flex;align-items:flex-start;gap:12px}
+h2{margin:0 0 6px;font-size:18px;font-weight:600}p{font-size:12px;line-height:1.8;margin:6px 0;color:var(--muted)}
 form{display:flex;gap:8px;margin-top:18px}input{min-width:0;flex:1;border:1px solid #d4e1ee;border-radius:9px;padding:11px;font:inherit;font-size:13px}
-button{border:1px solid #d4e1ee;background:#fff;color:#285575;border-radius:8px;padding:8px 12px;cursor:pointer;font:inherit;font-size:12px}form button{background:#176e9e;border-color:#176e9e;color:#fff;font-weight:700}
+button{border:1px solid var(--line);background:#fff;color:var(--text);border-radius:4px;padding:8px 12px;cursor:pointer;font:inherit;font-size:12px}form button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 button:disabled{opacity:.55;cursor:default}.inspector-picker,.inspector-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}.inspector-picker span,small{font-size:11px;color:#6f8196}
 .inspector-hint{margin-top:18px}.inspector-result{margin-top:18px;padding-top:16px;border-top:1px solid #e6edf5}.inspector-item-title{display:flex;gap:12px;justify-content:space-between;align-items:baseline}.inspector-item-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.inspector-item-title span{white-space:nowrap;font-size:12px;color:#63758b}.inspector-purpose{font-size:15px;color:#17243a}.inspector-result b{color:#8b6519}.inspector-error{color:#b93349}.inspector-path{overflow-wrap:anywhere}details{margin-top:12px}summary{font-size:12px;color:#28668e;cursor:pointer}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}
 @media(max-width:650px){.file-inspector{padding:18px}form{flex-wrap:wrap}}
 .inspector-purpose{line-height:1.7;margin:12px 0 8px;overflow-wrap:anywhere}.inspector-advice{margin:0 0 12px}.inspector-path{font-size:11px;white-space:normal;overflow:visible;text-overflow:clip;color:#7b8b9c}.inspector-size-note{display:block;margin-top:4px;color:#6f8196}.folder-size-controls{margin-top:8px}.folder-size-controls button{padding:6px 10px}.folder-size-progress,.folder-size-status{margin:4px 0 8px;color:#63758b;font-size:12px;overflow-wrap:anywhere}
-.inspector-item-title strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}.inspector-item-title .inspector-size-badge{flex:0 0 auto;background:#eef8f7;border-radius:6px;padding:3px 7px;color:#245f55;font-weight:700}
+.inspector-item-title strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}.inspector-item-title .inspector-size-badge{flex:0 0 auto;background:var(--accent-soft);border-radius:5px;padding:3px 7px;color:var(--accent);font-weight:600}
 </style>

@@ -37,7 +37,7 @@ async function run() {
     await page.locator('.search-result').getByRole('button', { name: '卸载', exact: true }).click()
     await dialog.getByRole('button', { name: '开始卸载', exact: true }).waitFor()
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
-    await page.getByRole('button', { name: '清理', exact: true }).click()
+    await page.getByRole('button', { name: '日常清理', exact: true }).click()
     await page.getByRole('button', { name: '空间', exact: true }).click()
     await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
     await page.getByRole('button', { name: '清除建议', exact: true }).click()

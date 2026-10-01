@@ -660,10 +660,12 @@ async function exportReport(format) {
 </script>
 
 <template>
-  <main class="page advanced-page" :class="{ 'readable-workspace': ['apps', 'duplicates', 'large'].includes(active) }">
-    <section class="advanced-body">
-      <h1 v-if="activeGroupKey !== 'apps'">{{ pageTitle }}</h1>
-      <p v-if="activeGroupKey !== 'apps'" class="muted">{{ pageDescription }}</p>
+  <main class="advanced-page workspace-page">
+    <section class="advanced-body workspace-panel">
+      <header v-if="activeGroupKey !== 'apps'" class="advanced-heading">
+        <div><h1>{{ pageTitle }}</h1><p class="muted">{{ pageDescription }}</p></div>
+        <el-button v-if="active === 'duplicates' || active === 'large'" size="small" :disabled="!!deletingDuplicate || !!deletingLarge" :loading="loading" @click="loadAnalysis(active === 'large')">{{ active === 'duplicates' ? '重新查找' : '重新扫描' }}</el-button>
+      </header>
       <el-button v-if="activeGroupKey === 'schedule'" @click="$emit('replay-guide')">重新观看新手指引</el-button>
 
       <div v-if="showFeatureGrid" class="feature-grid">
@@ -680,7 +682,7 @@ async function exportReport(format) {
         </button>
       </div>
 
-      <div class="advanced-panel panel">
+      <div class="advanced-panel">
         <el-alert
           v-if="analysisError"
           type="error"
@@ -691,7 +693,6 @@ async function exportReport(format) {
         />
 
         <template v-else-if="active === 'duplicates'">
-          <div class="large-title-row"><div class="panel-title">重复文件</div><el-button size="small" :disabled="!!deletingDuplicate" :loading="loading" @click="loadAnalysis()">重新查找</el-button></div>
           <p v-if="!loading && duplicateAnalysis.sourceNote" class="panel-note">{{ duplicateAnalysis.sourceNote }}</p>
           <el-skeleton v-if="loading" :rows="3" animated />
           <div v-else-if="duplicates.length === 0" class="muted">当前检查范围内没有找到重复文件。{{ duplicateAnalysis.partial ? '本次为部分结果，不能据此认定其他位置没有副本。' : '' }}</div>
@@ -757,7 +758,6 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'large'">
-          <div class="large-title-row"><div class="panel-title">全局大文件</div><el-button size="small" :disabled="!!deletingLarge" :loading="loading" @click="loadAnalysis(true)">重新扫描</el-button></div>
           <p v-if="!loading && largeAnalysis.sourceNote" class="panel-note">{{ largeAnalysis.sourceNote }}<span v-if="largeAnalysis.scannedAt"> 统计于 {{ new Date(largeAnalysis.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。</span></p>
           <el-skeleton v-if="loading" :rows="3" animated />
           <div v-else-if="largeFiles.length === 0" class="muted">没有找到可显示的大文件。</div>
@@ -902,7 +902,7 @@ async function exportReport(format) {
               <span>累计释放 <strong>{{ formatBytes(scheduleHistory.totalBytes) }}</strong></span>
             </div>
             <p v-if="scheduleHistory.historyComplete === false" class="muted">累计从旧版仍保留的记录开始，更早已丢弃的明细无法恢复。</p>
-            <el-empty v-if="!scheduleHistoryError && !scheduleHistory.runs.length" description="还没有定期清理记录" />
+            <el-empty v-if="!scheduleHistoryError && !scheduleHistory.runs.length" :image-size="80" description="还没有定期清理记录" />
             <div v-if="!scheduleHistoryError && scheduleHistory.runs.length" class="schedule-journal-list">
               <div v-for="run in scheduleHistory.runs.slice(0, 8)" :key="`${run.completedAt}-${run.drive}`" class="schedule-journal-row">
                 <span>{{ new Date(run.completedAt).toLocaleString('zh-CN', { hour12: false }) }}</span>
@@ -1015,37 +1015,35 @@ async function exportReport(format) {
 .advanced-body {
   position: relative;
   z-index: 1;
-  flex: 1;
-  max-width: 1080px;
   width: 100%;
-  margin: 0 auto;
 }
-.readable-workspace .advanced-body { max-width: 1480px; }
-.readable-workspace .advanced-panel { box-shadow: none; padding: 18px; }
 
 .advanced-body h1 {
-  margin: 10px 0 8px;
-  font-size: 32px;
+  margin: 0 0 5px;
+  font-size: 24px;
+  line-height: 1.35;
 }
 
 .advanced-body > p {
   margin: 0;
+  font-size: 13px;
 }
+.advanced-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.advanced-heading>div{min-width:0}.advanced-heading p{margin:4px 0 0;font-size:12px;line-height:1.6}.advanced-heading>.el-button{flex:0 0 auto;margin-top:2px}
 
 .feature-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 24px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .feature-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
-  padding: 16px;
-  min-height: 118px;
+  gap: 6px;
+  padding: 12px;
+  min-height: 94px;
   background: #ffffff;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1055,8 +1053,8 @@ async function exportReport(format) {
 }
 
 .feature-card.active {
-  border-color: #74d6e6;
-  box-shadow: 0 10px 28px rgba(55, 125, 160, 0.1);
+  border-color: #d4def2;
+  background: var(--accent-soft);
 }
 
 .feature-card strong {
@@ -1071,9 +1069,9 @@ async function exportReport(format) {
 
 .advanced-panel {
   margin-top: 16px;
-  padding: 20px;
-  box-shadow: 0 16px 36px rgba(45, 75, 109, 0.07);
+  min-width: 0;
 }
+.advanced-panel:first-child { margin-top: 0; }
 
 .panel-title {
   margin-bottom: 10px;
@@ -1091,10 +1089,10 @@ async function exportReport(format) {
 
 .ai-setup-guide {
   padding: 16px 18px;
-  border: 1px solid #ccece4;
+  border: 1px solid var(--line);
   border-left: 4px solid var(--green);
   border-radius: 8px;
-  background: #f7fcfa;
+  background: var(--accent-soft);
 }
 
 .ai-guide-steps {
@@ -1251,11 +1249,11 @@ async function exportReport(format) {
 }
 
 .item-path {
-  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.6;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .advanced-summary {
@@ -1300,7 +1298,6 @@ async function exportReport(format) {
 .duplicate-copy.data-row{display:grid;align-items:start;gap:16px;padding:16px}
 .duplicate-copies :deep(.el-radio){margin-right:0}
 .large-file-list{--data-columns:minmax(340px,1fr) 75px 120px 214px;--data-min-width:820px}
-.large-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.large-title-row .panel-title{margin-bottom:0}
 .leftover-list{--data-columns:minmax(230px,1.5fr) 110px minmax(220px,1.5fr) 215px;--data-min-width:830px}
 
 .report-progress {
