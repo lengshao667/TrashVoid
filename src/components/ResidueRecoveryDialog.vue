@@ -1,11 +1,12 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
+import FileActionMenu from './FileActionMenu.vue'
 const emit = defineEmits(['changed'])
 const api = window.trashVoidAPI
 const visible = ref(false), loading = ref(false), restoring = ref(''), records = ref([]), warnings = ref([]), error = ref(''), result = ref(null), selectedId = ref('')
 let request = 0
-const statusText = { restored: '已恢复', partial: '文件已恢复，回收站索引未完全更新', 'already-present': '原登记已存在，未覆盖', conflict: '原位置已有内容，已跳过', missing: '回收站中未找到备份', changed: '备份内容已变化，已跳过', 'unsafe-path': '原目录或路径已变化，已跳过', error: '未能恢复，请保留记录后重试' }
+const statusText = { restored: '已恢复', partial: '文件已恢复，回收站列表还未更新完', 'already-present': '原设置记录已存在，未覆盖', conflict: '原位置已有内容，已跳过', missing: '回收站中未找到备份', changed: '备份内容已变化，已跳过', 'unsafe-path': '原目录或路径已变化，已跳过', error: '未能恢复，请保留记录后重试' }
 function message(e) { return String(e.message || '恢复记录暂时无法读取。').replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }
 async function load() {
   const current = ++request
@@ -17,7 +18,7 @@ async function load() {
 function open(event) { if (restoring.value) { visible.value = true; return }; visible.value = true; selectedId.value = event.detail?.id || ''; result.value = null; load() }
 async function restore(item) {
   if (restoring.value) return
-  try { await ElMessageBox.confirm('只还原这次残留处理，不会重新安装应用。文件需仍在回收站；已有文件和登记内容会跳过。', '恢复 ' + item.name, { confirmButtonText: '开始恢复', cancelButtonText: '取消', type: 'warning' }) } catch { return }
+  try { await ElMessageBox.confirm('只还原这次残留处理，不会重新安装应用。文件需仍在回收站；已有文件和设置记录会跳过，不会覆盖。', '恢复 ' + item.name, { confirmButtonText: '开始恢复', cancelButtonText: '取消', type: 'warning' }) } catch { return }
   restoring.value = item.id; error.value = ''; result.value = null
   try {
     result.value = await api.restoreUninstallResidue(item.id)
@@ -32,14 +33,14 @@ onBeforeUnmount(() => { request++; window.removeEventListener('trashvoid-open-re
 
 <template>
   <el-dialog v-model="visible" title="清理恢复记录" width="min(820px, 96vw)" :close-on-click-modal="false" :close-on-press-escape="!restoring" :show-close="!restoring">
-    <p class="recovery-note">文件备份位于系统回收站，登记备份已在本机加密保存。这里只还原 TV 清理的残留。</p>
+    <p class="recovery-note">文件备份位于系统回收站，软件设置的备份已加密保存在这台电脑上。这里只还原 TV 清理的残留。</p>
     <el-skeleton v-if="loading" :rows="3" animated />
     <div v-else class="recovery-table data-table">
-      <div class="data-head"><span>应用 / 时间</span><span>文件</span><span>登记项</span><span>待核对或恢复</span><span>操作</span></div>
+      <div class="data-head"><span>应用 / 时间</span><span>文件</span><span>设置记录</span><span>待确认或恢复</span><span>操作</span></div>
       <div v-for="item in records" :key="item.id" class="data-row" :class="{ selected: item.id === selectedId }">
         <div class="data-cell"><strong class="data-title">{{ item.name }}</strong><span class="data-subtitle">{{ new Date(item.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</span></div>
         <span>{{ item.files }}</span><span>{{ item.registry }}</span><span>{{ item.pending }} 项{{ item.incomplete ? '（未完成记录）' : '' }}</span>
-        <div class="data-actions"><el-button size="small" :disabled="!item.pending || !!restoring" :loading="restoring === item.id" @click="restore(item)">{{ item.pending ? '恢复' : '已恢复' }}</el-button></div>
+        <div class="data-actions"><FileActionMenu :context="item.name"><el-button size="small" :disabled="!item.pending || !!restoring" :loading="restoring === item.id" @click="restore(item)">{{ item.pending ? '恢复' : '已恢复' }}</el-button></FileActionMenu></div>
       </div>
       <p v-if="!records.length" class="data-empty">还没有残留清理恢复记录。</p>
     </div>

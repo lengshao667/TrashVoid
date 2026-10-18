@@ -4,7 +4,7 @@ const path = require('node:path')
 const REVIEW_KINDS = new Set([
   'account-data', 'archive', 'backup-file', 'chat-data', 'cloud-data', 'database',
   'design-project', 'development-dependency', 'disk-image', 'document', 'executable',
-  'game-save', 'installer', 'mail-data', 'personal-data', 'program-resource',
+  'game-save', 'installer', 'mail-data', 'media-file', 'partial-download', 'personal-data', 'program-resource',
   'security-data', 'software-config', 'software-plugin', 'unknown', 'virtual-disk', 'development-data'
 ])
 
@@ -38,7 +38,8 @@ async function reviewCleanupCandidates(items, { lstat = fsp.lstat, maxItems = 20
   for (let index = 0; index < rows.length; index += 1) {
     const item = rows[index]
     if (!item?.id) continue
-    if (String(item.risk || '').toLowerCase() !== 'safe') {
+    // Confirmation permits an audited caution rule, not bypassing file-use checks.
+    if (!['safe', 'caution'].includes(String(item.risk || '').toLowerCase())) {
       allowedIds.push(item.id)
       continue
     }

@@ -6,6 +6,8 @@ const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { describeSoftwarePurpose } = require('./software-purpose')
+const { safeMetadataPath } = require('./identity-metadata')
+const { assertLocalStoragePath } = require('./file-storage-state')
 
 const execFileAsync = promisify(execFile)
 const MAX_PORTABLE_EXECUTABLES = 300
@@ -45,11 +47,17 @@ function softwareDirectoryForShortcut(targetPath) {
 }
 
 async function measureSoftwareDirectory(root, { deadline = Infinity, signal } = {}) {
+  const shared = require('./unified-runtime').unifiedRuntime()
+  if (shared && shared.roots().some(scope => require('./unified-index-store').inside(root, scope))) {
+    if (signal?.aborted) throw Error('扫描已停止。')
+    return shared.read(shared.rootFor(root), reader => reader.measure(root))
+  }
   const stack = [root]
   let bytes = 0
   let fileCount = 0
   let unreadableCount = 0
   let truncated = false
+  await assertLocalStoragePath(root)
 
   if ((await fsp.lstat(root)).isSymbolicLink()) throw new Error('不统计链接目录')
 
@@ -58,6 +66,7 @@ async function measureSoftwareDirectory(root, { deadline = Infinity, signal } = 
     const directory = stack.pop()
     let entries
     try {
+      await assertLocalStoragePath(directory)
       entries = await fsp.readdir(directory, { withFileTypes: true })
     } catch {
       unreadableCount += 1
@@ -97,6 +106,7 @@ function isLikelySoftwareExecutableName(filename) {
 async function readWindowsSubsystem(filePath) {
   let handle
   try {
+    if (!await safeMetadataPath(filePath)) return null
     handle = await fsp.open(filePath, 'r')
     const dosHeader = Buffer.alloc(64)
     const dosRead = await handle.read(dosHeader, 0, dosHeader.length, 0)
@@ -117,6 +127,7 @@ async function readWindowsSubsystem(filePath) {
 async function readWindowsArchitecture(filePath) {
   let handle
   try {
+    if (!await safeMetadataPath(filePath)) return ''
     handle = await fsp.open(filePath, 'r')
     const dosHeader = Buffer.alloc(64)
     const dosRead = await handle.read(dosHeader, 0, dosHeader.length, 0)
@@ -392,6 +403,19 @@ function findDownloadRoots() {
 }
 
 async function listPortableExecutablePaths(drive) {
+  const shared = require('./unified-runtime').unifiedRuntime()
+  if (shared && shared.roots().length) {
+    const found = []
+    for (const root of shared.roots()) {
+      if (drive && root.slice(0, 2).toUpperCase() !== String(drive).slice(0, 2).toUpperCase()) continue
+      for await (const row of shared.files(root)) {
+        if (!isLikelySoftwareExecutableName(row.name)) continue
+        if (/\\(?:windows|program files(?: \(x86\))?|programdata|appdata|node_modules|resources|locales|packages|\.git|\.venv|site-packages)(?:\\|$)/i.test(row.path)) continue
+        found.push(row.path)
+      }
+    }
+    return found
+  }
   const executablePaths = []
 
   for (const root of findDownloadRoots()) {

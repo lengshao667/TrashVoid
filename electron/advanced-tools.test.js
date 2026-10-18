@@ -197,3 +197,18 @@ test('Only new paired Recycle Bin entries can be restored and existing targets a
   assert.equal(await fsp.readFile(conflictPath, 'utf8'), 'keep')
   assert.equal(await fsp.readFile(conflictPayload, 'utf8'), 'recycle')
 })
+
+test('Recovery baseline keeps old invalid metadata names without parsing unrelated recycled content', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-recycle-baseline-'))
+  t.after(async () => { assert.equal(path.dirname(root), os.tmpdir()); assert.ok(path.basename(root).startsWith('trashvoid-recycle-baseline-')); await fsp.rm(root, { recursive: true, force: true }) })
+  const bin = path.join(root, 'bin'); await fsp.mkdir(bin)
+  const oldMetadata = path.join(bin, '$IOLD.tmp'), oldTarget = path.join(root, 'old-original.tmp'), newTarget = path.join(root, 'new-original.tmp')
+  await fsp.writeFile(oldMetadata, 'old invalid record, no paired payload')
+  const before = await captureRecycleBinState([bin])
+  assert.deepEqual(before.metadataPaths, [oldMetadata.toLowerCase()])
+  const at = Date.now() - 1000
+  await fsp.writeFile(oldMetadata, makeRecycleMetadata(at, 3, oldTarget)); await fsp.writeFile(path.join(bin, '$ROLD.tmp'), 'old')
+  await fsp.writeFile(path.join(bin, '$INEW.tmp'), makeRecycleMetadata(at, 3, newTarget)); await fsp.writeFile(path.join(bin, '$RNEW.tmp'), 'new')
+  const matched = await findNewRecycleItems([oldTarget, newTarget], before, { deletedAfterMs: at - 1000 })
+  assert.deepEqual(matched.map(item => item.originalPath), [newTarget])
+})

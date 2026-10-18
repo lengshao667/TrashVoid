@@ -23,7 +23,7 @@ async function toggle() {
       const service = settings.provider === 'compatible' ? settings.baseUrl : '阿里云百炼'
       const searchDescription = settings.provider !== 'compatible' ? '百炼联网搜索' : settings.searchProvider === 'none' ? '不联网，使用模型已有知识' : settings.searchProvider === 'tavily' ? 'Tavily 网页搜索' : 'Brave Search 网页搜索'
       await ElMessageBox.confirm(h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } },
-        `查看文件用途时使用：\n${service}\n模型：${settings.model}\n${searchDescription}\n\n自动请求只发送公开软件名称、技术词、格式和类型数量；不发送原文件名、完整路径或正文。主动补充的搜索词会发送给所选服务。\n\n搜索和模型调用可能计费，关闭后不再发起新请求。`),
+        `查看文件用途时使用：\n${service}\n模型：${settings.model}\n${searchDescription}\n\n自动分析会发送本地识别的软件名称、类型线索、数量，以及脱敏后的路径结构。也会补充程序自带的产品名称、厂家、版本，以及从少量配套配置得到的产品身份线索。不会发送完整配置、目录清单或其他文件正文；私人项目名称和回收站原名只在本机使用。盘符和账号文件夹使用 <系统盘>、<数据盘>、<用户> 等占位符；目录名只有列入软件公开名单的通用名称和产品词才保留，其余改成 <目录>。安装记录不会让私人目录名自动变成公开信息。原始文件名和完整路径不会发送。手动补充的搜索词会发送给所选服务，请勿填写隐私信息。\n\nAI 和搜索服务可能收费。关闭此开关后，不再发送新的分析请求。`),
       '开启 AI 解释', { confirmButtonText: '开启', cancelButtonText: '暂不开启' })
     }
     config.value = await api.aiSetEnabled(enable, settings.consentScope)
@@ -41,6 +41,7 @@ onBeforeUnmount(() => window.removeEventListener('trashvoid-ai-settings-changed'
       <span class="ai-track" aria-hidden="true"><span /></span><span>AI 解释{{ busy ? '…' : '' }}</span>
     </button>
     <p v-if="error" class="ai-toggle-error" role="alert">{{ error }}</p>
+    <p v-else-if="config.consentRequired" class="ai-toggle-hint" role="status">发送的信息范围已更新，请重新开启并确认；原来的模型和密钥仍保留。</p>
   </div>
 </template>
 <style scoped>

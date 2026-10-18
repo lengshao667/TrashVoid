@@ -6,11 +6,23 @@ const path = require('node:path')
 const os = require('node:os')
 const root = path.resolve(__dirname, '..')
 const bin = (name, filename) => path.join(path.dirname(require.resolve(name + '/package.json')), filename)
-async function main() {
+const CHECK_STEPS = ['backend', 'dependency-proxy', 'build', 'unified-scan-ui', 'unified-index-performance', 'readable-lists', 'drive-state', 'update-state', 'file-menus', 'file-workflows', 'scan-progress-ui', 'cleanup-confirmation', 'cleanup-completeness', 'cleanup-gaps', 'residue-pagination',
+  'understand-flow', 'inspector-delete', 'search-groups', 'disk-monitor-ui', 'background-monitor', 'onboarding', 'guide-capacity', 'storage-tips-ui', 'ai-flow', 'product-identity-ui', 'residue-workspace', 'duplicate-actions', 'advice-restore-ui',
+  'native-uninstall-recovery', 'desktop-ipc', 'capacity-performance', 'package', 'package-content', 'packaged-runtime-integrity', 'packaged-cache-version',
+  'packaged-unified-ipc', 'packaged-capacity-ipc', 'packaged-advice-ipc', 'packaged-residue-ipc', 'packaged-operation-ipc', 'packaged-disk-monitor-ipc', 'packaged-background-monitor']
+const RUNNER_CHECK_STEPS = ['runner-backend', 'build', 'loading-runner-ui', 'scan-progress-ui', 'onboarding', 'package', 'package-content', 'packaged-runtime-integrity', 'packaged-cache-version']
+function requiredCheckSteps(profile = 'full') {
+  if (profile === 'full') return CHECK_STEPS
+  if (profile === 'loading-runner') return RUNNER_CHECK_STEPS
+  throw Error('未知交付检查范围：' + profile)
+}
+async function runReleaseChecks({ assertCurrent = async () => {}, profile = 'full' } = {}) {
+  requiredCheckSteps(profile)
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-release-check-'))
-  const report = { startedAt: new Date().toISOString(), output, passed: false, steps: [] }
+  const report = { startedAt: new Date().toISOString(), output, profile, passed: false, steps: [] }
   console.log('验证目录：' + output)
   async function run(name, args, timeoutMs = 180000) {
+    await assertCurrent()
     const log = path.join(output, name + '.log'), stream = createWriteStream(log)
     const started = Date.now()
     console.log('开始：' + name)
@@ -30,25 +42,70 @@ async function main() {
     report.steps.push(step)
     await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2))
     if (!step.passed) throw Error(name + '未通过；已停止后续打包。查看 ' + log)
+    await assertCurrent()
     console.log('通过：' + name)
   }
   try {
-    await run('backend', ['--test', '--test-concurrency=1', '--test-reporter=spec', 'electron/**/*.test.js'])
+    if (profile === 'full') await run('backend', ['--test', '--test-concurrency=1', '--test-reporter=spec', 'electron/**/*.test.js'], 600000)
+    else await run('runner-backend', ['--test', '--test-concurrency=1', '--test-reporter=spec', 'electron/loading-runner.test.js', 'electron/waiting-game-preference.test.js', 'electron/onboarding.test.js', 'electron/delivery-workflow.test.js', 'electron/source-version.test.js', 'electron/desktop-security.test.js'])
+    if (profile === 'full') await run('dependency-proxy', ['scripts/verify-dependency-proxy.cjs'])
     await run('build', [bin('vite', 'bin/vite.js'), 'build'])
+    if (profile === 'loading-runner') {
+      await run('loading-runner-ui', ['scripts/verify-loading-runner.cjs'])
+      await run('scan-progress-ui', ['scripts/verify-scan-progress.cjs'])
+      await run('onboarding', ['scripts/verify-onboarding.cjs'])
+    } else {
+    await run('unified-scan-ui', ['scripts/verify-unified-scan-ui.cjs'])
+    await run('unified-index-performance', ['scripts/benchmark-unified-index.cjs', '1000000'])
     await run('readable-lists', ['scripts/verify-readable-lists.cjs'])
     await run('drive-state', ['scripts/verify-drive-state.cjs'])
+    await run('update-state', ['scripts/verify-update-state.cjs'])
+    await run('file-menus', ['scripts/verify-file-menus.cjs'])
+    await run('file-workflows', ['scripts/verify-file-workflows.cjs'])
+    await run('scan-progress-ui', ['scripts/verify-scan-progress.cjs'])
+    await run('cleanup-confirmation', ['scripts/verify-cleanup-confirmation.cjs'])
+    await run('cleanup-completeness', ['scripts/verify-cleanup-completeness.cjs'])
+    await run('cleanup-gaps', ['scripts/verify-cleanup-gaps.cjs'])
+    await run('residue-pagination', ['scripts/verify-residue-pagination.cjs'])
+    await run('understand-flow', ['scripts/verify-understand-flow.cjs'])
+    await run('inspector-delete', ['scripts/verify-inspector-delete.cjs'])
+    await run('search-groups', ['scripts/verify-search-groups.cjs'])
+    await run('disk-monitor-ui', ['scripts/verify-disk-monitor.cjs'])
+    await run('background-monitor', ['scripts/verify-background-monitor.cjs'])
+    await run('onboarding', ['scripts/verify-onboarding.cjs'])
+    await run('guide-capacity', ['scripts/verify-guide-capacity.cjs'])
+    await run('storage-tips-ui', ['scripts/verify-storage-tips.cjs'])
+    await run('ai-flow', ['scripts/verify-ai-flow.cjs'])
+    await run('product-identity-ui', ['scripts/verify-product-ui.cjs'])
+    await run('residue-workspace', ['scripts/verify-residue-workspace.cjs'])
+    await run('duplicate-actions', ['scripts/verify-duplicate-actions.cjs'])
+    await run('advice-restore-ui', ['scripts/verify-space-advice-restore.cjs'])
     await run('native-uninstall-recovery', ['scripts/verify-native-uninstall.cjs'], 300000)
     await run('desktop-ipc', ['scripts/verify-uninstall-ipc.cjs', '--production'], 240000)
     await run('capacity-performance', ['--expose-gc', 'scripts/benchmark-capacity.cjs', '--worker'])
-    await run('package', [bin('electron-builder', 'cli.js'), '--dir', '--win', '--x64', '--config.directories.output=' + path.join(output, 'package')], 240000)
+    }
+    await run('package', [bin('electron-builder', 'cli.js'), '--dir', '--win', '--x64', '--publish', 'never', '--config.directories.output=' + path.join(output, 'package')], 240000)
     report.archive = path.join(output, 'package/win-unpacked/resources/app.asar')
     await run('package-content', ['scripts/verify-package-content.cjs', report.archive])
+    await run('packaged-runtime-integrity', ['scripts/verify-runtime-integrity.cjs', path.dirname(path.dirname(report.archive))])
+    await run('packaged-cache-version', ['scripts/verify-cache-production.cjs', report.archive], 120000)
+    if (profile === 'full') {
+    await run('packaged-unified-ipc', ['scripts/verify-unified-ipc.cjs', report.archive], 180000)
     await run('packaged-capacity-ipc', ['scripts/verify-capacity-ipc.cjs', report.archive], 120000)
+    await run('packaged-advice-ipc', ['scripts/verify-space-advice-ipc.cjs', report.archive], 120000)
+    await run('packaged-residue-ipc', ['scripts/verify-residue-workspace-ipc.cjs', report.archive], 120000)
+    await run('packaged-operation-ipc', ['scripts/verify-operation-ipc.cjs', report.archive], 120000)
+    await run('packaged-disk-monitor-ipc', ['scripts/verify-disk-monitor-ipc.cjs', report.archive], 120000)
+    await run('packaged-background-monitor', ['scripts/verify-background-monitor.cjs', report.archive])
+    }
+    await assertCurrent()
     report.passed = true
-    console.log('发布检查全部通过；尚未替换安装版。报告：' + path.join(output, 'report.json'))
+    console.log('交付检查通过（' + profile + '）；尚未替换安装版。报告：' + path.join(output, 'report.json'))
   } finally {
     report.completedAt = new Date().toISOString()
     await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2))
   }
+  return report
 }
-main().catch(error => { console.error(error.message); process.exitCode = 1 })
+module.exports = { runReleaseChecks, CHECK_STEPS, requiredCheckSteps }
+if (require.main === module) require('./deliver.cjs').main(['--check-only']).catch(error => { console.error(error.message); process.exitCode = 1 })

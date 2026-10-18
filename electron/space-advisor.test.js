@@ -49,12 +49,12 @@ test('Space advice keeps downloaded installers first, large files before apps, a
 test('Advice collector retains installers below the large-file threshold and only the largest ordinary files', () => {
   const collector = createAdviceCollector({ largeLimit: 1, installerLimit: 2, minLargeBytes: 100 })
   collector.record('C:\\Downloads\\small-setup.exe', { size: 20, mtimeMs: 1 })
-  collector.record('C:\\Data\\one.bin', { size: 120, mtimeMs: 1 })
-  collector.record('C:\\Data\\two.bin', { size: 240, mtimeMs: 1 })
+  collector.record('C:\\Data\\one.mp4', { size: 120, mtimeMs: 1 })
+  collector.record('C:\\Data\\two.mp4', { size: 240, mtimeMs: 1 })
   const rows = collector.values()
   assert.equal(rows.some(item => item.name === 'small-setup.exe'), true)
-  assert.equal(rows.some(item => item.name === 'two.bin'), true)
-  assert.equal(rows.some(item => item.name === 'one.bin'), false)
+  assert.equal(rows.some(item => item.name === 'two.mp4'), true)
+  assert.equal(rows.some(item => item.name === 'one.mp4'), false)
 })
 
 test('Priority cleanup requires an old installer in a user download location', () => {

@@ -178,6 +178,7 @@ function ruleMatchesSample(rule, samplePath) {
   if (typeof samplePath !== 'string' || !samplePath.trim()) return false
   const targetSegments = rule.target.template.replace(/\//g, '\\').split('\\')
   const sampleSegments = samplePath.replace(/\//g, '\\').split('\\')
+  if (rule.target.operation === 'delete-file') return normalize(samplePath) === normalize(rule.target.template)
   if (sampleSegments.length <= targetSegments.length) return false
 
   for (let index = 0; index < targetSegments.length; index += 1) {
@@ -244,7 +245,7 @@ function validateRule(rule) {
   if (rule.risk === 'safe' && !ALLOWED_SAFE_CATEGORIES.has(rule.category)) {
     throw new Error(`Safe cleanup rule uses an unsupported category: ${rule.id}`)
   }
-  if (!['delete-children', 'delete-matches'].includes(rule.target.operation)) {
+  if (!['delete-children', 'delete-matches', 'delete-file'].includes(rule.target.operation)) {
     throw new Error(`Unsafe cleanup operation: ${rule.id}`)
   }
   if (typeof rule.target.template !== 'string' || !rule.target.template.includes('%')) {
@@ -255,6 +256,10 @@ function validateRule(rule) {
     throw new Error(`Cleanup rule target is too broad: ${rule.id}`)
   }
   validateRuleTargetScope(rule, normalizedTemplate)
+  if (rule.target.operation === 'delete-file' && (
+    normalizedTemplate !== '%WINDIR%\\MEMORY.DMP' || rule.risk !== 'caution'
+    || Number(rule.minAgeHours) < 48 || rule.target.includePatterns || rule.target.excludePatterns
+  )) throw new Error(`Single-file cleanup is restricted to reviewed system crash dumps: ${rule.id}`)
   const exactSystemTargets = new Set([
     '%WINDIR%\\TEMP',
     '%TEMP%',

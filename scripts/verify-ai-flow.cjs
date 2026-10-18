@@ -3,6 +3,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 const assert = require('node:assert/strict')
+const { fileMenu } = require('./fixtures/file-menu.cjs')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const { createAiService } = require('../electron/ai-explainer')
 const { publicFeatures } = require('../electron/file-context')
@@ -60,7 +61,10 @@ async function main() {
     if (currentBehavior === 'empty') { res.end(JSON.stringify({ choices: [] })); return }
     const prompt = body.messages[0].content
     const features = JSON.parse(prompt.slice(prompt.indexOf('{'), prompt.lastIndexOf('}') + 1))
-    const content = currentBehavior === 'html' ? '<img src=x onerror="window.injectedAI=true">这是模型输出的普通文字。' : assistantReply(features)
+    const copyCases = { uncertainty: '这是缓存。它用于减少加载等待。能否重新生成还不清楚。清理结论：不再需要时可以清理。',
+      guarantee: '这是设置文件。删除后不会丢失设置，也不会影响软件启动。',
+      conditional: '这是资料。如果没有可用备份，删除后可能无法恢复。' }
+    const content = currentBehavior === 'html' ? '<img src=x onerror="window.injectedAI=true">这是模型输出的普通文字。' : copyCases[currentBehavior] || assistantReply(features)
     res.setHeader('Content-Type', 'application/json')
     res.end(JSON.stringify({ choices: [{ message: { content } }] }))
   })
@@ -127,7 +131,8 @@ async function main() {
     await page.exposeFunction('fixtureAutomatic', target => service.analyzeAutomatic(target))
     await page.exposeFunction('fixtureToggle', (enabled, scope) => service.setEnabled(enabled, scope))
     await page.exposeFunction('fixtureTest', () => service.analyze('', true))
-    await page.exposeFunction('fixtureInspect', target => ({ id: target, name: '图形缓存测试样本', path: target, bytes: 16, what: 'Chrome 图形渲染缓存', impact: '缓存可重建，处理资格由规则判断。', recommendation: '建议先核对', evidence: ['测试样本'], canDelete: false }))
+    await page.exposeFunction('fixtureInspect', target => ({ id: target, name: '图形缓存测试样本', path: target, kind: 'file', bytes: 16, what: 'Chrome 图形渲染缓存', impact: '缓存可重建，处理资格由规则判断。', recommendation: '建议先核对', evidence: ['测试样本'],
+      roleKind: behavior === 'guarantee' ? 'software-config' : ['uncertainty', 'conditional'].includes(behavior) ? 'media-file' : 'unknown', canDelete: ['uncertainty', 'conditional'].includes(behavior) }))
     await service.save({ ...config, enabled: false })
     await page.addInitScript(() => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
@@ -154,25 +159,58 @@ async function main() {
     assert.equal(requests.length, countBeforeCancel)
     check('Cancelling consent makes no network request')
     await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
-    await page.getByText(/不发送原文件名、完整路径/).waitFor()
+    await page.getByText(/原始文件名和完整路径不会发送/).waitFor()
+    await page.getByText(/不会发送完整配置、目录清单或其他文件正文/).waitFor()
     await page.getByRole('button', { name: '开启', exact: true }).click()
     await page.locator('.inspector-purpose.is-ai').waitFor()
     assert.equal(await page.locator('.inspector-purpose').count(), 1)
+    assert.equal(await page.locator('.inspector-ai-reference').textContent(), '（AI 解释仅供参考）')
+    assert.match(await page.locator('.inspector-advice').textContent(), /^清理结论：/)
+    assert.match(await page.locator('.inspector-advice').textContent(), /暂不建议清理/)
+    assert.doesNotMatch(await page.locator('.inspector-advice').textContent(), /点击删除|移入回收站|通过.*卸载/)
+    assert.ok(await page.locator('.inspector-advice').evaluate(el => el.getBoundingClientRect().top >= document.querySelector('.inspector-purpose').getBoundingClientRect().bottom))
     assert.equal(await page.locator('.inline-ai-answer, .inspector-result details, .inline-ai small').count(), 0)
     await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
     await page.screenshot({ path: path.join(output, 'ai-result.png'), fullPage: true })
-    check('AI replaces the local purpose with one core sentence, without repeated explanation or provenance')
+    check('AI replaces the local purpose with a core summary, retaining any inference limits')
     await service.save(config); behavior = '401'
     await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1] + '_second')
     await page.getByRole('button', { name: '看用途', exact: true }).click()
     await page.getByText(/AI 请求失败（HTTP 401）/).waitFor()
     check('UI displays HTTP errors and exits loading state')
-    await service.save(config); behavior = 'html'
-    await page.getByRole('button', { name: '重试', exact: true }).click()
+    assert.equal(await page.getByRole('button', { name: '重试', exact: true }).count(), 0)
+    await page.getByText('搜索失败时，关闭再开启 AI 解释', { exact: true }).waitFor()
+    const retryRequestCount = requests.length
+    behavior = 'html'
+    await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
+    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="AI 解释"]')?.getAttribute('aria-checked') === 'false')
+    assert.equal(requests.length, retryRequestCount)
+    assert.equal(await page.locator('.inline-ai-error').count(), 0)
+    await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
+    await page.getByRole('button', { name: '开启', exact: true }).click()
     await page.getByText('<img src=x onerror="window.injectedAI=true">这是模型输出的普通文字。', { exact: true }).waitFor()
     assert.equal(await page.locator('.inspector-purpose img').count(), 0)
     assert.equal(await page.evaluate(() => !!window.injectedAI), false)
+    assert.equal(requests.length, retryRequestCount + 1)
+    check('Off/on retries through the AI switch with a fresh request and clears the previous error')
     check('Model markup renders as text, not executable HTML')
+    for (const mode of ['uncertainty', 'guarantee', 'conditional']) {
+      await service.save(config); behavior = mode
+      await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1] + '_' + mode)
+      await page.getByRole('button', { name: '看用途', exact: true }).click()
+      await page.locator('.inspector-purpose.is-ai').waitFor()
+      const purpose = await page.locator('.inspector-purpose').textContent(), conclusion = await page.locator('.inspector-advice').textContent()
+      if (mode === 'uncertainty') { assert.match(purpose, /还不清楚/); assert.match(conclusion, /暂不建议清理/) }
+      if (mode === 'guarantee') {
+        assert.doesNotMatch(purpose + conclusion, /不会丢失|不会影响/)
+        assert.match(conclusion, /不能直接清理/)
+        assert.ok(await (await fileMenu(page, page.locator('.inspector-actions'))).getByRole('button', { name: '删除（移入回收站）', exact: true }).isDisabled())
+        await page.keyboard.press('Escape')
+      }
+      if (mode === 'conditional') { assert.doesNotMatch(purpose, /如果/); assert.match(conclusion, /如果没有可用备份，删除后可能无法恢复/) }
+      await page.locator('.inspector-result').screenshot({ path: path.join(output, 'safety-' + mode + '.png') })
+      check('Real inspector preserves safe copy and local protection: ' + mode)
+    }
     await service.save(config); behavior = 'hold'
     const heldStarted = new Promise(resolve => { heldEntered = resolve })
     await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[5][1])

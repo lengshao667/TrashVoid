@@ -2,6 +2,12 @@ const { parentPort, workerData } = require('node:worker_threads')
 const path = require('node:path')
 const { scanCapacity } = require('./capacity-scanner')
 const { explainFile } = require('./file-explainer')
+const { setInstalledSoftwareLocations } = require('./installed-software-index')
+const { setStorageRoots } = require('./cloud-storage')
+// A worker thread keeps its own module state, so the parent passes the installed-software
+// locations along with the worker data and the index is rebuilt here before any explanation.
+setInstalledSoftwareLocations(workerData.installedSoftware)
+setStorageRoots(workerData.storageRoots)
 const controller = new AbortController()
 let result
 const key = value => path.resolve(value).toLowerCase()
@@ -31,9 +37,20 @@ parentPort.on('message', message => {
   catch (error) { parentPort.postMessage({ type: 'page', id: message.id, error: error.message }) }
 })
 async function run() {
-  result = await scanCapacity(workerData.root, { signal: controller.signal, describeRows: false,
+  const reader = workerData.indexFilename ? require('./unified-index-store').indexReader(workerData.indexFilename) : null
+  const filesystem = reader ? {
+    lstat: async target => reader.stat(target),
+    opendir: async target => ({ async *[Symbol.asyncIterator]() {
+      for (const row of reader.children(target)) yield { name: row.name, isDirectory: () => row.kind === 'directory', isSymbolicLink: () => false }
+    } })
+  } : undefined
+  try {
+  result = await scanCapacity(workerData.root, { signal: controller.signal, describeRows: false, filesystem,
+    adviceContext: workerData.adviceContext, keptKeys: workerData.keptKeys,
     onProgress: progress => parentPort.postMessage({ type: 'progress', progress }) })
+  if (reader) { result.scannedAt = reader.state.scannedAt; result.source = 'unified'; result.unreadable = Math.max(result.unreadable, reader.state.unreadable); result.partial ||= reader.state.partial }
   const { roots, ...summary } = result
   parentPort.postMessage({ type: 'done', result: { ...summary, roots: page(result.root).children, rootCount: roots.length, treeCompacted: true } })
+  } finally { reader?.close() }
 }
-run().catch(error => { parentPort.postMessage({ type: 'error', error: error.message }); parentPort.close() })
+run().catch(error => { parentPort.postMessage({ type: 'error', error: error.message, code: error.code }); parentPort.close() })

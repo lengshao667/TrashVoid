@@ -1,0 +1,22 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { plainLanguage } = require('./plain-language')
+test('Plain explanations retain risk conditions and do not change identifiers', async () => {
+  const text = '这是着色器缓存。不要删除存档，关闭游戏后再处理。路径 C:\\Apps\\着色器缓存\\data.bin，来源 https://example.com/字节码；“着色器缓存工具”是产品名。'
+  const direct = plainLanguage(text)
+  assert.match(direct, /画面预处理缓存/)
+  assert.match(direct, /不要删除存档，关闭游戏后再处理/)
+  assert.ok(direct.includes('C:\\Apps\\着色器缓存\\data.bin'))
+  assert.ok(direct.includes('https://example.com/字节码'))
+  assert.ok(direct.includes('“着色器缓存工具”'))
+  assert.equal(plainLanguage(direct), direct)
+  const renderer = await import('../src/utils/plain-language.mjs')
+  assert.equal(renderer.plainLanguage(text), direct)
+})
+test('Simplifying software descriptions preserves name, category and confidence', () => {
+  const { describeSoftwarePurpose } = require('./software-purpose')
+  const purpose = describeSoftwarePurpose({name:'结构化数据查看器'})
+  assert.ok(purpose.purposeSummary.startsWith('结构化数据查看器'))
+  assert.equal(purpose.purposeCategory,'utility')
+  assert.equal(typeof purpose.purposeConfidence,'number')
+})

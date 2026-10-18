@@ -4,7 +4,16 @@ const { folderContext } = require('./folder-knowledge')
 const { compoundFormats, contextualFormat } = require('./domain-knowledge')
 const { translateTechnicalName, localFolderRole } = require('./local-terms')
 const { isSystemContentPath, isWindowsDirectoryPath } = require('./system-content')
+const { storageFileContext } = require('./storage-file-context')
+const { lookupInstalledSoftwareOwner } = require('./installed-software-index')
+const { storageContext } = require('./cloud-storage')
 const owners = [...software].sort((a, b) => b[0].length - a[0].length)
+function mentionsOwner(description, owner) {
+  const text = String(description || '').toLowerCase()
+  return Boolean(owner) && [owner, ...owners.filter(([, name]) => name === owner).map(([token]) => token.split('\\').at(-1))]
+    .some(name => name.length >= 2 && text.includes(name.toLowerCase()))
+}
+const ownerEvidenceFor = context => context.ownerEvidence || (context.owner ? `路径包含已知软件名称：${context.owner}` : '')
 const roles = [
   { kind: 'program-resource', owner: 'Blender', ownerSpecific: true, pattern: /\\scripts\\startup\\__pycache__\\nodeitems_builtins(?:\.cpython-\d+)?\.pyc$/i, what: '内置节点分类模块的 Python 字节码缓存，用于加载节点编辑器中的内置分类', result: '这是 Blender 运行资源，建议保留；不要仅因它位于 __pycache__ 中就手动删除。', preserve: true, confidence: 0.98 },
   { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\cursors(\\|$)/i, what: 'Windows 鼠标指针资源，用于显示普通、忙碌等鼠标指针及其动画', result: '不建议手动删除，缺少资源可能导致指针外观异常；请通过 Windows 鼠标指针设置管理。', preserve: true, confidence: 0.99 },
@@ -35,13 +44,13 @@ const roles = [
     what: '本地数据库文件，用于保存应用数据，具体记录内容尚未核实', result: '建议通过网易云音乐管理；直接删除可能重置部分应用数据，不能按普通缓存处理。', confidence: 0.9, preserve: true },
   { kind: 'database', extensions: ['.db', '.sqlite', '.sqlite3', '.mdb'], what: '数据库文件', result: '建议保留，可能包含业务资料、聊天内容或软件状态。' },
   { kind: 'program-resource', extensions: ['.dll', '.pak', '.ucas', '.utoc', '.asar', '.bundle'], what: '程序组件或资源包', result: '建议保留，删除可能导致软件缺少功能或无法启动。' },
-  { kind: 'virtual-disk', extensions: ['.vmdk', '.qcow2', '.vdi'], what: '虚拟机磁盘文件', result: '建议保留，其中可能包含完整系统及个人资料。' },
+  { kind: 'virtual-disk', extensions: ['.vmdk', '.qcow2', '.vdi'], what: '虚拟机的硬盘文件，以文件保存虚拟机的系统或数据', result: '建议保留，其中可能包含虚拟机里的应用和个人资料；请通过虚拟机软件管理。', preserve: true },
   { kind: 'design-project', extensions: ['.psd', '.blend', '.aep', '.prproj', '.dwg', '.sln'], what: '设计或开发项目文件', result: '建议保留，删除会丢失可编辑的项目内容。' }
 ]
 const extensionRoles = new Map()
 for (const [kind, what, extensions, metadata = {}] of formats) {
   for (const extension of extensions.split(' ')) {
-    extensionRoles.set('.' + extension, { kind, what, ...metadata, result: advice[kind] || roles.find(r => r.kind === kind && !r.pattern)?.result || '建议保留，先确认所属软件和用途再处理。' })
+    extensionRoles.set('.' + extension, { kind, what, ...metadata, ...(kind === 'virtual-disk' ? { preserve: true } : {}), result: advice[kind] || roles.find(r => r.kind === kind && !r.pattern)?.result || '建议保留，先确认所属软件和用途再处理。' })
   }
 }
 const namedRoles = new Map([
@@ -89,18 +98,38 @@ function contextFor(target = '', type) {
     return { owner, depth: at < 0 ? Infinity : boundedDirectory.slice(at + token.length + 1).split('\\').filter(Boolean).length }
   }).filter(match => Number.isFinite(match.depth)).sort((a, b) => a.depth - b.depth)
   const known = knownOwners[0]
-  let owner = combined.owner && (!known || combined.depth < known.depth) ? combined.owner : known?.owner || combined.owner || ''
+  const combinedWins = combined.owner && (!known || combined.depth < known.depth)
+  let owner = combinedWins ? combined.owner : known?.owner || combined.owner || ''
+  const ownerDepth = combinedWins ? combined.depth : known?.depth ?? combined.depth ?? Infinity
+  // An exact curated match wins ties; a verified game root can beat its launcher ancestor.
+  // Protected roles below still take precedence over both forms of ownership evidence.
+  let ownerFromInstallRecord = false
+  let installedOwnerEvidence = ''
+  const installed = lookupInstalledSoftwareOwner(directory)
+  const installedDepth = installed ? directory.split('\\').filter(Boolean).length - installed.directory.split('\\').filter(Boolean).length : Infinity
+  if (installed && (!owner || installedDepth < ownerDepth)) {
+    owner = installed.name
+    ownerFromInstallRecord = !!installed.name
+    installedOwnerEvidence = installed.evidence
+  }
   const extension = type === 'folder' ? '' : path.extname(normalized).toLowerCase()
-  let role = roles.find(r => r.pattern?.test(normalized))
+  let role = storageContext(normalized) || roles.find(r => r.pattern?.test(normalized))
   if (!role && isSystemContentPath(normalized)) role = {
     kind: 'system-data', owner: 'Windows', what: 'Windows 系统组件、维护数据或用户注册表', result: advice['system-data'], preserve: true
   }
-  let evidence = role ? `目录特征：${role.kind}` : ''
+  if (!role) role = storageFileContext(normalized, type)?.role
+  if (!role && /\\\.ipynb_checkpoints\\/i.test(boundedDirectory)) {
+    role = { kind: 'development-data', owner: 'Jupyter', ownerSpecific: true, preserve: true, confidence: 0.9,
+      what: '按目录名称看，这是 Jupyter 笔记本保存的历史副本，用来找回较早保存的代码和笔记',
+      result: '删除会失去这些历史副本；先确认当前笔记本和备份正常，不要当作模型训练缓存清理。',
+      contextEvidence: '完整目录名匹配 Jupyter 的 .ipynb_checkpoints 约定，未验证文件正文' }
+  }
+  let evidence = role ? role.contextEvidence || `目录特征：${role.kind}` : ''
   if (role?.owner === 'Windows' && type !== 'folder' &&
       /^[a-z]:\\windows\\cursors\\/i.test(normalized) && !/\.(cur|ani|svg)$/i.test(normalized)) {
     role = { ...role, what: 'Windows 鼠标指针目录中的文件，具体作用仍需结合文件格式确认', confidence: 0.85 }
   }
-  if (role?.owner) owner = role.owner
+  if (role?.owner) { owner = role.owner; ownerFromInstallRecord = false }
   if (!role && type === 'folder' && path.basename(normalized).toLowerCase() === 'logs' && owner === 'GitHub Copilot 应用现代化') {
     role = { kind: 'development-data', ownerSpecific: true,
       what: 'GitHub Copilot 应用现代化工具的诊断日志文件夹，用于记录 TypeScript Modernizer 的运行信息',
@@ -145,7 +174,8 @@ function contextFor(target = '', type) {
       if (role) evidence = `文件格式：${extension}`
     }
   }
-  return { owner, extension, role, evidence, translation: !role ? translateTechnicalName(normalized, type) : null }
+  const ownerEvidence = ownerFromInstallRecord ? installedOwnerEvidence : owner ? `路径包含已知软件名称：${owner}` : installedOwnerEvidence
+  return { owner, ownerEvidence, extension, role, evidence, translation: !role ? translateTechnicalName(normalized, type) : null }
 }
 function enrichExplanation(input, original) {
   const context = contextFor(input?.path || input?.name, input?.type)
@@ -163,18 +193,19 @@ function enrichExplanation(input, original) {
   if (original.kind === 'application-folder' && !context.role) return context.owner ? { ...original, owner: context.owner } : original
   if (context.role && context.evidence.startsWith('文件格式：') && original.source === 'local-rule' &&
     ['executable', 'program-resource'].includes(original.kind) && original.confidence >= 0.9) {
-    return { ...original, owner: context.owner, evidence: [...(original.evidence || []), '路径包含已知软件名称：' + context.owner] }
+    return { ...original, owner: context.owner, evidence: [...(original.evidence || []), ownerEvidenceFor(context)] }
   }
   if (context.role) {
-    const ownerPrefix = context.owner && !context.role.what.toLowerCase().startsWith(context.owner.toLowerCase()) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
+    const ownerPrefix = context.owner && !mentionsOwner(context.role.what, context.owner) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
     const keepNarrowDownloadWording = original.source === 'narrow-folder-rule' && context.role.kind === 'personal-data'
     // Spread the local explanation first so recognitionTier / recognitionConfidence /
     // recognitionBasis survive; the explicit keys below still override semantics.
-    return { ...original, kind: context.role.kind, owner: context.owner, what: keepNarrowDownloadWording ? original.what : `${ownerPrefix}${context.role.what}。`,
+    return { ...original, kind: context.role.kind, owner: context.owner, what: keepNarrowDownloadWording ? original.what : context.role.completeDescription ? context.role.what : `${ownerPrefix}${context.role.what}。`,
       result: keepNarrowDownloadWording ? original.result : context.role.result, source: 'context-rule', domain: context.role.domain, preserve: context.role.preserve === true,
       ...(context.role.cleanupRoute ? { cleanupRoute: context.role.cleanupRoute } : {}),
+      ...(context.role.contextFormatKinds ? { contextFormatKinds: context.role.contextFormatKinds } : {}),
       confidence: context.role.confidence ?? (original.kind === context.role.kind ? Math.max(0.85, original.confidence || 0) : 0.85),
-      evidence: [context.owner && `路径包含已知软件名称：${context.owner}`, context.evidence].filter(Boolean) }
+      evidence: [ownerEvidenceFor(context), context.evidence].filter(Boolean) }
   }
   if (context.translation && (original.kind === 'unknown' || (input?.type === 'folder' && !['known-directory', 'parent-context', 'application-folder'].includes(original.kind)))) return {
     ...original, kind: 'unknown', result: '具体内容需结合所属软件确认，建议先保留。', owner: context.owner, what: `${context.translation.text}相关${input?.type === 'folder' ? '文件夹' : '文件'}，具体内容需结合所属软件确认。`,
@@ -187,12 +218,12 @@ function enrichExplanation(input, original) {
   if (!context.owner) return original
   if (original.source === 'local-rule' &&
     ['executable', 'program-resource'].includes(original.kind) && original.confidence >= 0.9) {
-    return { ...original, owner: context.owner, evidence: [...(original.evidence || []), '路径包含已知软件名称：' + context.owner] }
+    return { ...original, owner: context.owner, evidence: [...(original.evidence || []), ownerEvidenceFor(context)] }
   }
   return { ...original, owner: context.owner, what: original.kind === 'unknown'
     ? `位于${context.owner}相关目录中的文件，具体用途尚未确认。`
-    : `${context.owner}相关目录中的${original.what}`,
-    evidence: [...(original.evidence || []), `路径包含已知软件名称：${context.owner}`] }
+    : mentionsOwner(original.what, context.owner) ? original.what : `${context.owner}相关目录中的${original.what.replace(/^这是/u, '')}`,
+    evidence: [...(original.evidence || []), ownerEvidenceFor(context)] }
 }
 function publicFeatures(target, options) {
   // Lazy import keeps the shared explainer/context dependency acyclic at initialization.

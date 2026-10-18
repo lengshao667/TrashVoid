@@ -6,7 +6,7 @@ const path = require('node:path')
 const { randomUUID, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto')
 const { promisify } = require('node:util')
 const { execFile } = require('node:child_process')
-const { normalize, inside, rootProblem, classifyFile, validRegistrySnapshot, referenceTarget, registryFingerprint, RUN_KEYS, APP_PATHS } = require('./uninstall-residue-policy')
+const { normalize, inside, rootProblem, statStamp, sameStamp, classifyFile, validRegistrySnapshot, referenceTarget, registryFingerprint, RUN_KEYS, APP_PATHS } = require('./uninstall-residue-policy')
 const { createUninstallResidueManager, digestFile, registryOwned } = require('./uninstall-residue-manager')
 const { createRecoveryStore } = require('./residue-recovery-store')
 const { createWindowsResidueAdapter } = require('./windows-residue')
@@ -56,7 +56,7 @@ function fixture(options = {}) {
       snapshots.push(structuredClone(snapshot)); events.push('restore-registry'); return { status: 'restored' }
     }
   }
-  const dependencies = { registry, store, filesystem, now: () => clock, listRegisteredApps: async () => registered, listExclusions: async () => exclusions,
+  const dependencies = { registry, store, filesystem, storageProbe: async () => ({ allowed: true }), now: () => clock, listRegisteredApps: async () => registered, listExclusions: async () => exclusions,
     operationBusy: () => busy,
     hashFile: async (target, stamp) => { if (options.hash) await options.hash(target, stamp); return nodes.get(normalize(target))?.content || '' },
     captureRecycleBinState: async () => ({ roots: ['C:\\$Recycle.Bin\\Fixture'], metadataPaths: [] }),
@@ -81,6 +81,20 @@ function fixture(options = {}) {
   return { manager, dependencies, removed, add, nodes, records, registered, exclusions, snapshots, bin, events,
     advance: ms => { clock += ms }, setReferences: value => { references = value }, setBusy: value => { busy = value } }
 }
+
+test('All measured residue can be inspected beyond 300 without widening the 100-item cleanup limit', async () => {
+  const f = fixture()
+  for (let index = 0; index < 350; index++) f.add(root + '\\module-' + String(index).padStart(4, '0') + '.dll')
+  const { preview } = await f.removed()
+  assert.ok(preview.items.length > 300)
+  const late = preview.items.find(item => item.name === 'module-0349.dll')
+  assert.ok(late?.selectable)
+  assert.ok(preview.items.every(item => !('snapshot' in item)))
+  await assert.rejects(f.manager.clean(preview.token, preview.items.filter(item => item.selectable).slice(0, 101).map(item => item.id), 7), /1 至 100/)
+  const result = await f.manager.clean(preview.token, [late.id], 7)
+  assert.equal(result.cleaned, 1)
+  assert.equal(f.bin.length, 1)
+})
 
 test('preview permits unchanged program/log residue but not settings, plugins or unknown files', async () => {
   const f = fixture(), { preview } = await f.removed()
@@ -122,6 +136,18 @@ test('game libraries and user data under an old launcher are preserved', () => {
     const item = { path: root + '\\' + suffix, stamp: ['1'], links: 1 }
     assert.equal(classifyFile(item, app, item).selectable, false)
   }
+})
+
+test('root-level chat logs, settings and backups remain protected despite program or temporary extensions', () => {
+  for (const name of ['chat.log', 'messages.log', 'history.log', 'session.tmp', 'userdata.tmp', 'settings.dll', 'license.dll', 'backup.exe', '存档.tmp', '聊天记录.log', '账号配置.tmp']) {
+    const item = { path: root + '\\' + name, stamp: ['1'], links: 1 }
+    assert.equal(classifyFile(item, app, item).selectable, false, name)
+  }
+})
+
+test('ambiguous PAK containers do not become removable program residue from extension alone', () => {
+  const item = { path: root + '\\content.pak', stamp: ['1'], links: 1 }
+  assert.equal(classifyFile(item, app, item).selectable, false)
 })
 
 test('links, changed root, restart and incomplete/live references block file cleanup', async () => {
@@ -326,4 +352,53 @@ test('PowerShell helper parses and rejects unsafe registry scopes without runnin
     'scope checks passed'`
   const { stdout } = await promisify(execFile)('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 10000 })
   assert.match(stdout, /scope checks passed/)
+})
+
+test('Residue proof preserves 64-bit identities and nanoseconds instead of rounding them together', () => {
+  const first = { dev: 3029733930n, ino: 13229323906131427n, size: 43n, mtimeNs: 1792254493318325100n, ctimeNs: 1792254493318325100n, birthtimeNs: 1792254493307769800n }
+  const second = { ...first, ino: first.ino + 1n }
+  assert.equal(Number(first.ino), Number(second.ino), 'the regression covers an actual floating-point collision')
+  assert.equal(statStamp(first)[1], String(first.ino))
+  assert.equal(sameStamp(statStamp(first), statStamp(second)), false)
+  assert.equal(sameStamp(statStamp(first), statStamp({ ...first, mtimeNs: first.mtimeNs + 1n })), false)
+  assert.throws(() => statStamp({ ...first, ino: Number(first.ino) }), /精度不足/)
+})
+
+function useExactStats(f) {
+  const lstat = f.dependencies.filesystem.lstat
+  f.dependencies.filesystem.lstat = async (target, options) => {
+    const value = await lstat(target)
+    if (!options?.bigint) return value
+    return { ...value, dev: BigInt(value.dev), ino: BigInt(value.ino), size: BigInt(value.size), nlink: BigInt(value.nlink),
+      mtimeNs: BigInt(value.mtimeMs) * 1000000n, ctimeNs: BigInt(value.ctimeMs) * 1000000n, birthtimeNs: BigInt(value.birthtimeMs) * 1000000n }
+  }
+}
+test('Fresh residue capture and revalidation reject a replacement differing only in low identity bits', async () => {
+  const f = fixture(); useExactStats(f)
+  const node = f.nodes.get(normalize(root + '\\engine.dll')); node.ino = 13229323906131427n
+  const { baseline, preview } = await f.removed(), file = preview.items.find(item => item.name === 'engine.dll')
+  assert.equal(baseline.tree.files.find(item => item.path === file.target).stamp[1], '13229323906131427')
+  assert.equal(file.selectable, true)
+  node.ino += 1n
+  assert.equal((await f.manager.clean(preview.token, [file.id], 7)).cleaned, 0)
+  assert.equal(f.bin.length, 0)
+})
+test('Low-precision legacy file records remain visible but cannot authorize cleanup against exact stats', async () => {
+  const f = fixture(), baseline = await f.manager.capture(app)
+  useExactStats(f); f.registered.splice(0); f.nodes.delete(normalize(app.executablePath))
+  const result = await f.manager.preview(app, baseline, 7)
+  assert.ok(result.items.filter(item => item.kind === 'file').every(item => !item.selectable))
+  assert.ok(result.warnings.some(value => /旧文件记录没有保存足够的信息/.test(value)))
+})
+
+test('An old rounded root identity cannot authorize automatic restoration', async () => {
+  const f = fixture(); useExactStats(f)
+  const directory = f.nodes.get(normalize(root)); directory.ino = 13229323906131427n
+  const { preview } = await f.removed(), file = preview.items.find(item => item.name === 'engine.dll')
+  const result = await f.manager.clean(preview.token, [file.id], 7)
+  assert.equal(result.cleaned, 1)
+  f.records.get(result.backupId).baselineRootStamp = [String(directory.dev), String(Number(directory.ino)), '1']
+  const restored = await f.manager.restore(result.backupId)
+  assert.equal(restored.restored, 0); assert.equal(restored.results[0].status, 'unsafe-path')
+  assert.ok(f.nodes.has(normalize(f.bin[0].payloadPath)), 'the recoverable payload remains in the bin')
 })

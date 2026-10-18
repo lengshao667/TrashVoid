@@ -15,7 +15,7 @@ const PUBLIC_CONTEXT_WORDS = new Set([
   'mixmode', 'xshader', 'shader', 'startup', 'scripts', 'pycache', 'resources', 'node_modules',
   'site-packages', 'blender', 'jianyingpro', 'capcut', 'steam', 'unreal', 'unity'
 ])
-const EXACT_PUBLIC_NAMES = new Set(['nodeitems_builtins'])
+const EXACT_PUBLIC_NAMES = new Set(['nodeitems_builtins', '.ipynb_checkpoints', '__pycache__', 'node_modules', '.ghcp-appmod'])
 const PRIVATE_WORDS = new Set(['private', 'secret', 'salary', 'payroll', 'password', 'passwd', 'token', 'apikey', 'phone', 'address', 'resume', 'idcard', 'bank', 'medical', 'confidential'])
 const UUID = /^[a-f0-9]{8}-[a-f0-9-]{20,}$/i
 const HASH = /^[a-f0-9]{16,}$/i
@@ -29,6 +29,8 @@ function publicNameClues(target, type) {
   if (type !== 'folder' && type !== 'file') return []
   const base = path.basename(String(target || ''))
   const stem = type === 'file' ? path.basename(base, path.extname(base)) : base
+  // Keep a fixed compound identifier intact; "checkpoints" alone names unrelated products.
+  if (type === 'folder' && EXACT_PUBLIC_NAMES.has(stem.toLowerCase())) return [stem.toLowerCase()]
   if (!stem || /[^\x00-\x7f]/.test(stem) || UUID.test(stem) || HASH.test(stem)) return []
   const words = splitWords(stem)
   if (!words.length || words.some(word => PRIVATE_WORDS.has(word))) return []

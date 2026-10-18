@@ -1,5 +1,8 @@
 const fsp = require('node:fs/promises')
 const path = require('node:path')
+const { storageContext } = require('./cloud-storage')
+const { inspectPlainPath, validateFileSnapshot, fileIdentity } = require('./file-operation-guard')
+const { storageFailure } = require('./file-storage-state')
 
 function normalize(targetPath) {
   return path.win32.normalize(targetPath).replace(/[\\/]$/, '').toLowerCase()
@@ -11,10 +14,13 @@ function isSameOrInside(targetPath, rootPath) {
   return target === root || target.startsWith(`${root}\\`)
 }
 
-async function validateCleanupTarget(item) {
+async function validateCleanupTarget(item, exclusions = []) {
   if (typeof item.path !== 'string' || !path.isAbsolute(item.path)) return false
+  if (storageContext(item.path)) return false
   const targetStat = await fsp.lstat(item.path)
   if (targetStat.isSymbolicLink()) return false
+  await inspectPlainPath(item.path, exclusions)
+  if (item.fileIdentity) await validateFileSnapshot(item, exclusions)
   if (!item.ruleId) return true
   if (typeof item.ruleRoot !== 'string' || !path.isAbsolute(item.ruleRoot)) return false
   if (!isSameOrInside(item.path, item.ruleRoot)) return false
@@ -29,6 +35,7 @@ async function validateCleanupTarget(item) {
 }
 
 async function trashSafeItems(items, trashItem, onProgress, options = {}) {
+  const context = await require('./file-action-context').canonicalActionContext({ exclusions: options.exclusions || [] })
   const allowCaution = options.allowCaution === true
   const runningProcessNames = options.runningProcessNames
   const runningServiceNames = options.runningServiceNames
@@ -88,12 +95,12 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     }
 
     try {
-      if (!(await validateCleanupTarget(item))) {
+      if (!(await validateCleanupTarget(item, context.exclusions))) {
         pushResult(item, { id: item.id, status: 'unsafe-path', count: 0, bytes: 0 })
         continue
       }
-    } catch {
-      pushResult(item, { id: item.id, status: 'unreadable', count: 0, bytes: 0 })
+    } catch (error) {
+      pushResult(item, { id: item.id, status: error.code === 'ESTORAGE' ? 'unsafe-path' : 'unreadable', count: 0, bytes: 0, reason: storageFailure(error) })
       continue
     }
 
@@ -108,16 +115,18 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
           }
         }
         if (!await canContinue()) break
-        await trashItem(item.path)
+        if (!await validateCleanupTarget(item, context.exclusions)) throw Object.assign(new Error('路径已经变化，请重新扫描。'), { code: 'ESTALE', storageMessage: '路径已经变化，请重新扫描。' })
+        const actual = await inspectPlainPath(item.path, context.exclusions)
+        await trashItem(actual.target)
         pushResult(item, {
           id: item.id,
           status: 'trashed',
           count: 1,
           bytes: stat.isFile() ? stat.size : item.bytes || 0,
-          trashedPaths: [item.path]
+          trashedPaths: [actual.target]
         })
-      } catch {
-        pushResult(item, { id: item.id, status: 'unreadable', count: 0, bytes: 0 })
+      } catch (error) {
+        pushResult(item, { id: item.id, status: 'unreadable', count: 0, bytes: 0, reason: storageFailure(error) })
       }
       continue
     }
@@ -125,32 +134,37 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     let entries
     try {
       entries = await fsp.readdir(item.path, { withFileTypes: true })
-    } catch {
-      pushResult(item, { id: item.id, status: 'unreadable', count: 0, bytes: 0 })
+    } catch (error) {
+      pushResult(item, { id: item.id, status: 'unreadable', count: 0, bytes: 0, reason: storageFailure(error) })
       continue
     }
 
     let count = 0
     let bytes = 0
     let failed = 0
+    let failureReason = ''
     const trashedPaths = []
 
     for (const entry of entries) {
       if (!await canContinue()) break
       const childPath = path.join(item.path, entry.name)
       try {
-        if (!await validateCleanupTarget({ ...item, path: childPath })) {
+        if (!await validateCleanupTarget({ ...item, path: childPath }, context.exclusions)) {
           failed += 1
           continue
         }
         const stat = await fsp.stat(childPath)
+        const childSnapshot = stat.isFile() ? { ...item, path: childPath, bytes: stat.size, mtimeMs: stat.mtimeMs, fileIdentity: fileIdentity(stat) } : { ...item, path: childPath }
         if (!await canContinue()) break
-        await trashItem(childPath)
+        if (!await validateCleanupTarget(childSnapshot, context.exclusions)) throw Object.assign(new Error('路径已经变化，请重新扫描。'), { code: 'ESTALE', storageMessage: '路径已经变化，请重新扫描。' })
+        const actual = await inspectPlainPath(childPath, context.exclusions)
+        await trashItem(actual.target)
         count += 1
         bytes += stat.isFile() ? stat.size : 0
-        trashedPaths.push(childPath)
-      } catch {
+        trashedPaths.push(actual.target)
+      } catch (error) {
         failed += 1
+        if (error.code || error.storageMessage) failureReason ||= storageFailure(error)
       }
     }
 
@@ -160,6 +174,7 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
       count,
       bytes,
       failed,
+      ...(failureReason ? { reason: failureReason } : {}),
       trashedPaths
     })
   }
@@ -177,6 +192,7 @@ async function trashExplicitFiles(filePaths, trashItem) {
   const results = []
   for (const filePath of filePaths) {
     try {
+      await inspectPlainPath(filePath)
       const stat = await fsp.stat(filePath)
       await trashItem(filePath)
       results.push({ path: filePath, status: 'trashed', bytes: stat.isFile() ? stat.size : 0 })

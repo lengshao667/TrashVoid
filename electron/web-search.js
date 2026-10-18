@@ -9,8 +9,18 @@ const FORMAT_SEARCH_HINTS = new Map([
 const GENERIC_CLUES = new Set(['builtins', 'resources', 'data', 'scripts', 'startup', 'pycache', 'cache', 'asset', 'assets', 'package', 'node'])
 const SOFTWARE_ALIASES = new Map([
   ['剪映专业版', ['剪映', 'CapCut', 'JianyingPro']], ['CapCut', ['剪映', '剪映专业版', 'JianyingPro']],
-  ['《霍格沃茨之遗》', ['Hogwarts Legacy']], ['Microsoft Edge', ['Edge']], ['Visual Studio Code', ['VS Code']]
+  ['《霍格沃茨之遗》', ['Hogwarts Legacy']], ['Microsoft Edge', ['Edge']], ['Visual Studio Code', ['VS Code']],
+  ['FlashCenter', ['Flash Center', 'Flash中心', 'Flash 中心']]
 ])
+
+function softwareNames(value) {
+  const normalize = text => String(text || '').toLowerCase().replace(/[\s._-]/g, '')
+  const name = normalize(value)
+  for (const [canonical, aliases] of SOFTWARE_ALIASES) {
+    if ([canonical, ...aliases].some(alias => normalize(alias) === name)) return [...new Set([value, canonical, ...aliases])]
+  }
+  return value ? [value] : []
+}
 
 function validateSearchTerm(value = '') {
   if (typeof value !== 'string') throw new Error('搜索关键词格式无效')
@@ -26,7 +36,9 @@ function searchQuery(features = {}, searchTerm = '') {
   }
   add(validateSearchTerm(searchTerm))
   add(features.software)
+  if (features.productIdentity && !features.identityConflict) add(features.productIdentity.publisher)
   if (features.objectType === '应用') {
+    softwareNames(features.software).slice(1, 3).forEach(add)
     add(features.applicationPublisher)
     return `${[...new Set(parts)].join(' ')} 官方 主要功能 用途`.slice(0, MAX_QUERY)
   }
@@ -54,8 +66,8 @@ function searchClues(features = {}, searchTerm = '') {
   const clean = values => [...new Set(values.map(value => String(value || '').trim().toLowerCase())
     .filter(value => value.length > 1 && !['未确定', '未知', 'windows', '软件', '文件', '文件夹', '用途', '应用'].includes(value)))].slice(0, 12)
   return {
-    identity: clean([searchTerm, ...(features.publicNameClues || []).filter(clue => !GENERIC_CLUES.has(String(clue).toLowerCase())), ...(features.translatedNameClues || []).map(item => item.meaning)]),
-    software: clean([features.software, ...(SOFTWARE_ALIASES.get(features.software) || [])]),
+    identity: clean([searchTerm, ...(features.objectType === '应用' ? softwareNames(features.software) : []), ...(features.publicNameClues || []).filter(clue => !GENERIC_CLUES.has(String(clue).toLowerCase())), ...(features.translatedNameClues || []).map(item => item.meaning)]),
+    software: clean(softwareNames(features.software)),
     context: clean((features.publicContextClues || []).filter(clue => !GENERIC_CLUES.has(String(clue).toLowerCase()))),
     format: clean(features.extension && !['未知', '不适用（文件夹）', '.bin', '.dat', '.tmp', '.exe', '.log'].includes(features.extension) ? [features.extension] : [])
   }
@@ -73,6 +85,9 @@ function isOfficialSource(row, features = {}) {
   const hostIs = host => domain === host || domain.endsWith(`.${host}`)
   if (features.extension === '.pyc' && hostIs('python.org')) return true
   if (features.software === 'Blender' && (hostIs('blender.org') || (hostIs('github.com') && /github\.com\/blender\/blender(?:\/|$)/i.test(url)))) return true
+  if (features.software === 'Jupyter' && (hostIs('jupyter.org') || ['jupyter-notebook.readthedocs.io', 'jupyter-server.readthedocs.io'].some(hostIs) ||
+      (hostIs('github.com') && /github\.com\/(?:jupyter\/notebook|jupyter-server\/jupyter_server)(?:\/|$)/i.test(url)))) return true
+  if (softwareNames(features.software).includes('FlashCenter') && hostIs('flash.cn')) return true
   if (['剪映专业版', 'CapCut'].includes(features.software) && ['jianying.com', 'capcut.com', 'bytedance.com', 'douyin.com'].some(hostIs)) return true
   return false
 }
@@ -159,4 +174,4 @@ async function searchWeb(provider, key, query, transportOrSignal = requestJson, 
   return normalizeResults(provider, data)
 }
 
-module.exports = { SEARCH_PROVIDERS, searchQuery, searchWeb, normalizeResults, rankSearchResults, validateSearchTerm, MAX_QUERY, MAX_RESULTS }
+module.exports = { SEARCH_PROVIDERS, searchQuery, searchWeb, normalizeResults, rankSearchResults, softwareNames, validateSearchTerm, MAX_QUERY, MAX_RESULTS }

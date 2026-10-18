@@ -39,11 +39,11 @@
     },
     {
       "id": "edge.web-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Edge 网页缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
+      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
       "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache", "operation": "delete-children" },
       "profilePattern": "^(Default|Profile \\d+)$",
       "processNames": ["msedge.exe"],
@@ -52,16 +52,16 @@
       "result": "不会删除收藏夹、密码和登录资料，网页第一次重新打开时可能稍慢。",
       "plainSummary": "这是 Edge 网页缓存，建议关闭 Edge 后删除；不会删除收藏夹和密码。",
       "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152.0.4191.53 本机验证；同 User Data 布局版本", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-09-03" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-10-15" },
       "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cookies", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Cache\\data_0"] }
     },
     {
       "id": "edge.code-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Edge 脚本缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
+      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
       "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache", "operation": "delete-children" },
       "profilePattern": "^(Default|Profile \\d+)$",
       "processNames": ["msedge.exe"],
@@ -70,7 +70,7 @@
       "result": "不会删除账号和网页资料，首次打开部分网页时可能重新编译脚本。",
       "plainSummary": "这是 Edge 脚本缓存，建议关闭 Edge 后删除；账号和网页资料不会受影响。",
       "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152.0.4191.53 本机验证；同 User Data 布局版本", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-09-03" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-10-15" },
       "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Profile 1\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Profile 1\\Login Data", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Code Cache\\index"] }
     },
     {
@@ -147,11 +147,11 @@
     },
     {
       "id": "edge.gpu-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Edge 图形缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
+      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
       "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache", "operation": "delete-children" },
       "profilePattern": "^(Default|Profile \\d+)$",
       "processNames": ["msedge.exe"],
@@ -160,7 +160,7 @@
       "result": "不会删除账号、收藏夹和密码，关闭 Edge 后可以安全重新生成。",
       "plainSummary": "这是 Edge 图形缓存，建议关闭 Edge 后删除；账号和收藏夹不会受影响。",
       "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152.0.4191.53 本机验证；同 User Data 布局版本", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-09-03" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-10-15" },
       "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\History", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\GPUCache\\data_0"] }
     }
   ]

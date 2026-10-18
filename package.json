@@ -6,7 +6,7 @@
   "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/build-current.cjs",
     "preview": "vite preview",
     "electron": "electron .",
     "start": "electron .",
@@ -14,29 +14,30 @@
     "test:explanations": "node --test electron/file-explainer.test.js",
     "test:capacity-performance": "node --expose-gc scripts/benchmark-capacity.cjs --worker",
     "verify:release": "node scripts/release-check.cjs",
+    "deliver": "node scripts/deliver.cjs",
     "rules:keygen": "node scripts/create-rule-signing-key.js",
     "rules:sign": "node scripts/sign-rule-package.js",
     "build:icon": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/generate-icon.ps1",
-    "dist": "pnpm build:icon && electron-builder",
-    "dist:signed": "pnpm build:icon && electron-builder --config.win.signAndEditExecutable=true --config.forceCodeSigning=true",
+    "dist": "node scripts/deliver.cjs",
+    "dist:signed": "pnpm build:icon && electron-builder --config.win.signAndEditExecutable=true --config.win.signExecutable=true --config.forceCodeSigning=true",
     "verify:signature": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-windows-signature.ps1"
   },
   "dependencies": {
-    "@element-plus/icons-vue": "^2.3.1",
-    "element-plus": "^2.7.8",
-    "vue": "^3.4.38"
+    "@element-plus/icons-vue": "2.3.2",
+    "element-plus": "2.14.4",
+    "vue": "3.5.42"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^5.1.2",
-    "electron": "^28.3.3",
-    "electron-builder": "^24.13.3",
-    "vite": "^5.4.2"
+    "@vitejs/plugin-vue": "5.2.4",
+    "electron": "44.7.0",
+    "electron-builder": "26.15.0",
+    "vite": "6.4.3"
   },
   "build": {
     "appId": "com.trashvoid.app",
     "productName": "TrashVoid",
     "asar": true,
-    "electronDist": "node_modules/.pnpm/electron@28.3.3/node_modules/electron/dist",
+    "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "release"
     },
@@ -49,6 +50,7 @@
     "win": {
       "icon": "build/trashvoid.ico",
       "signAndEditExecutable": false,
+      "signExecutable": false,
       "target": [
         "nsis"
       ]

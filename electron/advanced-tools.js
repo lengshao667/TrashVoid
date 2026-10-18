@@ -4,7 +4,8 @@ const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { fileIdentity, hashFileSnapshot } = require('./file-operation-guard')
+const { fileIdentity, hashFileSnapshot, statTimeMs } = require('./file-operation-guard')
+const { assertLocalStoragePath } = require('./file-storage-state')
 const { listUserSoftware } = require('./software-catalog')
 const { describeSoftwarePurpose } = require('./software-purpose')
 const { mergeInstalledSoftware } = require('./application-identity')
@@ -15,7 +16,7 @@ const MAX_FILES = 120000
 const MAX_HASH_FILES = 4000
 const MAX_FULL_SCAN_MS = 60000
 const RECYCLE_RETENTION_DAYS = new Set([7, 30, 60])
-const WINDOWS_FILETIME_EPOCH_MS = 11644473600000n
+const { parseRecycleMetadataBuffer, readRecycleMetadata } = require('./recycle-metadata')
 const execFileAsync = (...args) => new Promise((resolve, reject) => execFile(...args, (error, stdout) => error ? reject(error) : resolve(stdout)))
 
 function parseRegistryNumber(value) {
@@ -122,6 +123,17 @@ async function getUserAnalysisRoots(drive) {
 }
 
 async function collectFiles(roots, { maxFiles = MAX_FILES, maxDurationMs = MAX_FULL_SCAN_MS, signal } = {}) {
+  const { unifiedRuntime, indexedFiles, volumeRoot } = require('./unified-runtime')
+  const shared = unifiedRuntime()
+  if (shared) {
+    const files = [], states = new Map()
+    for (const root of roots) { const snapshot = await shared.ensure(volumeRoot(root)); states.set(volumeRoot(root), snapshot.state) }
+    for await (const row of indexedFiles(roots, { signal })) { files.push({ path: row.path, size: row.bytes, modifiedAt: row.mtimeMs, links: row.links, fileIdentity: row.fileIdentity }); states.set(volumeRoot(row.path), row.scanState) }
+    const unreadable = [...states.values()].reduce((sum, state) => sum + state.unreadable, 0)
+    return { files, scannedFiles: [...states.values()].reduce((sum, state) => sum + state.files, 0), unreadable,
+      linksSkipped: [...states.values()].reduce((sum, state) => sum + state.linksSkipped, 0), maxFiles: null, maxDurationMs: null,
+      source: 'unified', partial: Boolean(signal?.aborted || [...states.values()].some(state => state.partial)) }
+  }
   const queue = [...roots]
   let queueIndex = 0
   const files = []
@@ -133,6 +145,7 @@ async function collectFiles(roots, { maxFiles = MAX_FILES, maxDurationMs = MAX_F
     queueIndex += 1
     let entries
     try {
+      await assertLocalStoragePath(current)
       entries = await fsp.readdir(current, { withFileTypes: true })
     } catch {
       unreadable++
@@ -146,8 +159,8 @@ async function collectFiles(roots, { maxFiles = MAX_FILES, maxDurationMs = MAX_F
         if (entry.isSymbolicLink()) { linksSkipped++; continue }
         if (entry.isDirectory()) queue.push(entryPath)
         else if (entry.isFile()) {
-          const stat = await fsp.stat(entryPath)
-          files.push({ path: entryPath, size: stat.size, modifiedAt: stat.mtimeMs, fileIdentity: fileIdentity(stat) })
+          const stat = await fsp.stat(entryPath, { bigint: true })
+          files.push({ path: entryPath, size: Number(stat.size), modifiedAt: statTimeMs(stat), links: Number(stat.nlink), fileIdentity: fileIdentity(stat) })
         }
       } catch {
         unreadable++
@@ -215,11 +228,31 @@ function explainAdvancedFile(targetPath) {
 }
 
 async function findLargeFiles(drive, options = {}) {
-  const result = await collectFiles(getFullDriveRoots(drive), options)
+  const { unifiedRuntime, volumeRoot } = require('./unified-runtime')
+  const shared = unifiedRuntime(), roots = options.roots || getFullDriveRoots(drive)
+  if (shared && roots.length === 1) {
+    const snapshot = await require('./unified-runtime').waitForIndex(shared, volumeRoot(roots[0]), options.signal)
+    const release = shared.retain(snapshot)
+    const loadPage = async (offset = 0, limit = 50) => {
+      const reader = require('./unified-index-store').indexReader(snapshot.filename)
+      try {
+        const page = reader.page(roots[0], { offset, limit })
+        return { ...page, items: page.items.map(file => ({ id: 'large-' + snapshot.generation + '-' + file.id,
+          name: file.name, path: file.path, bytes: file.bytes, mtimeMs: file.mtimeMs, fileIdentity: file.fileIdentity,
+          sizeGb: toGb(file.bytes), ...explainAdvancedFile(file.path) })) }
+      } finally { reader.close() }
+    }
+    let first
+    try { first = await loadPage() } catch (error) { release(); throw error }
+    return { ...first, loadPage, dispose: release, paged: true, scannedFiles: snapshot.state.files, partial: snapshot.state.partial,
+      unreadable: snapshot.state.unreadable, source: 'unified', scopeLabel: '所选磁盘完整文件清单', resultLimited: false,
+      sourceNote: '使用本盘统一完整扫描，全部结果可分页查看，不再次遍历磁盘。', scannedAt: snapshot.state.scannedAt }
+  }
+  const result = await collectFiles(roots, options)
   return {
     items: result.files
       .sort((a, b) => b.size - a.size)
-      .slice(0, 50)
+      .slice(0, result.source === 'unified' ? undefined : 50)
       .map((file, index) => {
         const explanation = explainAdvancedFile(file.path)
         return {
@@ -235,21 +268,32 @@ async function findLargeFiles(drive, options = {}) {
         }
       }),
     scannedFiles: result.scannedFiles,
-    partial: result.partial, unreadable: result.unreadable, source: 'fresh', scopeLabel: '所选磁盘根目录',
-    displayLimit: 50, resultLimited: result.files.length > 50,
-    sourceNote: `独立扫描所选磁盘，最多检查 ${result.maxFiles} 个文件、遍历 ${result.maxDurationMs / 1000} 秒，展示容量最大的 50 项。`
+    partial: result.partial, unreadable: result.unreadable, source: result.source || 'fresh', scopeLabel: '所选磁盘根目录',
+    displayLimit: result.source === 'unified' ? null : 50, resultLimited: result.source !== 'unified' && result.files.length > 50,
+    sourceNote: result.source === 'unified' ? '使用本盘统一完整扫描，全部结果可分页查看，不再次遍历磁盘。' : `独立扫描所选磁盘，最多检查 ${result.maxFiles} 个文件、遍历 ${result.maxDurationMs / 1000} 秒，展示容量最大的 50 项。`
   }
 }
 
-async function findDuplicates(drive, { signal } = {}) {
-  const result = await collectFiles(await getUserAnalysisRoots(drive), {
+async function findDuplicates(drive, { signal, roots, context, onProgress } = {}) {
+  const shared = require('./unified-runtime').unifiedRuntime()
+  if (shared) return require('./indexed-duplicates').findIndexedDuplicates(roots || getFullDriveRoots(drive), { signal, context, onProgress })
+  const result = await collectFiles(roots || (shared ? getFullDriveRoots(drive) : await getUserAnalysisRoots(drive)), {
     maxFiles: MAX_HASH_FILES,
     maxDurationMs: 30000, signal
   })
   const files = result.files
   const bySize = new Map()
+  const seenPaths = new Set(), seenFiles = new Set()
+  let sharedFilesSkipped = 0
   for (const file of files) {
     if (file.size === 0) continue
+    const location = path.resolve(file.path).toLowerCase()
+    if (seenPaths.has(location)) continue
+    seenPaths.add(location)
+    if (file.links > 1) { sharedFilesSkipped++; continue }
+    const identity = file.fileIdentity.ino !== '0' ? `${file.fileIdentity.dev}:${file.fileIdentity.ino}` : location
+    if (seenFiles.has(identity)) continue
+    seenFiles.add(identity)
     const sameSize = bySize.get(file.size) || []
     sameSize.push(file)
     bySize.set(file.size, sameSize)
@@ -264,7 +308,8 @@ async function findDuplicates(drive, { signal } = {}) {
     for (const file of sameSize) {
       if (signal?.aborted) break
       try {
-        const { hash } = await hashFileSnapshot({ path: file.path, bytes: file.size, mtimeMs: file.modifiedAt, fileIdentity: file.fileIdentity }, [], { signal })
+        const { hash, links } = await hashFileSnapshot({ path: file.path, bytes: file.size, mtimeMs: file.modifiedAt, fileIdentity: file.fileIdentity }, [], { signal })
+        if (links > 1) { sharedFilesSkipped++; continue }
         const sameHash = byHash.get(hash) || []
         sameHash.push(file)
         byHash.set(hash, sameHash)
@@ -305,11 +350,11 @@ async function findDuplicates(drive, { signal } = {}) {
   return {
     groups: groups
       .sort((a, b) => b.reclaimableBytes - a.reclaimableBytes || b.bytes - a.bytes)
-      .slice(0, 50),
+      .slice(0, shared ? undefined : 50),
     scannedFiles: result.scannedFiles,
-    partial: Boolean(result.partial || hashFailures || signal?.aborted), hashFailures, unreadable: result.unreadable,
-    scopeLabel: '用户资料与选定目录，非全盘', displayLimit: 50, resultLimited: groups.length > 50,
-    sourceNote: `在用户资料与选定目录中最多收集 ${MAX_HASH_FILES} 个文件，再逐份核对内容；展示最多 50 组。这里不是完整磁盘查重。`
+    partial: Boolean(result.partial || hashFailures || signal?.aborted), hashFailures, unreadable: result.unreadable, sharedFilesSkipped,
+    scopeLabel: shared ? '所选磁盘完整文件清单' : '用户资料与选定目录，非全盘', displayLimit: shared ? null : 50, resultLimited: !shared && groups.length > 50,
+    sourceNote: shared ? '使用本盘统一完整清单，按需核对全部候选内容。共享同一实体的硬链接不计作可释放副本，移入回收站仍占空间。' : `在用户资料与选定目录中最多收集 ${MAX_HASH_FILES} 个文件，再逐份核对内容；展示最多 50 组。这里不是完整磁盘查重。${sharedFilesSkipped ? `已跳过 ${sharedFilesSkipped} 个共享同一份数据的文件位置，不计为可清理副本。` : ''}副本大小不是实际释放空间，移入回收站后仍占空间。`
   }
 }
 
@@ -369,34 +414,6 @@ function isRecycleManifestValid(manifest, nowMs = Date.now()) {
   } catch {
     return false
   }
-}
-
-function parseRecycleMetadataBuffer(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 24) return null
-  const version = buffer.readBigInt64LE(0)
-  const originalBytes = buffer.readBigInt64LE(8)
-  const deletedFileTime = buffer.readBigInt64LE(16)
-  if (![1n, 2n].includes(version) || originalBytes < 0n || originalBytes > BigInt(Number.MAX_SAFE_INTEGER)) return null
-  if (deletedFileTime <= WINDOWS_FILETIME_EPOCH_MS * 10000n) return null
-
-  const deletedAtMs = Number((deletedFileTime / 10000n) - WINDOWS_FILETIME_EPOCH_MS)
-  if (!Number.isSafeInteger(deletedAtMs) || deletedAtMs <= 0 || deletedAtMs > Date.now() + 24 * 60 * 60 * 1000) return null
-  let originalPath = ''
-  if (version === 1n && buffer.length > 24) {
-    originalPath = buffer.subarray(24, Math.min(buffer.length, 24 + 520)).toString('utf16le').split('\0')[0]
-  } else if (version === 2n && buffer.length >= 28) {
-    const characterCount = buffer.readUInt32LE(24)
-    const end = 28 + characterCount * 2
-    if (characterCount < 1 || characterCount > 32768 || end > buffer.length) return null
-    originalPath = buffer.subarray(28, end).toString('utf16le').replace(/\0+$/g, '')
-  }
-  return { bytes: Number(originalBytes), deletedAtMs, originalPath }
-}
-
-async function readRecycleMetadata(metadataPath) {
-  const stat = await fsp.stat(metadataPath)
-  if (!stat.isFile() || stat.size < 24 || stat.size > 64 * 1024) return null
-  return parseRecycleMetadataBuffer(await fsp.readFile(metadataPath))
 }
 
 async function listCurrentUserRecycleRoots() {
@@ -594,7 +611,7 @@ function isSafeRecycleOriginalPath(originalPath, recycleRoot) {
   return original !== recycle && !original.startsWith(`${recycle}\\`)
 }
 
-async function listPairedRecycleEntries(roots) {
+async function listPairedRecycleEntries(roots, { excludeMetadataPaths = new Set() } = {}) {
   const items = []
   for (const recycleRoot of roots) {
     let entries
@@ -606,6 +623,7 @@ async function listPairedRecycleEntries(roots) {
     for (const entry of entries) {
       if (!entry.isFile() || !/^\$I.+/i.test(entry.name)) continue
       const metadataPath = path.join(recycleRoot, entry.name)
+      if (excludeMetadataPaths.has(normalizeRecyclePath(metadataPath))) continue
       const payloadPath = path.join(recycleRoot, `$R${entry.name.slice(2)}`)
       try {
         const [metadata, payloadStat] = await Promise.all([
@@ -633,11 +651,16 @@ async function listPairedRecycleEntries(roots) {
 
 async function captureRecycleBinState(roots) {
   const allowedRoots = roots || await listCurrentUserRecycleRoots()
-  const entries = await listPairedRecycleEntries(allowedRoots)
-  return {
-    roots: allowedRoots,
-    metadataPaths: entries.map(item => normalizeRecyclePath(item.metadataPath))
+  const metadataPaths = []
+  for (const root of allowedRoots) {
+    await assertLocalStoragePath(root)
+    for (const entry of await fsp.readdir(root, { withFileTypes: true })) {
+      // A conservative name-only baseline also excludes old invalid/unpaired
+      // entries; parsing every old record is unnecessary and can take minutes.
+      if (entry.isFile() && /^\$I.+/i.test(entry.name)) metadataPaths.push(normalizeRecyclePath(path.join(root, entry.name)))
+    }
   }
+  return { roots: allowedRoots, metadataPaths }
 }
 
 async function findNewRecycleItems(originalPaths, beforeState, { deletedAfterMs = 0, nowMs = Date.now() } = {}) {
@@ -645,7 +668,7 @@ async function findNewRecycleItems(originalPaths, beforeState, { deletedAfterMs 
   const before = new Set(beforeState.metadataPaths || [])
   const wanted = new Set(originalPaths.filter(value => typeof value === 'string' && path.isAbsolute(value)).map(normalizeRecyclePath))
   const matches = new Map()
-  for (const item of await listPairedRecycleEntries(beforeState.roots)) {
+  for (const item of await listPairedRecycleEntries(beforeState.roots, { excludeMetadataPaths: before })) {
     const original = normalizeRecyclePath(item.originalPath)
     if (before.has(normalizeRecyclePath(item.metadataPath)) || !wanted.has(original)) continue
     if (item.deletedAtMs < deletedAfterMs - 5000 || item.deletedAtMs > nowMs + 5000) continue
@@ -1085,68 +1108,9 @@ async function listInstalledApps({ measureDirectories = false } = {}) {
   return mergeInstalledSoftware(userSoftware, registeredApps, appxApps)
 }
 
-async function findLeftovers() {
-  const apps = await listRegisteredApps()
-  const roots = [process.env.APPDATA, process.env.LOCALAPPDATA, process.env.PROGRAMDATA].filter(Boolean)
-  const leftovers = []
-
-  async function measureDirectory(root) {
-    const stack = [root]
-    let bytes = 0
-    let visited = 0
-    while (stack.length > 0 && visited < 5000) {
-      const current = stack.pop()
-      let children
-      try {
-        children = await fsp.readdir(current, { withFileTypes: true })
-      } catch {
-        continue
-      }
-      for (const child of children) {
-        if (visited >= 5000) break
-        const childPath = path.join(current, child.name)
-        try {
-          if (child.isDirectory()) stack.push(childPath)
-          else if (child.isFile()) bytes += (await fsp.stat(childPath)).size
-        } catch {
-          // The directory can change while it is being measured.
-        }
-        visited += 1
-      }
-    }
-    return bytes
-  }
-
-  for (const root of roots) {
-    let entries
-    try {
-      entries = await fsp.readdir(root, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      const related = apps.find((app) => isStrongLeftoverMatch(app, entry.name))
-      if (!related) continue
-      const bytes = await measureDirectory(path.join(root, entry.name))
-      const leftoverPath = path.join(root, entry.name)
-      leftovers.push({
-        id: `leftover-${crypto.createHash('sha256').update(leftoverPath).digest('hex').slice(0, 24)}`,
-        name: `${related.name}：${entry.name}`,
-        path: leftoverPath,
-        sizeMb: Number((bytes / 1024 ** 2).toFixed(1)),
-        risk: 'caution',
-        what: `与“${related.name}”同名的软件数据目录。`,
-        result: '删除前请确认软件已经卸载，并且目录中没有账号、存档或配置。',
-        plainSummary: `这是与“${related.name}”同名的软件数据目录，只有确认软件已经卸载且数据不再需要时才建议删除。`,
-        explanationSource: 'directory-rule',
-        explanationConfidence: 0.78,
-        explanationEvidence: ['目录名与软件登记名称完全匹配', '安装位置不存在', '没有可用的卸载命令']
-      })
-    }
-  }
-
-  return leftovers.slice(0, 100)
+async function findLeftovers(options = {}) {
+  const { findHistoricalLeftovers } = require('./historical-leftovers')
+  return (await findHistoricalLeftovers({ ...options, registered: options.registered || await listRegisteredApps() })).items
 }
 
 module.exports = {

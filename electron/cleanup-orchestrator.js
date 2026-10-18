@@ -1,13 +1,23 @@
 const { reviewCleanupCandidates, partitionCleanupCandidates } = require('./cleanup-semantic-guard')
 
-async function trashReviewedItems(items, deps, { allowCaution = false, onProgress, shouldContinue } = {}) {
-  const review = await reviewCleanupCandidates(items, { lstat: deps.lstat })
+async function trashReviewedItems(items, deps, { allowCaution = false, onProgress, shouldContinue, exclusions = [] } = {}) {
+  const review = { allowedIds: [], reviewIds: [], reasons: {} }
+  for (let offset = 0; offset < items.length; offset += 500) {
+    if (shouldContinue && !await shouldContinue()) {
+      return { count: 0, bytes: 0, failed: 0, results: [], status: 'cancelled' }
+    }
+    const batch = await reviewCleanupCandidates(items.slice(offset, offset + 500), { lstat: deps.lstat })
+    review.allowedIds.push(...batch.allowedIds)
+    review.reviewIds.push(...batch.reviewIds)
+    Object.assign(review.reasons, batch.reasons)
+  }
   const { allowedItems, reviewResults } = partitionCleanupCandidates(items, review)
   const result = await deps.trashSafeItems(allowedItems, deps.trashItem, progress => {
     onProgress?.({ ...progress, total: items.length })
   }, {
     allowCaution,
     shouldContinue,
+    exclusions,
     runningProcessNames: await deps.listRunningProcessNames(),
     runningServiceNames: await deps.listRunningServiceNames(allowedItems.flatMap(item => item.serviceNames || []))
   })

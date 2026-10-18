@@ -4,7 +4,9 @@ const { randomUUID } = require('node:crypto')
 const { explainAdvancedFile, listInstalledApps } = require('./advanced-tools')
 const { measureSoftwareDirectory } = require('./software-catalog')
 const { validateFileSnapshot, fileIdentity } = require('./file-operation-guard')
+const { assertLocalStoragePath } = require('./file-storage-state')
 const { fileActionPolicy } = require('./file-action-policy')
+const { enrichRecognitionRows } = require('./recognition-engine')
 const MAX_SEARCH_MS = 30000
 const MAX_RESULTS = 1000
 const SKIPPED_DIRECTORIES = new Set(['$recycle.bin', 'system volume information'])
@@ -29,6 +31,8 @@ function insideRoots(target, roots) {
 }
 
 async function searchLocal(roots, query, signal, progress = () => {}, options = {}, dependencies = {}) {
+  const { unifiedRuntime, indexedFiles } = require('./unified-runtime')
+  const shared = unifiedRuntime()
   const filters = normalizeSearchOptions(options)
   const text = String(query || '').trim().replace(/^"(.*)"$/, '$1')
   if (text.length > 2000) throw new Error('名称或路径不能超过 2000 字')
@@ -42,6 +46,13 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     searchRoots = [path.resolve(text)]
   }
   const needle = directPath ? normalizedPath(text) : text.toLowerCase()
+  if (shared && filters.kind !== 'software') {
+    return require('./indexed-search').searchIndexed(searchRoots, needle, filters, {
+      signal, progress,
+      softwareSearch: () => searchLocal(roots, query, signal, () => {}, { ...options, kind: 'software' }, dependencies),
+      fileContext: dependencies.fileContext || (async () => ({ apps: [], exclusions: [] }))
+    })
+  }
   const items = []
   const seen = new Set()
   let checked = 0
@@ -54,8 +65,8 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
   let stopReason = ''
   let sent = 0
   let lastProgressAt = 0
-  const deadline = Date.now() + MAX_SEARCH_MS
-  const maxResults = dependencies.maxResults ?? MAX_RESULTS
+  const deadline = shared ? Infinity : Date.now() + MAX_SEARCH_MS
+  const maxResults = shared ? Infinity : dependencies.maxResults ?? MAX_RESULTS
   const actionContext = dependencies.fileContext ? await dependencies.fileContext() : { apps: [], exclusions: [] }
   const stopped = () => {
     if (signal?.aborted) stopReason = 'cancelled'
@@ -86,7 +97,7 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     try { software = await (dependencies.listSoftware || listInstalledApps)({ measureDirectories: false }) }
     catch { softwareError = '部分软件信息未能读取' }
     const measurements = new Map()
-    const softwareDeadline = filters.kind === 'all' ? Math.min(deadline, Date.now() + 8000) : deadline
+    const softwareDeadline = shared ? Infinity : filters.kind === 'all' ? Math.min(deadline, Date.now() + 8000) : deadline
     for (const app of software) {
       if (stopped()) break
       const location = app.sizePath || app.executablePath || app.path || app.location || app.shortcutPath
@@ -124,7 +135,19 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
       publish('已找到软件，正在继续搜索')
     }
   }
-  const queue = [...searchRoots]
+  if (shared && filters.kind !== 'software') {
+    const states = new Map()
+    for await (const row of indexedFiles(searchRoots, { signal })) {
+      if (stopped()) break
+      checked++
+      states.set(row.scanState.root, row.scanState)
+      if (normalizedPath(row.path).includes(needle)) await addFile(row.path, { size: row.bytes, mtimeMs: row.mtimeMs, dev: BigInt(row.fileIdentity.dev), ino: BigInt(row.fileIdentity.ino), ctimeNs: BigInt(row.ctimeNs) })
+      publish('正在查询完整文件清单')
+    }
+    unreadable += [...states.values()].reduce((sum, state) => sum + state.unreadable, 0)
+    skippedDirectories += [...states.values()].reduce((sum, state) => sum + state.linksSkipped, 0)
+  }
+  const queue = shared ? [] : [...searchRoots]
   const visited = new Set()
   let cursor = 0
   outer: while (filters.kind !== 'software' && cursor < queue.length) {
@@ -139,6 +162,7 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
       const stat = await fs.lstat(directory)
       if (stat.isSymbolicLink()) { skippedDirectories++; continue }
       if (stat.isFile()) { checked++; await addFile(directory, stat); continue }
+      await assertLocalStoragePath(directory)
       entries = await fs.readdir(directory, { withFileTypes: true })
     } catch { unreadable++; continue }
     for (const entry of entries) {
@@ -160,11 +184,19 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     }
     publish('正在搜索文件')
   }
-  publish(stopReason === 'cancelled' ? '已停止，保留找到的结果' : '搜索完成', true)
   items.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1))
+  if (!signal?.aborted) {
+    const enriched = await enrichRecognitionRows(items, { signal })
+    for (let index = 0; index < items.length; index++) {
+      const before = items[index], after = enriched[index]
+      const decision = fileActionPolicy(after, actionContext)
+      if (after.kind !== 'software') items[index] = { ...after, ...decision, canDelete: before.canDelete === true && decision.canDelete }
+    }
+  }
+  publish(stopReason === 'cancelled' ? '已停止，保留找到的结果' : '搜索完成', true)
   return { items, checked, unreadable, skippedDirectories, filteredBySize, unknownSoftwareSizes, incompleteSoftwareSizes,
     softwareError, stopReason, partial: Boolean(stopReason || unreadable || softwareError || unknownSoftwareSizes || incompleteSoftwareSizes),
-    searchedRoots: searchRoots, maxDurationMs: MAX_SEARCH_MS, maxResults, filters }
+    searchedRoots: searchRoots, maxDurationMs: shared ? null : MAX_SEARCH_MS, maxResults: shared ? null : maxResults, filters, source: shared ? 'unified' : 'fresh' }
 }
 
 async function validateSearchDeletion(item, exclusions, apps) {
@@ -173,6 +205,12 @@ async function validateSearchDeletion(item, exclusions, apps) {
     const decision = fileActionPolicy(item, { apps, exclusions })
     if (!decision.canDelete) throw new Error(decision.reason)
   }
-  return (await validateFileSnapshot(item, exclusions)).target
+  const context = await require('./file-action-context').canonicalActionContext({ apps, exclusions })
+  const { target } = await validateFileSnapshot(item, context.exclusions)
+  if (apps !== undefined) {
+    const decision = fileActionPolicy({ ...item, path: target }, context)
+    if (!decision.canDelete) throw new Error(decision.reason)
+  }
+  return target
 }
 module.exports = { searchLocal, validateSearchDeletion, normalizeSearchOptions }

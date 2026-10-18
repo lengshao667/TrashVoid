@@ -21,11 +21,11 @@
     },
     {
       "id": "edge.media-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Edge 媒体缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
+      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
       "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Media Cache", "operation": "delete-children" },
       "profilePattern": "^(Default|Profile \\d+)$",
       "processNames": ["msedge.exe"],
@@ -34,7 +34,7 @@
       "result": "不会删除下载的视频、收藏夹、密码或登录资料，相关媒体之后可能重新缓冲。",
       "plainSummary": "这是 Edge 网页媒体缓存，建议关闭 Edge 后删除；下载文件和账号资料不会受影响。",
       "source": { "name": "Chromium：Windows User Data 与缓存布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152.0.4191.53 本机验证；同 User Data 布局版本", "method": "媒体缓存精确目录、正反路径样本、Edge 版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "媒体缓存精确目录、正反路径样本、Edge 版本与进程门禁", "status": "verified", "reviewedAt": "2026-10-15" },
       "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Media Cache\\media_0"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Media History", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Media Cache\\media_0"] }
     },
     {

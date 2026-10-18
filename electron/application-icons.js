@@ -1,4 +1,5 @@
 const path = require('node:path')
+const { inspectStoragePath } = require('./file-storage-state')
 
 const IMAGE_EXTENSIONS = new Set(['.ico', '.png', '.jpg', '.jpeg', '.bmp'])
 function resourcePath(value) {
@@ -7,11 +8,12 @@ function resourcePath(value) {
 function simpleName(value) {
   return String(value || '').toLowerCase().replace(/\bv?\d+(?:\.\d+)+(?:\.\d+)?\b/g, '').replace(/[^\p{L}\p{N}]+/gu, '')
 }
-async function findIconInInstallRoot(item, filesystem) {
+async function findIconInInstallRoot(item, filesystem, storageProbe) {
   if (item.source !== 'installed-registry' || !item.location || !/^[a-z]:\\/i.test(item.location)) return ''
   const root = path.win32.resolve(item.location).replace(/\\+$/, '')
   if (/^[a-z]:\\(?:windows|windowsapps|common files|programdata|\$recycle\.bin|system volume information|recovery|users|program files(?: \(x86\))?)$/i.test(root)) return ''
   try {
+    if (!(await storageProbe(root)).allowed) return ''
     let rootStat = await filesystem.lstat(root)
     if (rootStat.isSymbolicLink()) return ''
     if (rootStat.isFile()) return ''
@@ -21,7 +23,7 @@ async function findIconInInstallRoot(item, filesystem) {
     while (queue.length && visitedDirectories < 9) {
       const current = queue.shift(); visitedDirectories++
       let stream, entries = 0
-      try { stream = await filesystem.opendir(current.directory) } catch { continue }
+      try { if (!(await storageProbe(current.directory)).allowed) continue; stream = await filesystem.opendir(current.directory) } catch { continue }
       for await (const entry of stream) {
         if (++entries > 128) break
         const target = path.win32.join(current.directory, entry.name)
@@ -47,7 +49,7 @@ async function findIconInInstallRoot(item, filesystem) {
     return executables.length === 1 ? executables[0].path : ''
   } catch { return '' }
 }
-function createApplicationIconEnricher({ app, filesystem, nativeImage, readWindowsArchitecture, readShellIcons }) {
+function createApplicationIconEnricher({ app, filesystem, nativeImage, readWindowsArchitecture, readShellIcons, storageProbe = inspectStoragePath }) {
   return async function enrich(items) {
     const enriched = new Array(items.length)
     let cursor = 0
@@ -59,6 +61,7 @@ function createApplicationIconEnricher({ app, filesystem, nativeImage, readWindo
         let iconDataUrl = '', iconSource = ''
         async function tryIcon(target) {
           try {
+            if (!(await storageProbe(target)).allowed) return false
             const stat = await filesystem.stat(target)
             if (!stat.isFile()) return false
             let image
@@ -71,7 +74,7 @@ function createApplicationIconEnricher({ app, filesystem, nativeImage, readWindo
         }
         for (const target of candidates) if (await tryIcon(target)) break
         if (!iconDataUrl) {
-          const extracted = await findIconInInstallRoot(item, filesystem)
+          const extracted = await findIconInInstallRoot(item, filesystem, storageProbe)
           if (extracted && !candidates.includes(extracted)) await tryIcon(extracted)
         }
         let architectureLabel = item.architectureLabel || ''
@@ -83,7 +86,13 @@ function createApplicationIconEnricher({ app, filesystem, nativeImage, readWindo
     }
     await Promise.all(Array.from({ length: Math.min(8, items.length) }, worker))
     if (readShellIcons) {
-      const missing = enriched.filter(item => !item.iconDataUrl && item.identityVerified !== false)
+      const missing = []
+      for (const item of enriched) {
+        if (item.iconDataUrl || item.identityVerified === false) continue
+        const location = item.executablePath || item.location
+        if (location && !(await storageProbe(location)).allowed) continue
+        missing.push(item)
+      }
       const { icons: shellIcons, msiPaths } = await readShellIcons(missing)
       for (let index = 0; index < enriched.length; index++) {
         const found = shellIcons.get(enriched[index].id)
@@ -93,6 +102,7 @@ function createApplicationIconEnricher({ app, filesystem, nativeImage, readWindo
           if (msiPath && /^[a-z]:\\/i.test(msiPath)) {
             const candidate = enriched[index]
             try {
+              if (!(await storageProbe(msiPath)).allowed) continue
               const stat = await filesystem.stat(msiPath)
               if (!stat.isFile()) continue
               let image = IMAGE_EXTENSIONS.has(path.extname(msiPath).toLowerCase()) ? nativeImage.createFromPath(msiPath) : null

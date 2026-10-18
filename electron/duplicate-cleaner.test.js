@@ -27,6 +27,15 @@ test('Duplicate deletion verifies all contents and preserves the selected copy',
   assert.equal(result.count, 2)
   assert.deepEqual(result.remainingFiles, [group.files[0]])
 })
+
+test('Selecting a non-first protected keeper deletes every other copy, not the clicked row', async t => {
+  const group = await fixture(t), moved = []
+  group.copies[1].canDelete = false
+  const result = await trashDuplicateGroup(group, group.files[1], async target => moved.push(target))
+  assert.deepEqual(moved, [group.files[0], group.files[2]])
+  assert.deepEqual(result.remainingFiles, [group.files[1]])
+  assert.equal(result.status, 'done')
+})
 test('A changed final copy prevents every move, even with fresh matching metadata', async t => {
   const group = await fixture(t)
   await fs.writeFile(group.files[2], 'different content')
@@ -41,7 +50,7 @@ test('Missing keeper, ignored paths, and protected application copies block dupl
   group.copies[1].canDelete = true
   await assert.rejects(trashDuplicateGroup(group, group.files[0], noTrash, { exclusions: [{ path: group.files[1] }] }), /忽略/)
   await fs.unlink(group.files[0])
-  await assert.rejects(trashDuplicateGroup(group, group.files[0], noTrash), /ENOENT/)
+  await assert.rejects(trashDuplicateGroup(group, group.files[0], noTrash), error => error.code === 'ENOENT')
 })
 test('Keeper disappearing mid-batch stops the next move and reports actual progress', async t => {
   const group = await fixture(t), moved = []

@@ -1,11 +1,21 @@
 <script setup>
+import { locatePath, confirmFileTrash, notifyTrashed } from '../utils/file-actions.mjs'
+import { FILE_TRASH_LABEL } from '../utils/file-action-copy.mjs'
+import { plainLanguage } from '../utils/plain-language.mjs'
+import { purposeText, handlingText, cleaningConclusion } from '../utils/core-explanation.mjs'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AiSettings from '../components/AiSettings.vue'
-import AiExplainButton from '../components/AiExplainButton.vue'
+import LocalExplainButton from '../components/LocalExplainButton.vue'
 import ApplicationManager from '../components/ApplicationManager.vue'
+import ScanProgress from '../components/ScanProgress.vue'
+import DiskSpaceChange from '../components/DiskSpaceChange.vue'
+import WaitingGameSettings from '../components/WaitingGameSettings.vue'
+import ScanRecordSettings from '../components/ScanRecordSettings.vue'
+import FileActionMenu from '../components/FileActionMenu.vue'
+import { appVersion, buildId } from '../utils/app-version.mjs'
 
-const emit = defineEmits(['replay-guide', 'busy-change', 'daily-cleanup'])
+const emit = defineEmits(['busy-change', 'daily-cleanup', 'leftovers'])
 
 const props = defineProps({
   drive: { type: String, default: 'C:' },
@@ -16,44 +26,37 @@ const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 const active = ref(props.initialFeature)
 
 const features = [
-  { key: 'duplicates', name: '重复文件', icon: 'Files', desc: '找出内容一样的文件，只留一份。' },
-  { key: 'apps', name: '应用管理', icon: 'FolderDelete', desc: '识别已安装应用，按用途和空间统一整理。' },
-  { key: 'leftovers', name: '卸载残留', icon: 'CopyDocument', desc: '识别卸载后留下的可疑残留目录。' },
-  { key: 'large', name: '全局大文件', icon: 'Search', desc: '全盘找最大的文件，按尺寸排个队。' },
-  { key: 'recycle', name: '回收站', icon: 'Delete', desc: '按 7、30 或 60 天查看旧项目，确认后再永久删除。' },
-  { key: 'memory', name: '内存占用', icon: 'Odometer', desc: '查看占用最高的进程，不做强制清空。' },
-  { key: 'reports', name: '报告导出', icon: 'Document', desc: '把分析结果导出成 HTML 或 CSV。' },
-  { key: 'schedule', name: '定期清理', icon: 'Clock', desc: '到点自动清理，用户可选开启。' },
-  { key: 'ai', name: '智能解释', icon: 'MagicStick', desc: '查看解释依据和本地隐私边界。' }
+  { key: 'duplicates', name: '重复文件', icon: 'Files' },
+  { key: 'apps', name: '应用管理', icon: 'FolderDelete' },
+  { key: 'large', name: '大文件', icon: 'Search' },
+  { key: 'recycle', name: '回收站', icon: 'Delete' },
+  { key: 'memory', name: '内存占用', icon: 'Odometer' },
+  { key: 'reports', name: '报告导出', icon: 'Document' },
+  { key: 'schedule', name: '定期清理', icon: 'Clock' },
+  { key: 'ai', name: '智能解释', icon: 'MagicStick' }
 ]
 
 const detailGroups = {
   duplicates: {
     title: '空间分析',
-    description: '按大文件、重复文件和报告查看磁盘空间去向。',
     features: ['duplicates', 'large', 'reports']
   },
   large: { group: 'duplicates' },
   reports: { group: 'duplicates' },
   apps: {
     title: '应用',
-    description: '查看电脑上的应用、实际用途和空间占用，并启动应用卸载。',
     features: ['apps']
   },
-  leftovers: { group: 'apps' },
   recycle: {
     title: '回收站',
-    description: '查看可恢复内容，或按保留天数清理旧项目。',
     features: ['recycle']
   },
   memory: {
     title: '运行内存',
-    description: '定位高占用软件，不进行没有意义的强制内存清空。',
     features: ['memory']
   },
   schedule: {
     title: '设置',
-    description: '管理定时清理与 AI 解释边界。',
     features: ['schedule', 'ai']
   },
   ai: { group: 'schedule' }
@@ -63,11 +66,6 @@ const activeGroupKey = computed(() => detailGroups[active.value]?.group || activ
 const activeGroup = computed(() => detailGroups[activeGroupKey.value] || detailGroups.duplicates)
 const visibleFeatures = computed(() => features.filter((feature) => activeGroup.value.features.includes(feature.key)))
 const pageTitle = computed(() => ({ duplicates: '重复文件', large: '大文件', reports: '报告导出' }[active.value] || activeGroup.value.title))
-const pageDescription = computed(() => ({
-  duplicates: '找出内容完全相同的文件，选择保留的一份后再处理其余副本。',
-  large: '按大小查看全盘大文件，先看位置和用途，再决定是否处理。',
-  reports: '导出本次大文件和重复文件分析，方便离线查看或请他人协助判断。'
-}[active.value] || activeGroup.value.description))
 const showFeatureGrid = computed(() => visibleFeatures.value.length > 1 && activeGroupKey.value !== 'duplicates')
 
 const mockDuplicates = [
@@ -82,11 +80,6 @@ const mockApps = [
   { id: 'mock-tool', name: '便携工具', bytes: 24 * 1024 ** 2, purposeCategory: 'utility', purposeLabel: '实用工具', purposeSummary: '这是用于完成特定电脑操作的便携应用。', location: 'D:\\Download\\便携工具.exe', uninstallAvailable: false }
 ]
 
-const mockLeftovers = [
-  { name: '旧版输入法残留', sizeMb: 320 },
-  { name: '已卸载软件注册表项', sizeMb: 58 }
-]
-
 const mockLargeFiles = [
   { name: '电影收藏.mp4', path: 'D:\\媒体', sizeGb: 12.4 },
   { name: '磁盘镜像.iso', path: 'D:\\下载', sizeGb: 8.6 },
@@ -94,6 +87,41 @@ const mockLargeFiles = [
 ]
 
 const duplicates = ref([])
+const duplicatePage = ref(1), largePage = ref(1), ANALYSIS_PAGE_SIZE = 50
+const duplicatePaged = ref(false), duplicateTotal = ref(0), duplicatePageLoading = ref(false), copyPages = ref({})
+const visibleDuplicates = computed(() => duplicatePaged.value ? duplicates.value : duplicates.value.slice((duplicatePage.value - 1) * ANALYSIS_PAGE_SIZE, duplicatePage.value * ANALYSIS_PAGE_SIZE))
+async function changeDuplicatePage(value) {
+  duplicatePage.value = value
+  if (!duplicatePaged.value || !window.trashVoidAPI?.duplicatesPage) return
+  const token = duplicateToken.value; duplicatePageLoading.value = true
+  try {
+    const page = await window.trashVoidAPI.duplicatesPage(token, (value - 1) * ANALYSIS_PAGE_SIZE)
+    if (token !== duplicateToken.value) return
+    duplicates.value = page.groups; duplicateTotal.value = page.total
+    for (const group of page.groups) if (!duplicateKeepPaths.value[group.id]) duplicateKeepPaths.value[group.id] = group.copies[0]?.path || ''
+  } catch (error) { analysisError.value = error.message || '这页结果未能读取。' }
+  finally { duplicatePageLoading.value = false }
+}
+async function changeCopyPage(group, value) {
+  if (!window.trashVoidAPI?.duplicateCopiesPage) return
+  const token = duplicateToken.value
+  try {
+    const page = await window.trashVoidAPI.duplicateCopiesPage(token, group.id, (value - 1) * ANALYSIS_PAGE_SIZE)
+    if (token !== duplicateToken.value) return
+    group.copies = page.copies; group.files = page.copies.map(copy => copy.path); copyPages.value[group.id] = value
+  } catch (error) { ElMessage.error(error.message || '副本这一页未能读取。') }
+}
+const visibleLargeFiles = computed(() => largePaged.value ? largeFiles.value : largeFiles.value.slice((largePage.value - 1) * ANALYSIS_PAGE_SIZE, largePage.value * ANALYSIS_PAGE_SIZE))
+const largePaged = ref(false), largeTotal = ref(0), largePageLoading = ref(false)
+async function changeLargePage(value) {
+  largePage.value = value
+  if (!largePaged.value || !largeToken.value || !window.trashVoidAPI?.largeFilesPage) return
+  largePageLoading.value = true
+  const token = largeToken.value
+  try { const page = await window.trashVoidAPI.largeFilesPage(token, (value - 1) * ANALYSIS_PAGE_SIZE); if (largeToken.value === token) largeFiles.value = page.items }
+  catch (error) { analysisError.value = error.message || '这页结果未能读取，请重新扫描。' }
+  finally { largePageLoading.value = false }
+}
 const duplicateToken = ref(null)
 const duplicateAnalysis = ref({ scannedFiles: 0, partial: false })
 const largeFiles = ref([])
@@ -102,17 +130,15 @@ const largeAnalysis = ref({ scannedFiles: 0, partial: false })
 const apps = ref([])
 const appsEnriching = ref(false)
 const appWarnings = ref([])
-const leftoversLoading = ref(false)
-const leftovers = ref([])
 const recycleInfo = ref({ count: 0, bytes: 0, sizeGb: 0, eligibleCount: 0, eligibleBytes: 0, eligibleSizeGb: 0, token: null })
 const recycleRetentionDays = ref(30)
+const recycleSpaceChange = ref(null)
 const recycleProgress = ref({ completed: 0, total: 0 })
 const memoryInfo = ref({ totalGb: 0, usedGb: 0, freeGb: 0, processes: [] })
 const ruleUpdateStatus = ref({ source: 'bundled', version: '', ruleCount: 0, canRollback: false, error: null })
 const ruleUpdatePreview = ref(null)
 const ruleUpdateToken = ref(null)
 const ruleUpdateLoading = ref(false)
-const leftoverToken = ref(null)
 const loading = ref(false)
 const analysisError = ref('')
 const reportLoading = ref(false)
@@ -144,13 +170,7 @@ function remind() {
   else ElMessage.info('浏览器中只展示开发预览，请在 TrashVoid 桌面版使用此功能。')
 }
 
-function showItemLocation(targetPath) {
-  if (targetPath && window.trashVoidAPI?.showItemInFolder) {
-    window.trashVoidAPI.showItemInFolder(targetPath)
-  } else {
-    remind()
-  }
-}
+function showItemLocation(targetPath) { return locatePath(targetPath) }
 
 function formatBytes(bytes) {
   const value = Number(bytes) || 0
@@ -160,15 +180,24 @@ function formatBytes(bytes) {
   return `${value} B`
 }
 
-function formatMb(value) {
-  const size = Number(value) || 0
-  return size >= 1024 ? `${(size / 1024).toFixed(2)} GB` : `${size.toFixed(1)} MB`
-}
-
 function toggleDuplicate(group) {
   expandedDuplicateIds.value = expandedDuplicateIds.value.includes(group.id)
     ? expandedDuplicateIds.value.filter((id) => id !== group.id)
     : [...expandedDuplicateIds.value, group.id]
+}
+
+function duplicateDeleteReason(group) {
+  if (!duplicateToken.value) return '结果已失效，请重新查找重复文件。'
+  const keepPath = duplicateKeepPaths.value[group.id]
+  if (duplicatePaged.value) return !keepPath ? '请先选择一份保留。' : group.globalCanDelete === false ? '这组有受保护或无法核实的副本，不能批量删除。' : ''
+  if (!keepPath || !group.files?.includes(keepPath)) return '请先选择一份要保留的副本。'
+  if (group.files.length < 2 || group.files.some(target => !group.copies?.some(copy => copy.path === target))) {
+    return '副本信息不完整，请重新查找。'
+  }
+  if (group.files.some(target => target !== keepPath && group.copies.find(copy => copy.path === target).canDelete !== true)) {
+    return '其余副本中有受保护或无法核实的文件，不能批量删除。'
+  }
+  return ''
 }
 
 function escapeHtml(value) {
@@ -191,9 +220,8 @@ async function loadAnalysis(refreshApps = false) {
   const requestId = ++analysisRequestId
   pendingScanFeature = ['duplicates', 'large'].includes(active.value) ? active.value : null
   appsEnriching.value = false
-  leftoversLoading.value = false
   analysisError.value = ''
-  if (!['duplicates', 'large', 'apps', 'leftovers', 'recycle', 'memory', 'rules'].includes(active.value)) {
+  if (!['duplicates', 'large', 'apps', 'recycle', 'memory', 'rules'].includes(active.value)) {
     loading.value = false
     return
   }
@@ -208,19 +236,15 @@ async function loadAnalysis(refreshApps = false) {
   } else if (active.value === 'apps') {
     apps.value = []
     appWarnings.value = []
-    leftovers.value = []
-    leftoverToken.value = null
-  }
-  else if (active.value === 'leftovers') {
-    leftovers.value = []
-    leftoverToken.value = null
   }
   loading.value = true
   try {
     if (active.value === 'duplicates' && window.trashVoidAPI?.findDuplicates) {
-      const result = await window.trashVoidAPI.findDuplicates(props.drive)
+      const result = await window.trashVoidAPI.findDuplicates(props.drive, refreshApps === true)
       if (requestId !== analysisRequestId) return
       duplicates.value = result.groups || result
+      duplicatePaged.value = result.paged === true; duplicateTotal.value = result.total || duplicates.value.length
+      duplicatePage.value = 1
       duplicateToken.value = result.token || null
       duplicateAnalysis.value = {
         scannedFiles: result.scannedFiles || 0,
@@ -235,6 +259,8 @@ async function loadAnalysis(refreshApps = false) {
       const result = await window.trashVoidAPI.findLargeFiles(props.drive, { refresh: refreshApps === true })
       if (requestId !== analysisRequestId) return
       largeFiles.value = result.items || result
+      largePaged.value = result.paged === true; largeTotal.value = result.total || largeFiles.value.length
+      largePage.value = 1
       largeToken.value = result.token || null
       largeAnalysis.value = {
         scannedFiles: result.scannedFiles || largeFiles.value.length,
@@ -262,11 +288,6 @@ async function loadAnalysis(refreshApps = false) {
           if (requestId === analysisRequestId) appsEnriching.value = false
         })
       }
-    } else if (active.value === 'leftovers' && window.trashVoidAPI?.findLeftovers) {
-      const result = await window.trashVoidAPI.findLeftovers()
-      if (requestId !== analysisRequestId) return
-      leftovers.value = result.items || result
-      leftoverToken.value = result.token || null
     } else if (active.value === 'recycle' && window.trashVoidAPI?.getRecycleBinInfo) {
       const result = await window.trashVoidAPI.getRecycleBinInfo(recycleRetentionDays.value)
       if (requestId !== analysisRequestId) return
@@ -283,7 +304,6 @@ async function loadAnalysis(refreshApps = false) {
       duplicates.value = mockDuplicates
       largeFiles.value = mockLargeFiles
       apps.value = mockApps
-      leftovers.value = mockLeftovers
     } else {
       throw new Error('Desktop analysis API unavailable')
     }
@@ -296,20 +316,6 @@ async function loadAnalysis(refreshApps = false) {
   } finally {
     if (requestId === analysisRequestId) { loading.value = false; pendingScanFeature = null }
   }
-}
-
-async function checkAppLeftovers() {
-  if (leftoversLoading.value || !window.trashVoidAPI?.findLeftovers) return
-  const requestId = analysisRequestId
-  leftoversLoading.value = true
-  try {
-    const result = await window.trashVoidAPI.findLeftovers()
-    if (requestId !== analysisRequestId) return
-    leftovers.value = result.items || result
-    leftoverToken.value = result.token || null
-    if (!leftovers.value.length) ElMessage.info('没有发现高置信度卸载残留。')
-  } catch { ElMessage.error('卸载残留检查未完成，请重试。') }
-  finally { if (requestId === analysisRequestId) leftoversLoading.value = false }
 }
 
 async function emptyRecycleBin() {
@@ -329,15 +335,17 @@ async function emptyRecycleBin() {
   }
 
   emptyingRecycleBin.value = true
+  recycleSpaceChange.value = null
   recycleProgress.value = { completed: 0, total: recycleInfo.value.eligibleCount }
   try {
     const result = await window.trashVoidAPI.emptyRecycleBin(recycleInfo.value.token)
+    recycleSpaceChange.value = result.diskSpaceChange || null
     if (result.status === 'expired') {
       ElMessage.warning('这份回收站预览已经过期，请检查刷新后的结果。')
     } else if (result.count > 0 && result.failed > 0) {
       ElMessage.warning(`已永久删除 ${result.count} 项，另有 ${result.failed} 项因路径变化、占用或安全检查未通过而保留。`)
     } else if (result.count > 0) {
-      ElMessage.success(`已永久删除 ${result.count} 项，共释放 ${formatBytes(result.bytes)}。`)
+      ElMessage.success(`已永久删除 ${result.count} 项，文件大小共 ${formatBytes(result.bytes)}。`)
     } else {
       ElMessage.warning('没有项目被删除，回收站内容可能已经变化。')
     }
@@ -364,50 +372,34 @@ function openTaskManager() {
   if (window.trashVoidAPI?.openTaskManager) window.trashVoidAPI.openTaskManager()
 }
 
-async function removeLeftover(item) {
-  if (!leftoverToken.value || !window.trashVoidAPI?.trashLeftover) return remind()
-  try {
-    await ElMessageBox.confirm(`确认将“${item.name}”移入回收站吗？请先确认软件已经卸载。`, '确认清理残留', { type: 'warning' })
-  } catch {
-    return
-  }
-  try {
-    const result = await window.trashVoidAPI.trashLeftover(leftoverToken.value, item.id)
-    if (result.count > 0) {
-      leftovers.value = leftovers.value.filter((candidate) => candidate.id !== item.id)
-      ElMessage.success('残留目录已移入回收站。')
-    } else {
-      ElMessage.warning('残留目录没有被移动。')
-    }
-  } catch {
-    ElMessage.error('残留清理失败。')
-  }
-}
-
 async function removeDuplicateGroup(group) {
+  if (deletingDuplicate.value) return
   const requestId = analysisRequestId, token = duplicateToken.value
   if (!duplicateToken.value || !window.trashVoidAPI?.trashDuplicates) return remind()
+  const blockedReason = duplicateDeleteReason(group)
+  if (blockedReason) return ElMessage.warning(blockedReason)
   const keepPath = duplicateKeepPaths.value[group.id]
-  if (!keepPath || !group.files?.includes(keepPath)) {
-    ElMessage.warning('请先展开副本列表，选择要保留的一份。')
-    return
-  }
   try {
     await ElMessageBox.confirm(
-      `将保留“${keepPath}”，其余 ${group.count - 1} 个副本移入回收站，是否继续？`,
-      '确认清理重复文件',
-      { type: 'warning' }
+      `将保留“${keepPath}”，本组其余 ${(group.count || group.files.length) - 1} 个副本全部移入回收站。不是只删除点开菜单的这一份，是否继续？`,
+      '确认删除其余副本',
+      { type: 'warning', confirmButtonText: '删除其余副本', cancelButtonText: '取消' }
     )
   } catch {
     return
   }
-  if (requestId !== analysisRequestId || duplicateToken.value !== token) return ElMessage.warning('结果已变化，请重新选择副本。')
+  if (deletingDuplicate.value || requestId !== analysisRequestId || duplicateToken.value !== token || duplicateKeepPaths.value[group.id] !== keepPath) return ElMessage.warning('保留项或结果已变化，请重新选择副本。')
 
   deletingDuplicate.value = group.id
   try {
     const result = await window.trashVoidAPI.trashDuplicates(token, group.id, keepPath)
     if (requestId !== analysisRequestId) return
     if (result.count > 0) {
+      if (duplicatePaged.value) {
+        if (result.remainingCount > 1) { group.count = result.remainingCount; group.copiesTotal = result.remainingCount; await changeCopyPage(group, 1) }
+        else { duplicates.value = duplicates.value.filter(item => item.id !== group.id); duplicateTotal.value = Math.max(0, duplicateTotal.value - 1) }
+        notifyTrashed({ count: result.count, failed: result.failed || 0 }); return
+      }
       if (result.failed > 0 && Array.isArray(result.remainingFiles)) {
         const remaining = new Set(result.remainingFiles)
         duplicates.value = duplicates.value.map((item) => item.id === group.id
@@ -419,10 +411,10 @@ async function removeDuplicateGroup(group) {
               reclaimableBytes: item.bytes * Math.max(0, result.remainingFiles.length - 1)
             }
           : item)
-        ElMessage.warning(`已移入回收站 ${result.count} 个文件，另有 ${result.failed} 个未能处理。`)
+        notifyTrashed({ count: result.count, failed: result.failed })
       } else {
         duplicates.value = duplicates.value.filter((item) => item.id !== group.id)
-        ElMessage.success(`已移入回收站 ${result.count} 个文件。`)
+        notifyTrashed({ count: result.count })
       }
     } else {
       ElMessage.warning(result.status === 'expired' ? '结果已过期，请重新查找重复文件。' : '没有文件被移入回收站，请重新检查副本。')
@@ -438,19 +430,15 @@ async function removeLargeFile(item) {
   const requestId = analysisRequestId, token = largeToken.value
   if (!item.canDelete || !largeToken.value || deletingLarge.value || !window.trashVoidAPI?.trashLargeFile) return
   try {
-    await ElMessageBox.confirm(
-      `${item.name}\n${item.path}\n确认不再需要后，将此文件移入回收站？`,
-      '确认处理大文件',
-      { type: 'warning', confirmButtonText: '移入回收站', cancelButtonText: '保留' }
-    )
+    if (!await confirmFileTrash(item)) return
   } catch { return }
-  if (requestId !== analysisRequestId || largeToken.value !== token) return
+  if (deletingLarge.value || requestId !== analysisRequestId || largeToken.value !== token) return
   deletingLarge.value = item.id
   try {
     await window.trashVoidAPI.trashLargeFile(token, item.id)
     if (requestId !== analysisRequestId) return
     largeFiles.value = largeFiles.value.filter(candidate => candidate.id !== item.id)
-    ElMessage.success('已移入回收站，需要时可从回收站恢复。')
+    notifyTrashed()
   } catch (error) {
     if (requestId !== analysisRequestId) return
     largeToken.value = null
@@ -662,12 +650,11 @@ async function exportReport(format) {
 <template>
   <main class="advanced-page workspace-page">
     <section class="advanced-body workspace-panel">
-      <header v-if="activeGroupKey !== 'apps'" class="advanced-heading">
-        <div><h1>{{ pageTitle }}</h1><p class="muted">{{ pageDescription }}</p></div>
-        <el-button v-if="active === 'duplicates' || active === 'large'" size="small" :disabled="!!deletingDuplicate || !!deletingLarge" :loading="loading" @click="loadAnalysis(active === 'large')">{{ active === 'duplicates' ? '重新查找' : '重新扫描' }}</el-button>
+      <header v-if="activeGroupKey !== 'apps'" class="advanced-heading workspace-heading">
+        <h1>{{ pageTitle }}</h1>
+        <span v-if="activeGroupKey === 'schedule'" class="app-version" aria-label="软件版本" title="更新后可用这个标记确认版本。">版本 {{ appVersion }} · 更新标记 {{ buildId }}</span>
+        <el-button v-if="active === 'duplicates' || active === 'large'" size="small" :disabled="!!deletingDuplicate || !!deletingLarge" :loading="loading" @click="loadAnalysis(true)">{{ active === 'duplicates' ? '重新查找' : '重新扫描' }}</el-button>
       </header>
-      <el-button v-if="activeGroupKey === 'schedule'" @click="$emit('replay-guide')">重新观看新手指引</el-button>
-
       <div v-if="showFeatureGrid" class="feature-grid">
         <button
           v-for="f in visibleFeatures"
@@ -678,11 +665,14 @@ async function exportReport(format) {
         >
           <el-icon :size="26"><component :is="f.icon" /></el-icon>
           <strong>{{ f.name }}</strong>
-          <span>{{ f.desc }}</span>
         </button>
       </div>
 
-      <div class="advanced-panel">
+      <el-pagination v-if="active === 'duplicates' && duplicateTotal > ANALYSIS_PAGE_SIZE" :current-page="duplicatePage" small :page-size="ANALYSIS_PAGE_SIZE" :total="duplicateTotal" :disabled="duplicatePageLoading" layout="prev, pager, next" @current-change="changeDuplicatePage" />
+      <el-pagination v-if="active === 'large' && largeTotal > ANALYSIS_PAGE_SIZE" :current-page="largePage" small :page-size="ANALYSIS_PAGE_SIZE" :total="largeTotal" :disabled="largePageLoading" layout="prev, pager, next" @current-change="changeLargePage" />
+      <WaitingGameSettings v-if="activeGroupKey === 'schedule'" />
+      <ScanRecordSettings v-if="activeGroupKey === 'schedule'" />
+      <div class="advanced-panel workspace-content">
         <el-alert
           v-if="analysisError"
           type="error"
@@ -693,33 +683,33 @@ async function exportReport(format) {
         />
 
         <template v-else-if="active === 'duplicates'">
-          <p v-if="!loading && duplicateAnalysis.sourceNote" class="panel-note">{{ duplicateAnalysis.sourceNote }}</p>
-          <el-skeleton v-if="loading" :rows="3" animated />
-          <div v-else-if="duplicates.length === 0" class="muted">当前检查范围内没有找到重复文件。{{ duplicateAnalysis.partial ? '本次为部分结果，不能据此认定其他位置没有副本。' : '' }}</div>
+          <p v-if="!loading" class="panel-note">
+            已检查 {{ duplicateAnalysis.scannedFiles }} 个文件；{{ duplicateAnalysis.partial ? '只完成部分扫描，可能有文件未读到或已达到扫描上限。' : '扫描完成。' }}
+            {{ duplicateAnalysis.sourceNote }}
+            {{ duplicateAnalysis.resultLimited && !duplicateAnalysis.sourceNote ? '只显示可整理副本总大小最大的 50 组。' : '' }}
+          </p>
+          <ScanProgress v-if="loading" playable label="正在查找并核对重复文件…" />
+          <div v-else-if="duplicates.length === 0" class="workspace-empty">当前检查范围内没有找到重复文件。</div>
           <template v-else>
-            <p class="panel-note">
-              已检查 {{ duplicateAnalysis.scannedFiles }} 个文件；
-              {{ duplicateAnalysis.partial ? '部分位置未读到、已停止或达到扫描上限，当前不是完整结果。' : '当前检查范围已完成。' }}
-              {{ duplicateAnalysis.resultLimited ? '只显示可释放容量最多的 50 组。' : '' }}
-            </p>
             <div class="duplicate-list data-table readable-table">
-              <div class="data-head"><span>文件名与作用</span><span>副本 / 每份大小</span><span>可释放</span><span>操作</span></div>
-              <div v-for="d in duplicates" :key="d.id" class="duplicate-group">
+              <div class="data-head"><span>文件名与作用</span><span>副本 / 每份大小</span><span>可整理大小</span><span>操作</span></div>
+              <div v-for="d in visibleDuplicates" :key="d.id" class="duplicate-group">
                 <div class="duplicate-summary data-row">
-                  <div class="duplicate-name data-cell"><div class="advanced-item-main"><strong class="data-title">{{ d.name }}</strong><span class="data-subtitle" :title="d.plainSummary">{{ d.plainSummary }}</span></div></div>
+                  <div class="duplicate-name data-cell"><div class="advanced-item-main"><strong class="data-title">{{ d.name }}</strong><span class="data-subtitle" :title="plainLanguage(d.plainSummary)">{{ plainLanguage(d.plainSummary) }}</span></div></div>
                   <div class="data-cell"><span>{{ d.count }} 份副本</span><span class="data-subtitle">每份 {{ formatBytes(d.bytes) }}</span></div>
                   <strong class="data-size">{{ formatBytes(d.reclaimableBytes) }}</strong>
-                  <div class="data-actions"><el-button size="small" @click="toggleDuplicate(d)">{{ expandedDuplicateIds.includes(d.id) ? '收起副本' : '查看副本' }}</el-button><AiExplainButton :path="d.files?.[0] || d.path" label="识别" /><el-button size="small" :disabled="!!deletingDuplicate || !duplicateToken || !duplicateKeepPaths[d.id] || d.copies?.some(copy => copy.path !== duplicateKeepPaths[d.id] && copy.canDelete !== true)" :loading="deletingDuplicate === d.id" @click="removeDuplicateGroup(d)">清理其余副本</el-button></div>
+                  <div class="data-actions"><FileActionMenu :context="d.name"><el-button size="small" @click="toggleDuplicate(d)">{{ expandedDuplicateIds.includes(d.id) ? '收起副本' : '查看副本' }}</el-button><LocalExplainButton :path="d.files?.[0] || d.path" label="识别" /><el-button size="small" type="danger" :disabled="!!deletingDuplicate || !!duplicateDeleteReason(d)" :loading="deletingDuplicate === d.id" @click="removeDuplicateGroup(d)">删除其余副本</el-button><span v-if="duplicateDeleteReason(d)" class="data-action-note">{{ duplicateDeleteReason(d) }}</span></FileActionMenu></div>
                 </div>
                 <el-radio-group v-if="expandedDuplicateIds.includes(d.id)" v-model="duplicateKeepPaths[d.id]" class="duplicate-copies data-table readable-table">
                   <div class="data-head"><span>副本位置与作用</span><span>大小</span><span>保留</span><span>操作</span></div>
                   <div v-for="copy in d.copies" :key="copy.id" class="duplicate-copy data-row">
-                    <div class="data-cell"><span class="data-title data-ellipsis" :title="copy.path">{{ copy.path }}</span><span class="data-subtitle" :title="copy.plainSummary">{{ copy.plainSummary }}</span></div>
+                    <div class="data-cell"><span class="data-title data-ellipsis" :title="copy.path">{{ copy.path }}</span><span class="data-subtitle" :title="purposeText(copy)">{{ purposeText(copy) }}</span><span class="data-subtitle">清理结论：{{ cleaningConclusion(copy, handlingText(copy)) }}</span></div>
                     <strong class="data-size">{{ formatBytes(copy.bytes) }}</strong>
                     <el-radio :value="copy.path">保留这份</el-radio>
-                    <div class="data-actions"><el-button size="small" @click="showItemLocation(copy.path)">位置</el-button></div>
+                    <div class="data-actions"><FileActionMenu :context="copy.path"><el-button size="small" @click="showItemLocation(copy.path)">位置</el-button><el-button size="small" type="danger" :disabled="!!deletingDuplicate || !!duplicateDeleteReason(d)" :loading="deletingDuplicate === d.id" @click="removeDuplicateGroup(d)">删除其余副本</el-button><span v-if="duplicateDeleteReason(d)" class="data-action-note">{{ duplicateDeleteReason(d) }}</span></FileActionMenu></div>
                   </div>
                 </el-radio-group>
+                <el-pagination v-if="duplicatePaged && expandedDuplicateIds.includes(d.id) && d.copiesTotal > ANALYSIS_PAGE_SIZE" :current-page="copyPages[d.id] || 1" small :page-size="ANALYSIS_PAGE_SIZE" :total="d.copiesTotal" layout="prev, pager, next" @current-change="changeCopyPage(d, $event)" />
               </div>
             </div>
           </template>
@@ -728,63 +718,43 @@ async function exportReport(format) {
         <template v-else-if="active === 'apps'">
           <ApplicationManager
             :apps="apps"
-            :leftovers="leftovers"
             :loading="loading"
             :enriching="appsEnriching"
             :warnings="appWarnings"
-            :leftovers-loading="leftoversLoading"
             @location="showItemLocation"
-            @remove-leftover="removeLeftover"
             @refresh="loadAnalysis(true)"
-            @check-leftovers="checkAppLeftovers"
+            @leftovers="emit('leftovers')"
           />
 
         </template>
 
-        <template v-else-if="active === 'leftovers'">
-          <div class="panel-title">残留清理</div>
-          <p class="panel-note">这里只显示“卸载登记异常且目录名完全一致”的项目；仍需确认软件已经卸载。</p>
-          <el-skeleton v-if="loading" :rows="3" animated />
-          <div v-else-if="leftovers.length === 0" class="muted">没有发现高置信度残留。</div>
-          <div v-else class="leftover-list data-table">
-            <div class="data-head"><span>残留名称与作用</span><span>大小</span><span>位置</span><span>操作</span></div>
-            <div v-for="l in leftovers" :key="l.id || l.name" class="data-row">
-              <div class="data-cell"><strong class="data-title">{{ l.name }}</strong><span class="data-subtitle" :title="l.plainSummary">{{ l.plainSummary }}</span></div>
-              <strong class="data-size">{{ formatMb(l.sizeMb) }}</strong>
-              <span class="data-ellipsis" :title="l.path">{{ l.path }}</span>
-              <div class="data-actions"><el-button size="small" @click="showItemLocation(l.path)">位置</el-button><el-button size="small" @click="removeLeftover(l)">移入回收站</el-button></div>
-            </div>
-          </div>
-        </template>
-
         <template v-else-if="active === 'large'">
-          <p v-if="!loading && largeAnalysis.sourceNote" class="panel-note">{{ largeAnalysis.sourceNote }}<span v-if="largeAnalysis.scannedAt"> 统计于 {{ new Date(largeAnalysis.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。</span></p>
-          <el-skeleton v-if="loading" :rows="3" animated />
-          <div v-else-if="largeFiles.length === 0" class="muted">没有找到可显示的大文件。</div>
+          <p v-if="!loading" class="panel-note">
+            已检查 {{ largeAnalysis.scannedFiles }} 个文件；{{ largeAnalysis.partial ? '只完成部分扫描，可能有文件未读到或已达到扫描上限。' : '扫描完成。' }}
+            {{ largeAnalysis.sourceNote }}
+            {{ largeAnalysis.resultLimited && !largeAnalysis.sourceNote ? '只展示容量最大的 50 项，不是全部文件。' : '' }}
+            <span v-if="largeAnalysis.scannedAt">统计于 {{ new Date(largeAnalysis.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。</span>
+          </p>
+          <ScanProgress v-if="loading" playable label="正在扫描大文件…" />
+          <div v-else-if="largeFiles.length === 0" class="workspace-empty">没有找到可显示的大文件。</div>
           <template v-else>
-            <p class="panel-note">
-              已从 {{ drive }} 根目录检查 {{ largeAnalysis.scannedFiles }} 个文件；
-              {{ largeAnalysis.partial ? '部分位置未读到、已停止或达到扫描上限，当前不是完整结果。' : '当前检查范围已完成。' }}
-              {{ largeAnalysis.resultLimited ? '只展示容量最大的 50 项，不是全部文件。' : '' }}
-            </p>
             <p v-if="largeAnalysis.warning" class="panel-note">{{ largeAnalysis.warning }}</p>
             <div class="large-file-list data-table readable-table">
               <div class="data-head"><span>文件名、用途与位置</span><span>类型</span><span>占用空间</span><span>操作</span></div>
-              <div v-for="f in largeFiles" :key="f.id" class="large-file-entry data-row">
-                <div class="duplicate-name data-cell"><div class="advanced-item-main"><strong class="data-title">{{ f.name }}</strong><span class="data-subtitle" :title="f.plainSummary">{{ f.plainSummary }}</span><span v-if="!f.canDelete && f.reason" class="data-subtitle">处理建议：{{ f.reason }}</span><span class="data-path" :title="f.path">{{ f.path }}</span></div></div>
+              <div v-for="f in visibleLargeFiles" :key="f.id" class="large-file-entry data-row">
+                <div class="duplicate-name data-cell"><div class="advanced-item-main"><strong class="data-title">{{ f.name }}</strong><span class="data-subtitle" :title="purposeText(f)">{{ purposeText(f) }}</span><span class="data-subtitle">清理结论：{{ cleaningConclusion(f, handlingText(f)) }}</span><span class="data-path" :title="f.path">{{ f.path }}</span></div></div>
                 <span>{{ f.contentLabel || '文件' }}</span>
                 <strong class="data-size">{{ formatBytes(f.bytes) }}</strong>
-                <div class="data-actions"><el-button size="small" @click="showItemLocation(f.path)">位置</el-button><AiExplainButton :path="f.path" label="识别" /><el-button v-if="f.canDelete" size="small" type="danger" plain :disabled="!largeToken || !!deletingLarge" :loading="deletingLarge === f.id" @click="removeLargeFile(f)">移入回收站</el-button><el-button v-else-if="f.managementAction === 'daily-cleanup'" size="small" @click="emit('daily-cleanup')">日常清理</el-button><span v-else class="data-action-note" :title="f.reason">{{ f.actionLabel || '先确认用途' }}</span></div>
+                <div class="data-actions"><FileActionMenu :context="f.name"><el-button size="small" @click="showItemLocation(f.path)">位置</el-button><LocalExplainButton :path="f.path" label="识别" /><el-button v-if="f.canDelete" size="small" type="danger" plain :disabled="!largeToken || !!deletingLarge" :loading="deletingLarge === f.id" @click="removeLargeFile(f)">{{ FILE_TRASH_LABEL }}</el-button><el-button v-else-if="f.managementAction === 'daily-cleanup'" size="small" @click="emit('daily-cleanup')">日常清理</el-button><template v-else><el-button size="small" type="danger" plain disabled :title="plainLanguage(f.reason) || '先确认用途'">{{ FILE_TRASH_LABEL }}</el-button><span class="data-action-note" :title="plainLanguage(f.reason)">{{ f.actionLabel || '先确认用途' }}</span></template></FileActionMenu></div>
               </div>
             </div>
           </template>
         </template>
 
         <template v-else-if="active === 'recycle'">
-          <div class="panel-title">回收站管理</div>
-          <el-skeleton v-if="loading" :rows="2" animated />
+          <ScanProgress v-if="loading" label="正在统计回收站文件…" />
           <template v-else>
-            <p class="panel-note">默认参考 Windows 存储感知的 30 天保留方式。TrashVoid 不会自动清空，也不会删除比所选天数更新的项目。</p>
+            <p class="panel-note">只处理超过所选天数的项目，永久删除后不能从回收站恢复。</p>
             <div class="recycle-retention">
               <span>只处理已在回收站超过</span>
               <el-select v-model="recycleRetentionDays" size="small" :disabled="emptyingRecycleBin">
@@ -820,13 +790,13 @@ async function exportReport(format) {
               />
               <span>正在核对并删除：{{ recycleProgress.completed }} / {{ recycleProgress.total }} 项</span>
             </div>
-            <p v-if="recycleInfo.scanPartial" class="panel-note tone-caution">部分目录未能完整统计，本次只会处理已经成功核对的项目。</p>
+            <p v-if="recycleInfo.scanPartial" class="panel-note tone-caution">部分文件夹未能统计完成，这次只处理已经确认过的项目。</p>
             <p v-if="recycleInfo.orphanMetadataCount" class="panel-note">已忽略 {{ recycleInfo.orphanMetadataCount }} 条没有对应文件的失效索引，不会把它们当成可恢复内容或删除目标。</p>
+            <DiskSpaceChange :value="recycleSpaceChange" />
           </template>
         </template>
 
         <template v-else-if="active === 'memory'">
-          <div class="panel-title">内存占用</div>
           <el-skeleton v-if="loading" :rows="4" animated />
           <template v-else>
             <p class="panel-note">
@@ -840,7 +810,7 @@ async function exportReport(format) {
               <div class="advanced-item-main">
                 <strong>{{ process.name }}</strong>
                 <span class="item-path">{{ process.executablePath || '系统未提供程序位置' }}</span>
-                <p class="advanced-summary">{{ process.plainSummary }}</p>
+                <p class="advanced-summary">{{ plainLanguage(process.plainSummary) }}</p>
               </div>
               <span class="muted">PID {{ process.pid }}</span>
               <span class="tone-caution">{{ process.memoryMb }} MB</span>
@@ -856,25 +826,20 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'reports'">
-          <div class="panel-title">报告导出</div>
-          <p class="panel-note">保存本次大文件和重复文件分析，方便离线查看、前后对比或请他人协助判断。报告包含完整文件路径，不会执行清理，分享前请检查隐私信息。</p>
+          <p class="panel-note">报告包含完整文件路径，不会执行清理，分享前请检查隐私信息。</p>
           <div class="row-item">
-            <span>导出当前分析报告</span>
             <el-button size="small" :loading="reportLoading" @click="exportReport('HTML')">导出 HTML</el-button>
             <el-button size="small" :loading="reportLoading" @click="exportReport('CSV')">导出 CSV</el-button>
           </div>
-          <div v-if="reportLoading" class="report-progress">
-            <el-progress :percentage="100" :indeterminate="true" :duration="2" :show-text="false" />
-          </div>
+          <ScanProgress v-if="reportLoading" class="report-progress" />
           <p v-if="reportMessage" class="muted">{{ reportMessage }}</p>
         </template>
 
         <template v-else-if="active === 'schedule'">
-          <div class="panel-title">定期清理</div>
           <div class="row-item">
             <span>启用定时自动清理</span>
             <el-tag :type="scheduleRegistered ? 'success' : 'info'">
-              {{ scheduleRegistered == null ? '系统任务状态未知' : scheduleRegistered ? '系统任务已登记' : '系统任务未登记' }}
+              {{ scheduleRegistered == null ? '无法确认 Windows 定时任务状态' : scheduleRegistered ? 'Windows 定时任务已创建' : 'Windows 定时任务未创建' }}
             </el-tag>
             <el-switch v-model="scheduleEnabled" :loading="scheduleSaving" @change="saveSchedule" />
             <el-button v-if="!scheduleEnabled && scheduleRegistered" size="small" :loading="scheduleSaving" @click="saveSchedule">移除残留任务</el-button>
@@ -899,15 +864,16 @@ async function exportReport(format) {
             <p v-if="scheduleHistoryError" role="alert">{{ scheduleHistoryError }}</p>
             <div v-else class="schedule-journal-stats">
               <span>累计处理 <strong>{{ scheduleHistory.totalCount }}</strong> 项</span>
-              <span>累计释放 <strong>{{ formatBytes(scheduleHistory.totalBytes) }}</strong></span>
+              <span>累计整理 <strong>{{ formatBytes(scheduleHistory.totalBytes) }}</strong></span>
             </div>
+            <p v-if="!scheduleHistoryError" class="muted">统计的是已处理文件的大小。移入回收站后仍占空间，不等于磁盘已释放容量。</p>
             <p v-if="scheduleHistory.historyComplete === false" class="muted">累计从旧版仍保留的记录开始，更早已丢弃的明细无法恢复。</p>
             <el-empty v-if="!scheduleHistoryError && !scheduleHistory.runs.length" :image-size="80" description="还没有定期清理记录" />
             <div v-if="!scheduleHistoryError && scheduleHistory.runs.length" class="schedule-journal-list">
               <div v-for="run in scheduleHistory.runs.slice(0, 8)" :key="`${run.completedAt}-${run.drive}`" class="schedule-journal-row">
                 <span>{{ new Date(run.completedAt).toLocaleString('zh-CN', { hour12: false }) }}</span>
-                <span>{{ run.drive }} · {{ run.status === 'failed' ? '执行失败' : `${run.status === 'cancelled' ? '已停止，' : ''}处理 ${run.count} 项${run.failed ? `，${run.failed} 项未处理` : ''}` }}</span>
-                <strong>{{ run.status === 'failed' ? run.error : formatBytes(run.bytes) }}</strong>
+                <span>{{ run.drive }} · {{ run.status === 'failed' ? '执行失败' : run.status === 'skipped' ? '本次已跳过' : `${run.status === 'cancelled' ? '已停止，' : ''}处理 ${run.count} 项${run.failed ? `，${run.failed} 项未处理` : ''}` }}</span>
+                <strong>{{ ['failed', 'skipped'].includes(run.status) ? run.error : formatBytes(run.bytes) }}</strong>
               </div>
             </div>
           </section>
@@ -917,7 +883,7 @@ async function exportReport(format) {
           <div class="panel-title">清理规则更新</div>
           <el-skeleton v-if="loading" :rows="3" animated />
           <template v-else>
-            <p class="panel-note">规则包必须通过内置公钥验签和全部安全校验，选择后只显示变化，不会自动启用。应用或回滚后都需要重新扫描。</p>
+            <p class="panel-note">先查看规则变化，再决定是否启用。启用或恢复后需要重新扫描。</p>
             <el-alert
               v-if="ruleUpdateStatus.error"
               type="warning"
@@ -989,21 +955,7 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'ai'">
-          <section class="ai-setup-guide" aria-labelledby="ai-guide-title">
-            <div id="ai-guide-title" class="panel-title">先了解怎么用</div>
-            <ol class="ai-guide-steps">
-              <li><strong>先用本地解释</strong><span>无需填写 API，常见软件、文件类型和路径会自动识别。</span></li>
-              <li><strong>看不懂时再用 AI</strong><span>开启 AI 并填写模型 API，可补充更自然、更具体的用途说明。</span></li>
-              <li><strong>陌生名称需要联网时</strong><span>再配置独立搜索服务；模型 API 和搜索 API 是两个不同的密钥。</span></li>
-            </ol>
-            <p class="ai-guide-note"><strong>日常建议：</strong>优先使用下方预设，保存后点击“测试已保存设置”。各服务的免费额度和收费方式以官网为准。</p>
-            <p class="ai-guide-note"><strong>隐私说明：</strong>只发送脱敏后的软件线索和文件类型，不发送完整路径、个人文件名或文件正文。</p>
-            <div class="ai-local-status">
-              <span>本地识别和清理风险保护无需 API，始终启用。</span>
-              <el-tag type="success" effect="dark">本机运行</el-tag>
-            </div>
-          </section>
-          <div class="ai-settings-divider" aria-hidden="true"></div>
+          <p class="ai-context-note">不用 AI 也能查看常见文件用途。开启后只发送确认框说明的脱敏信息，不上传文件内容；AI 的解释不会改变本地删除保护。</p>
           <AiSettings />
         </template>
       </div>
@@ -1018,17 +970,12 @@ async function exportReport(format) {
   width: 100%;
 }
 
-.advanced-body h1 {
-  margin: 0 0 5px;
-  font-size: 24px;
-  line-height: 1.35;
-}
-
 .advanced-body > p {
   margin: 0;
   font-size: 13px;
 }
-.advanced-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.advanced-heading>div{min-width:0}.advanced-heading p{margin:4px 0 0;font-size:12px;line-height:1.6}.advanced-heading>.el-button{flex:0 0 auto;margin-top:2px}
+.advanced-heading>.el-button{flex:0 0 auto;margin-top:2px}
+.app-version{font-size:11px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere;user-select:text}
 
 .feature-grid {
   display: grid;
@@ -1068,7 +1015,7 @@ async function exportReport(format) {
 }
 
 .advanced-panel {
-  margin-top: 16px;
+  margin-top: 0;
   min-width: 0;
 }
 .advanced-panel:first-child { margin-top: 0; }
@@ -1087,56 +1034,12 @@ async function exportReport(format) {
   line-height: 1.5;
 }
 
-.ai-setup-guide {
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--green);
-  border-radius: 8px;
-  background: var(--accent-soft);
-}
-
-.ai-guide-steps {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding-left: 22px;
-}
-
-.ai-guide-steps li {
-  padding-left: 3px;
-  color: var(--text);
-}
-
-.ai-guide-steps span {
-  display: block;
-  margin-top: 2px;
+.ai-context-note {
+  max-width: 760px;
+  margin: 4px 0 18px;
   color: var(--muted);
   font-size: 13px;
-  line-height: 1.5;
-}
-
-.ai-guide-note {
-  margin: 12px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.ai-local-status {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid #dcece7;
-  font-size: 13px;
-}
-
-.ai-settings-divider {
-  height: 1px;
-  margin: 22px 0;
-  background: #e7edf4;
+  line-height: 1.7;
 }
 
 .memory-actions {
@@ -1229,7 +1132,10 @@ async function exportReport(format) {
 
 .schedule-journal-row strong {
   color: var(--text);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  text-align: right;
 }
 
 .advanced-entry + .advanced-entry {
@@ -1393,11 +1299,6 @@ async function exportReport(format) {
 
   .schedule-frequency-row {
     gap: 10px;
-  }
-
-  .ai-local-status {
-    align-items: flex-start;
-    flex-direction: column;
   }
 
   .schedule-frequency-row .el-select {

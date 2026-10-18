@@ -35,6 +35,8 @@ function buildCleanupGroups(measurements) {
       path: measurement.root,
       sizeGb: measurement.sizeGb,
       bytes: measurement.bytes,
+      mtimeMs: measurement.mtimeMs,
+      fileIdentity: measurement.fileIdentity,
       type: measurement.type,
       itemKind: measurement.itemKind || 'directory',
       what: measurement.what,

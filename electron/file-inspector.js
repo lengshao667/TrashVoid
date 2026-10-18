@@ -7,14 +7,18 @@ const { validateSearchDeletion } = require('./local-search')
 const { inspectRecognition } = require('./recognition-engine')
 const { fileActionPolicy } = require('./file-action-policy')
 const { measureFolderSize: scanFolderSize } = require('./folder-size')
+const { fileIdentity } = require('./file-operation-guard')
 
-const EXPLANATION_VERSION = 6
+const EXPLANATION_VERSION = 11
 
-function createFileInspector({ trashItem, exclusions = async () => [], listRegisteredApps = async () => [], now = Date.now } = {}) {
+function createFileInspector({ trashItem, exclusions = async () => [], listRegisteredApps = async () => [], prepareRecognition = async () => {}, now = Date.now } = {}) {
   const records = new Map()
   const folderScans = new Map()
   async function currentContext() {
-    try { const [apps, ignored] = await Promise.all([listRegisteredApps(), exclusions()]); return { apps, exclusions: ignored } }
+    try {
+      const [apps, ignored] = await Promise.all([listRegisteredApps(), exclusions()])
+      return await require('./file-action-context').canonicalActionContext({ apps, exclusions: ignored })
+    }
     catch { return { apps: null, exclusions: null } }
   }
   async function inspect(input, ownerId) {
@@ -22,10 +26,13 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     if (!raw || !path.isAbsolute(raw) || raw.includes('\0') || /^\\\\/.test(raw)) {
       throw new Error('请粘贴本机文件或文件夹的完整路径。')
     }
-    const target = path.resolve(raw)
-    let stat
-    try { stat = await fs.lstat(target) } catch { throw new Error('找不到这个位置，或没有读取权限，请检查路径。') }
+    let target = path.resolve(raw)
+    let stat, exactStat
+    try { exactStat = await fs.lstat(target, { bigint: true }); stat = await fs.lstat(target) }
+    catch { throw new Error('找不到这个位置，或没有读取权限，请检查路径。') }
+    await prepareRecognition()
     const recognized = await inspectRecognition(target, { expectedStat: stat, includeFolderBytes: stat.isDirectory() })
+    target = recognized.target || target
     const { type, explanation, signature, folderOverview } = recognized
     const extension = path.extname(target).toLowerCase()
     const isProgram = stat.isFile() && extension === '.exe' && (!signature.formatKind || signature.formatKind === 'executable')
@@ -41,7 +48,11 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
       folderBytes: type === 'folder' && ['complete', 'partial'].includes(folderOverview?.status) ? folderOverview.bytes : null,
       folderBytesPartial: folderOverview?.partial === true,
       mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs,
+      fileIdentity: fileIdentity(exactStat),
       explanationVersion: EXPLANATION_VERSION, roleKind: explanation.kind,
+      productIdentity: explanation.productIdentity, recycleIdentity: explanation.recycleIdentity,
+      identityConflict: explanation.identityConflict === true,
+      formatConflict: explanation.formatConflict === true,
       domain: explanation.domain, localTranslation: explanation.localTranslation,
       folderOverview,
       owner: explanation.owner || (purpose?.purposeConfidence > 0 ? path.basename(target, '.exe') : '未确定'),
@@ -55,9 +66,12 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
       canDelete: decision.canDelete, actionReason: decision.reason,
       sizeNote: type === 'folder' ? '可按需递归统计完整大小：只读文件属性，不读取内容、不跟随链接；无法读取的项目会标为部分统计。' : ''
     }
+    let validationStatus = 'blocked-by-policy'
     if (item.canDelete) {
-      try { await validateSearchDeletion(item, context.exclusions, context.apps) } catch { item.canDelete = false }
+      try { await validateSearchDeletion(item, context.exclusions, context.apps); validationStatus = 'passed' }
+      catch (error) { item.canDelete = false; item.actionReason = error.message; item.risk = 'forbidden'; item.recommendation = '建议保留'; validationStatus = 'failed' }
     }
+    item.recognitionTrace = { ...recognized.recognitionTrace, action: { canDelete: item.canDelete, validationStatus } }
     for (const [id, record] of records) {
       if (record.expires <= now() || record.ownerId === ownerId) {
         folderScans.get(id)?.controller.abort()
@@ -109,7 +123,11 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     if (!record || record.ownerId !== ownerId || record.expires <= now()) throw new Error('这份分析已失效，请重新查看文件。')
     return { ...record.item }
   }
-  return { inspect, trash, inspectionSnapshot, measureFolderSize, cancelFolderSize }
+  function releaseOwner(ownerId) {
+    for (const [id, session] of folderScans) if (session.ownerId === ownerId) { session.controller.abort(); folderScans.delete(id) }
+    for (const [id, record] of records) if (record.ownerId === ownerId) records.delete(id)
+  }
+  return { inspect, trash, inspectionSnapshot, measureFolderSize, cancelFolderSize, releaseOwner }
 }
 
 module.exports = { createFileInspector, EXPLANATION_VERSION }

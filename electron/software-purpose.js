@@ -550,4 +550,10 @@ function describeSoftwarePurpose(input = {}) {
   }
 }
 
-module.exports = { describeSoftwarePurpose }
+const { plainLanguage } = require('./plain-language')
+module.exports = { describeSoftwarePurpose: input => {
+  const purpose = describeSoftwarePurpose(input)
+  const name = displayName(input)
+  const prefix = purpose.purposeSummary.startsWith(name) ? name : ''
+  return { ...purpose, purposeSummary: prefix + plainLanguage(purpose.purposeSummary.slice(prefix.length)) }
+} }

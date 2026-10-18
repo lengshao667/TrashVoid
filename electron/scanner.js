@@ -6,13 +6,15 @@ const { buildCleanupGroups, classifyPath, isSameOrInside } = require('./cleanup-
 const { explainFile, buildPlainSummary } = require('./file-explainer')
 const { listUserSoftware } = require('./software-catalog')
 const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
+const { fileIdentity, statTimeMs } = require('./file-operation-guard')
+const { assertLocalStoragePath } = require('./file-storage-state')
 
 const DRIVE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const MAX_ENTRIES_PER_ROOT = 50000
 const MAX_MEASURE_MS_PER_ROOT = 5000
 const MEASURE_CONCURRENCY = 4
-const MAX_CLEANUP_ENTRIES_PER_ROOT = 500
-const MAX_CLEANUP_SCAN_MS_PER_ROOT = 3000
+// Bound the returned manifest, not traversal: large caches must still be counted.
+const MAX_CLEANUP_RESULT_ENTRIES = 50000
 const MAX_DATA_ROOT_CANDIDATES = 24
 const CAUTION_EXPLANATION_KINDS = new Set([
   'account-data', 'game-save', 'software-config', 'software-plugin', 'development-dependency',
@@ -139,6 +141,7 @@ async function measureDirectory(root, state) {
     let entries
 
     try {
+      await assertLocalStoragePath(directory)
       entries = await fsp.readdir(directory, { withFileTypes: true })
     } catch {
       unreadableCount += 1
@@ -183,7 +186,7 @@ async function measureDirectory(root, state) {
   }
 }
 
-async function measureCandidates(candidates, signal, onProgress) {
+async function measureCandidates(candidates, signal, onProgress, indexedFs = null) {
   const seen = new Set()
   const state = { signal, visited: 0 }
   const jobs = []
@@ -202,8 +205,8 @@ async function measureCandidates(candidates, signal, onProgress) {
       const { candidate, index } = job
       if (signal?.aborted) throw new Error('Scan cancelled')
       try {
-        const stat = await fsp.stat(candidate.root)
-        const measured = candidate.measurementOverride || (stat.isDirectory()
+        const stat = await (indexedFs || fsp).stat(candidate.root)
+        const measured = candidate.measurementOverride || (indexedFs ? await indexedFs.measure(candidate.root) : stat.isDirectory()
           ? await measureDirectory(candidate.root, state)
           : {
               bytes: stat.size,
@@ -232,61 +235,74 @@ async function measureCandidates(candidates, signal, onProgress) {
   return results.filter(Boolean)
 }
 
-async function collectCleanupEntries(measurements, risks, signal, onProgress) {
+async function collectCleanupEntries(measurements, risks, signal, onProgress, options = {}) {
   const entries = []
   const truncations = []
+  const statistics = []
+  const io = options.fs || fsp
+  const maxEntries = options.maxEntries === Infinity ? Infinity : Math.min(MAX_CLEANUP_RESULT_ENTRIES, options.maxEntries || MAX_CLEANUP_RESULT_ENTRIES)
   const candidates = measurements.filter((measurement) => measurement.cleanupCandidate && measurement.risk !== 'forbidden')
 
   for (let index = 0; index < candidates.length; index += 1) {
     const measurement = candidates[index]
-    const queue = [measurement.root]
-    const deadline = Date.now() + MAX_CLEANUP_SCAN_MS_PER_ROOT
+    const singleFile = measurement.cleanupOperation === 'delete-file'
+    const queue = [singleFile ? path.dirname(measurement.root) : measurement.root]
     const entryStartIndex = entries.length
     let queueIndex = 0
     let collectedForRoot = 0
-    let stopReason = null
+    let scannedFiles = 0, matchedFiles = 0, omittedFiles = 0, unreadableCount = 0, tooNewFiles = 0, excludedByPattern = 0
+    let matchedBytes = 0, lastProgressAt = 0
+    const notify = () => {
+      if (Date.now() - lastProgressAt < 150) return
+      lastProgressAt = Date.now()
+      reportProgress(onProgress, {
+        progress: 72 + Math.round(index / Math.max(1, candidates.length) * 25),
+        phase: '正在整理：' + measurement.name + '，已检查 ' + scannedFiles + ' 个文件',
+        cleanupItems: entries.length, scannedFiles
+      })
+    }
 
     while (queueIndex < queue.length) {
       if (signal?.aborted) throw new Error('Scan cancelled')
-      if (collectedForRoot >= MAX_CLEANUP_ENTRIES_PER_ROOT) {
-        stopReason = 'file-limit'
-        break
-      }
-      if (Date.now() >= deadline) {
-        stopReason = 'time-limit'
-        break
-      }
       const directory = queue[queueIndex]
       queueIndex += 1
       let children
       try {
-        children = await fsp.readdir(directory, { withFileTypes: true })
-      } catch {
+        await assertLocalStoragePath(directory)
+        children = singleFile
+          ? [{ name: path.basename(measurement.root), isDirectory: () => false, isFile: () => true }]
+          : await io.readdir(directory, { withFileTypes: true })
+      } catch (error) {
+        if (signal?.aborted) throw new Error('Scan cancelled')
+        if (error.code !== 'ENOENT') unreadableCount += 1
         continue
       }
 
       for (const child of children) {
-        if (collectedForRoot >= MAX_CLEANUP_ENTRIES_PER_ROOT) {
-          stopReason = 'file-limit'
-          break
-        }
-        if (Date.now() >= deadline) {
-          stopReason = 'time-limit'
-          break
-        }
+        if (signal?.aborted) throw new Error('Scan cancelled')
         const childPath = path.join(directory, child.name)
         if (child.isDirectory()) {
           queue.push(childPath)
           continue
         }
         if (!child.isFile()) continue
-        if (!ruleAllowsFile(measurement, child.name)) continue
+        scannedFiles += 1
+        notify()
+        if (!ruleAllowsFile(measurement, child.name)) { excludedByPattern += 1; continue }
 
         try {
-          const stat = await fsp.stat(childPath)
+          const stat = await io.lstat(childPath, { bigint: true })
+          if (!stat.isFile() || stat.isSymbolicLink()) continue
+          const bytes = Number(stat.size), mtimeMs = statTimeMs(stat)
           if (measurement.ruleMinAgeHours > 0) {
-            const ageMs = Date.now() - stat.mtimeMs
-            if (ageMs < measurement.ruleMinAgeHours * 60 * 60 * 1000) continue
+            const ageMs = Date.now() - mtimeMs
+            if (ageMs < measurement.ruleMinAgeHours * 60 * 60 * 1000) { tooNewFiles += 1; continue }
+          }
+          matchedFiles += 1
+          matchedBytes += bytes
+          if (entries.length >= maxEntries) {
+            omittedFiles += 1
+            continue
           }
           const explanation = explainFile({
             name: child.name,
@@ -305,8 +321,8 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress) {
             root: childPath,
             type: measurement.type,
             itemKind: 'file',
-            bytes: stat.size,
-            sizeGb: toGb(stat.size),
+            bytes, mtimeMs, fileIdentity: fileIdentity(stat),
+            sizeGb: toGb(bytes),
             fileCount: 1,
             folderCount: 0,
             partial: false,
@@ -346,13 +362,20 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress) {
             risk
           })
           collectedForRoot += 1
-        } catch {
-          // Files can disappear between directory listing and stat.
+        } catch (error) {
+          if (signal?.aborted) throw new Error('Scan cancelled')
+          // A disappearing file is not a reason to abandon its siblings.
+          if (error.code !== 'ENOENT') unreadableCount += 1
         }
       }
-      if (stopReason) break
     }
 
+    if (signal?.aborted) throw new Error('Scan cancelled')
+    const stopReason = omittedFiles ? 'result-limit' : unreadableCount ? 'unreadable' : null
+    statistics.push({ ruleId: measurement.ruleId || null, root: measurement.root,
+      scannedFiles, matchedFiles, matchedBytes, listedFiles: collectedForRoot, omittedFiles, unreadableCount,
+      tooNewFiles, excludedByPattern, softwareRunning: measurement.softwareRunning === true,
+      servicesRunning: measurement.servicesRunning === true, ruleCompatibilityStatus: measurement.ruleCompatibilityStatus })
     if (stopReason) {
       for (let entryIndex = entryStartIndex; entryIndex < entries.length; entryIndex += 1) {
         entries[entryIndex].scanPartial = true
@@ -366,8 +389,10 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress) {
         risk: measurement.risk,
         reason: stopReason,
         collected: collectedForRoot,
-        maxEntries: MAX_CLEANUP_ENTRIES_PER_ROOT,
-        maxScanMs: MAX_CLEANUP_SCAN_MS_PER_ROOT
+        matched: matchedFiles,
+        omitted: omittedFiles,
+        unreadableCount,
+        maxEntries
       })
     }
 
@@ -378,7 +403,7 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress) {
     })
   }
 
-  return { entries, truncations }
+  return { entries, truncations, statistics }
 }
 
 function isTrustedCleanupCandidate(measurement, targetPath, risks) {
@@ -484,7 +509,7 @@ async function createCandidates(driveLetter) {
   })
 
   const [software, ruleBuild] = await Promise.all([
-    listUserSoftware({ drive: driveLetter }), loadRuleCandidatesFailClosed(driveLetter)
+    require('./unified-runtime').unifiedRuntime() ? Promise.resolve([]) : listUserSoftware({ drive: driveLetter }), loadRuleCandidatesFailClosed(driveLetter)
   ])
   for (const item of software) {
     add({
@@ -659,14 +684,17 @@ function removeSoftwareOverlap(measurements) {
   })
 }
 
-async function scanDrive(letter, { signal, onProgress } = {}) {
+async function scanDrive(letter, { signal, onProgress, exclusions = [] } = {}) {
   reportProgress(onProgress, { progress: 2, phase: '正在读取磁盘信息' })
   const drive = readDriveStats(letter)
   reportProgress(onProgress, { progress: 3, phase: '正在识别已安装应用' })
   const candidateBuild = await createCandidates(drive.letter)
   const candidates = candidateBuild.candidates
   reportProgress(onProgress, { progress: 5, phase: '正在准备安全扫描范围' })
-  const measurements = await measureCandidates(candidates, signal, onProgress)
+  const shared = require('./unified-runtime').unifiedRuntime()
+  const indexedFs = shared ? await shared.filesystem(`${drive.letter}\\`, { signal }) : null
+  try {
+  const measurements = await measureCandidates(candidates, signal, onProgress, indexedFs)
   const risks = getRiskRoots(drive.letter)
   reportProgress(onProgress, { progress: 72, phase: '正在判断文件风险等级' })
   const classified = measurements.map((measurement) => {
@@ -702,7 +730,8 @@ async function scanDrive(letter, { signal, onProgress } = {}) {
     }
   })
   const nonOverlappingClassified = removeSoftwareOverlap(classified)
-  const cleanupCollection = await collectCleanupEntries(nonOverlappingClassified, risks, signal, onProgress)
+  const indexedPlan = indexedFs ? await require('./indexed-cleanup').buildIndexedCleanup(nonOverlappingClassified, indexedFs, signal, exclusions, onProgress) : null
+  const cleanupCollection = indexedPlan || await collectCleanupEntries(nonOverlappingClassified, risks, signal, onProgress)
   reportProgress(onProgress, { progress: 98, phase: '正在生成扫描结果' })
 
   const result = {
@@ -711,19 +740,24 @@ async function scanDrive(letter, { signal, onProgress } = {}) {
     cleanupRuleAudit: candidateBuild.cleanupRuleAudit,
     cleanupRuleError: candidateBuild.cleanupRuleError,
     cleanupScanTruncations: cleanupCollection.truncations,
+    cleanupScanStats: cleanupCollection.statistics,
+    indexedCleanup: indexedPlan ? { filename: indexedPlan.filename, rules: indexedPlan.rules, summary: indexedPlan.summary } : null,
     categories: [
       makeCategory('system', '系统', 'danger', '系统目录只展示，不提供删除入口。', nonOverlappingClassified),
       makeCategory('apps', '软件', 'caution', '桌面快捷方式对应的软件，以及下载后需手动打开的图形界面程序。', nonOverlappingClassified),
       makeCategory('files', '文件夹', 'info', '下载、文档、图片、视频等用户文件夹的实际占用。', nonOverlappingClassified),
       makeCategory('junk', '临时文件', 'safe', '经过安全规则确认的缓存与临时目录占用。', nonOverlappingClassified)
     ],
-    cleanupGroups: buildCleanupGroups([
+    cleanupGroups: indexedPlan ? ['safe', 'caution'].map(key => ({ key, items: [],
+      totalItems: indexedPlan.summary.groups.filter(group => group.risk === key).reduce((n, group) => n + group.count, 0),
+      totalBytes: indexedPlan.summary.groups.filter(group => group.risk === key).reduce((n, group) => n + group.bytes, 0) })) : buildCleanupGroups([
       ...cleanupCollection.entries,
       ...nonOverlappingClassified.filter((measurement) => measurement.risk === 'forbidden')
     ])
   }
   reportProgress(onProgress, { progress: 100, phase: '扫描完成' })
   return result
+  } finally { indexedFs?.close() }
 }
 
 module.exports = {

@@ -55,8 +55,8 @@ test('Unreadable, linked, non-file and over-limit safe items require review', as
   assert.deepEqual(review.reviewIds, ['unreadable', 'linked', 'directory', 'limit'])
 })
 
-test('Caution items stay in the existing confirmation flow', async () => {
-  const caution = item('caution', 'C:\\Cache\\archive.zip', 'archive', 'caution')
+test('Valid caution cache stays in the existing confirmation flow', async () => {
+  const caution = item('caution', 'C:\\Cache\\shader.bin', 'shader-cache', 'caution')
   const review = await reviewCleanupCandidates([caution], { lstat: async () => fileStat })
   assert.deepEqual(review.allowedIds, ['caution'])
   assert.deepEqual(review.reviewIds, [])

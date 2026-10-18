@@ -5,13 +5,16 @@ const path = require('node:path')
 // never turn a protected role into a deletable one; it never changes the policy itself, and
 // it never sets `preserve` (see layeredDescription).
 const { PRESERVED_KINDS } = require('./file-action-policy')
-const blocked = new Set(['system-data', 'security-data', 'account-data', 'chat-data', 'cloud-data', 'medical-data'])
+const { collectStorageEvidence } = require('./storage-context-evidence')
+const { safeMetadataPath } = require('./identity-metadata')
+const blocked = new Set(['system-data', 'security-data', 'account-data', 'chat-data', 'cloud-data', 'remote-data', 'medical-data'])
 const resourceExtensions = new Set(['.pkg', '.pak', '.pck', '.vpk', '.bsa', '.ba2', '.rpf', '.ucas', '.utoc', '.bundle', '.asar', '.assets', '.ress', '.resource'])
 const resourceDirectory = /^(pkg_assets|assets|resources|res|content|paks|data|streamingassets)$/i
 const resourceMarker = /(^|[_-])(common|core|game|script|patch|shared|resource|asset|data|content)([_-]|\.|$)/i
 const AGENT_ROOT_MARKERS = ['ja-netfilter.jar', 'config-jetbrains', 'plugins-jetbrains', 'scripts', 'vmoptions']
 
 async function safeParents(target) {
+  if (!await safeMetadataPath(target)) return false
   let current = path.dirname(target)
   while (true) {
     if ((await fs.lstat(current)).isSymbolicLink()) return false
@@ -22,6 +25,7 @@ async function safeParents(target) {
 }
 
 async function siblingFacts(directory) {
+  if (!await safeMetadataPath(directory)) throw new Error('这个目录不能作为普通本机内容读取。')
   const names = new Set()
   let resourceCount = 0, markerCount = 0, inspected = 0
   const stream = await fs.opendir(directory)
@@ -33,7 +37,7 @@ async function siblingFacts(directory) {
     if (resourceExtensions.has(path.extname(name))) resourceCount++
     if (resourceMarker.test(name)) markerCount++
   }
-  return { names, resourceCount, markerCount, bounded: inspected <= 256 }
+  return { names, resourceCount, markerCount, bounded: inspected <= 256, inspected: Math.min(inspected, 256) }
 }
 
 async function recognizeJetbrainsAgent(target, type) {
@@ -131,6 +135,7 @@ async function recognizeSpdxCatalog(target, type) {
         ? 'SPDX 许可证清单的机器可读数据文件，记录许可证标识和相关资料。'
         : 'SPDX 开源许可证文本或条目资料，用于识别软件许可条款。'
     return { owner: 'SPDX License List', kind: 'license-data', source: 'verified-context', confidence: 0.99, preserve: true, what,
+      contextFormatKinds: base === 'licenses.json' ? ['software-config', 'license-data'] : ['document', 'development-source', 'software-config', 'license-data'],
       result: '这是许可证与版权说明资料。删除通常不影响软件运行，但会移除确认许可条件和软件归属的重要依据，建议保留。',
       evidence: ['license.md、licenses.json、spdx 和 others 目录结构相互印证', '只检查名称与类型，未读取许可证正文'] }
   }
@@ -138,6 +143,7 @@ async function recognizeSpdxCatalog(target, type) {
 }
 
 async function boundedText(filename, maxBytes = 16384) {
+  if (!await safeMetadataPath(filename)) return ''
   const before = await fs.lstat(filename)
   if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return ''
   const handle = await fs.open(filename, 'r')
@@ -177,25 +183,52 @@ function genericResourceEvidence(target, explanation, directory, facts) {
 }
 
 // Bounded local probes. Only fixed public facts leave this module, never configuration text.
-async function collectRecognitionEvidence(target, explanation, type = 'file') {
-  if (blocked.has(explanation.kind)) return null
+async function collectRecognitionEvidence(target, explanation, type = 'file', trace) {
+  const probes = ['context-parent-safety', 'context-storage', 'context-agent', 'context-license',
+    'context-siblings', 'context-known-product', 'context-generic-resource']
+  const skip = (ids, reason) => ids.forEach(id => trace?.mark(id, 'skipped', { reason }))
+  if (blocked.has(explanation.kind)) {
+    trace?.mark('context-boundary', 'skipped', { reason: 'protected-role' }); skip(probes, 'protected-role'); return null
+  }
+  trace?.mark('context-boundary', 'passed')
   const directory = path.dirname(target)
+  let active = 'context-parent-safety'
   try {
-    if (!await safeParents(target)) return null
-    const agentEvidence = await recognizeJetbrainsAgent(target, type)
-    if (agentEvidence) return agentEvidence
-    const licenseEvidence = await recognizeSpdxCatalog(target, type)
-    if (licenseEvidence) return licenseEvidence
-    if (type !== 'file') return null
+    if (!await safeParents(target)) {
+      trace?.mark(active, 'failed', { reason: 'unsafe-parent' }); skip(probes.slice(1), 'unsafe-parent'); return null
+    }
+    trace?.mark(active, 'passed')
+    for (const [id, probe] of [
+      ['context-storage', () => collectStorageEvidence(target, type)],
+      ['context-agent', () => recognizeJetbrainsAgent(target, type)],
+      ['context-license', () => recognizeSpdxCatalog(target, type)]
+    ]) {
+      active = id
+      const evidence = await probe()
+      trace?.mark(id, evidence ? 'matched' : 'no-match', { role: evidence?.kind })
+      if (evidence) { skip(probes.slice(probes.indexOf(id) + 1), 'higher-priority-match'); return evidence }
+    }
+    if (type !== 'file') { skip(probes.slice(4), 'not-a-file'); return null }
+    active = 'context-siblings'
     const facts = await siblingFacts(directory)
-    return await knownProductEvidence(target, directory, facts) || genericResourceEvidence(target, explanation, directory, facts)
-  } catch { return null }
+    trace?.mark(active, facts.bounded ? 'passed' : 'limited', { count: facts.inspected, limited: !facts.bounded, reason: 'bounded-current-directory' })
+    active = 'context-known-product'
+    const known = await knownProductEvidence(target, directory, facts)
+    trace?.mark(active, known ? 'matched' : 'no-match', { role: known?.kind })
+    if (known) { skip(['context-generic-resource'], 'higher-priority-match'); return known }
+    active = 'context-generic-resource'
+    const generic = genericResourceEvidence(target, explanation, directory, facts)
+    trace?.mark(active, !facts.bounded ? 'skipped' : generic ? 'matched' : 'no-match', { role: generic?.kind, ...(!facts.bounded ? { reason: 'directory-entry-limit' } : {}) })
+    return generic
+  } catch {
+    trace?.mark(active, 'failed', { reason: 'probe-failed' }); skip(probes.slice(probes.indexOf(active) + 1), 'earlier-probe-failed'); return null
+  }
 }
 
 function resolveRecognition(explanation, signature, evidence) {
   if (blocked.has(explanation.kind)) return explanation
   if (evidence?.source === 'verified-context' && evidence.confidence >= 0.95) return { ...explanation, ...evidence,
-    formatConflict: signature?.status === 'verified' && signature.formatKind !== evidence.kind }
+    formatConflict: signature?.status === 'verified' && !(evidence.contextFormatKinds || [evidence.kind]).includes(signature.formatKind) }
   if (evidence && signature?.status !== 'verified') return { ...explanation, ...evidence }
   if (evidence && signature?.formatKind === evidence.kind) return { ...explanation, ...evidence, confidence: Math.max(evidence.confidence, explanation.confidence || 0) }
   return explanation
@@ -226,14 +259,23 @@ const GUESS_ROLE_LABELS = {
   'temporary-directory-item': '临时目录内容', 'game-save': '游戏存档', 'software-plugin': '插件或扩展目录'
 }
 function layeredDescription(explanation, signature) {
+  if (explanation.contextFormatKinds && signature?.status === 'verified' && !explanation.contextFormatKinds.includes(signature.formatKind)) {
+    return { roleKind: explanation.kind,
+      what: `文件头显示这是 ${signature.formatLabel}，与所在目录通常保存的文件类型不一致，具体用途尚未确认。`,
+      impact: '先保留并核对来源，不按普通缓存或安装包处理，也不要运行来历不明的文件。' }
+  }
   if (explanation.source === 'verified-context' && explanation.confidence >= 0.95) {
-    const formatDetail = signature?.status === 'verified' && signature.formatKind !== explanation.kind && !explanation.what.includes(signature.formatLabel)
+    const formatDetail = !explanation.contextFormatKinds && signature?.status === 'verified' && signature.formatKind !== explanation.kind && !explanation.what.includes(signature.formatLabel)
       ? ` 文件头识别出的格式为 ${signature.formatLabel}。` : ''
     return { roleKind: explanation.kind, what: explanation.what + formatDetail, impact: explanation.result }
   }
   if (signature.status !== 'verified') return { what: explanation.what, impact: explanation.result, roleKind: explanation.kind }
   const roleKind = explanation.kind
   const archive = signature.formatKind === 'archive'
+  if (signature.formatKind === 'virtual-disk' && ['disk-image', 'unknown', 'temporary-file', 'temporary-directory-item'].includes(roleKind)) {
+    return { roleKind: 'virtual-disk', what: '这是虚拟机的硬盘文件，通常保存虚拟机的系统、应用或用户数据；文件头已识别为 QCOW2 格式。',
+      impact: '删除可能丢失虚拟机中的数据或影响它继续运行，请先保留并通过所属虚拟机软件管理。' }
+  }
   const protectedFormat = new Set(['database', 'ai-model', 'security-data', 'medical-data', 'program-resource'])
   if (protectedFormat.has(signature.formatKind) && ['unknown', 'temporary-file', 'temporary-directory-item', 'program-resource'].includes(roleKind)) {
     const impacts = {

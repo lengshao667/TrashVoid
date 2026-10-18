@@ -1,12 +1,17 @@
 <script setup>
+import { locatePath } from '../utils/file-actions.mjs'
+import { plainLanguage } from '../utils/plain-language.mjs'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { formatBytes } from '../utils/space-summary.mjs'
 import UninstallResiduePanel from './UninstallResiduePanel.vue'
+import FileActionMenu from './FileActionMenu.vue'
+import ScanProgress from './ScanProgress.vue'
 import { applicationReference } from '../utils/ipc-payloads.mjs'
 const emit = defineEmits(['changed'])
 const api = window.trashVoidAPI
 const visible = ref(false), state = ref('idle'), selection = ref(null), preview = ref(null), job = ref(null), error = ref(''), remainder = ref(null), checkingRemainder = ref(false)
 const residueBusy = ref(false)
+const inspectedJobId = ref('')
 let timer, request = 0
 const busy = computed(() => residueBusy.value || ['preparing', 'starting', 'running'].includes(state.value))
 const title = computed(() => `卸载${preview.value?.name || selection.value?.name ? ' · ' + (preview.value?.name || selection.value.name) : '应用'}`)
@@ -19,6 +24,7 @@ async function begin(event) {
   clearTimer()
   selection.value = event.detail
   visible.value = true; state.value = 'preparing'; preview.value = job.value = remainder.value = null; error.value = ''; checkingRemainder.value = false
+  inspectedJobId.value = ''
   try {
     if (!api?.prepareApplicationUninstall) throw new Error('请在更新后的桌面版使用卸载功能。')
     const result = await api.prepareApplicationUninstall(applicationReference(selection.value.reference))
@@ -28,6 +34,7 @@ async function begin(event) {
 }
 function updateJob(result) {
   job.value = result; state.value = result.state
+  if (result.canInspectRemainder && inspectedJobId.value !== result.id) { inspectedJobId.value = result.id; inspectRemainder() }
   if (result.state !== 'running') {
     const detail = { reference: selection.value.reference, status: result.state }
     emit('changed', detail)
@@ -53,11 +60,17 @@ async function execute() {
   } catch (e) { error.value = errorText(e, '未能启动卸载。'); state.value = 'error' }
 }
 async function inspectRemainder() {
+  if (checkingRemainder.value || residueBusy.value || !job.value?.canInspectRemainder) return
   const current = request
   checkingRemainder.value = true
   try { const result = await api.applicationUninstallRemainder(job.value.id); if (current === request) remainder.value = result }
   catch (e) { if (current === request) remainder.value = { state: 'skipped', message: errorText(e, '未能读取原安装目录。') } }
   finally { if (current === request) checkingRemainder.value = false }
+}
+function openResiduePage() {
+  const historyId = job.value?.historyId
+  close()
+  window.dispatchEvent(new CustomEvent('trashvoid-open-leftovers', { detail: { historyId } }))
 }
 function close() { if (!busy.value) { request++; clearTimer(); visible.value = false } }
 function retryPreparation() { begin({ detail: selection.value }) }
@@ -69,21 +82,23 @@ onBeforeUnmount(() => { request++; clearTimer(); window.removeEventListener('tra
 <template>
   <el-dialog :model-value="visible" :title="title" :width="remainder?.items?.length ? 'min(1000px, 96vw)' : '510px'" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @close="close">
     <div class="uninstall-body">
-      <p v-if="state === 'preparing'">正在核对当前安装登记…</p>
+      <p v-if="state === 'preparing'">正在确认应用的安装信息…</p>
       <template v-if="preview">
         <p class="uninstall-meta">{{ [preview.publisher, preview.version].filter(Boolean).join(' · ') }}</p>
-        <p v-if="state === 'ready'">{{ preview.description }}</p>
+        <p v-if="state === 'ready'">{{ plainLanguage(preview.description) }}</p>
       </template>
       <el-progress v-if="busy" :percentage="100" indeterminate :show-text="false" />
       <p v-if="state === 'starting'">正在启动卸载程序…</p>
-      <p v-else-if="job" :class="{ 'uninstall-success': job.state === 'removed' }">{{ job.message }}</p>
+      <p v-else-if="job" :class="{ 'uninstall-success': job.state === 'removed' }">{{ plainLanguage(job.message) }}</p>
+      <p v-if="job?.historyWarning" class="uninstall-error" role="status">{{ job.historyWarning }}</p>
+      <ScanProgress v-if="checkingRemainder" label="正在检查卸载后留下的文件，不会自动删除…" />
       <p v-if="error" class="uninstall-error" role="alert">{{ error }}</p>
       <div v-if="state === 'unavailable'" class="uninstall-remainder" role="status">
         <p><strong>{{ preview.diagnostic.title }}</strong></p>
-        <p>{{ preview.diagnostic.message }}</p>
-        <p v-if="preview.diagnostic.nextStep">{{ preview.diagnostic.nextStep }}</p>
+        <p>{{ plainLanguage(preview.diagnostic.message) }}</p>
+        <p v-if="preview.diagnostic.nextStep">{{ plainLanguage(preview.diagnostic.nextStep) }}</p>
         <details v-if="preview.diagnostic.evidence?.length"><summary>查看位置详情</summary><p v-for="item in preview.diagnostic.evidence" :key="item" class="uninstall-path">{{ item }}</p></details>
-        <el-button v-if="preview.diagnostic.openPath" size="small" @click="api.showItemInFolder(preview.diagnostic.openPath)">查看原位置</el-button>
+        <FileActionMenu v-if="preview.diagnostic.openPath" :context="preview.name"><el-button size="small" @click="locatePath(preview.diagnostic.openPath)">查看原位置</el-button></FileActionMenu>
       </div>
       <UninstallResiduePanel v-if="remainder?.items" :preview="remainder" @busy="residueBusy = $event" @changed="residueChanged" @rescan="inspectRemainder" />
       <div v-else-if="remainder" class="uninstall-remainder">
@@ -91,7 +106,7 @@ onBeforeUnmount(() => { request++; clearTimer(); window.removeEventListener('tra
         <template v-if="remainder.state === 'found'">
           <p>{{ remainder.partial ? '已检查至少 ' : '包含 ' }}{{ remainder.files }} 个文件，{{ formatBytes(remainder.bytes) }}</p>
           <p class="uninstall-path">{{ remainder.path }}</p>
-          <el-button size="small" @click="api.showItemInFolder(remainder.path)">打开位置</el-button>
+          <FileActionMenu :context="remainder.name"><el-button size="small" @click="locatePath(remainder.path)">打开位置</el-button></FileActionMenu>
         </template>
       </div>
     </div>
@@ -100,6 +115,7 @@ onBeforeUnmount(() => { request++; clearTimer(); window.removeEventListener('tra
       <el-button v-if="state === 'ready'" type="danger" @click="execute">开始卸载</el-button>
       <el-button v-if="job && !busy && state !== 'removed'" :disabled="state === 'starting'" @click="poll(true)">重新检查</el-button>
       <el-button v-if="job?.canInspectRemainder" :disabled="residueBusy" :loading="checkingRemainder" @click="inspectRemainder">扫描卸载残留</el-button>
+      <el-button v-if="job?.historyId" type="primary" :disabled="residueBusy || checkingRemainder" @click="openResiduePage">在卸载残留页查看</el-button>
       <el-button v-if="state === 'unavailable'" @click="retryPreparation">重新检查入口</el-button>
     </template>
   </el-dialog>

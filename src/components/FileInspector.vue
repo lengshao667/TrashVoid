@@ -1,21 +1,27 @@
 <script setup>
+import { locatePath, confirmFileTrash, notifyTrashed } from '../utils/file-actions.mjs'
+import { FILE_TRASH_LABEL, actionError } from '../utils/file-action-copy.mjs'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
 import InlineAiExplanation from './InlineAiExplanation.vue'
-import { corePurpose, coreAdvice } from '../utils/core-explanation.mjs'
+import FileActionMenu from './FileActionMenu.vue'
+import ScanProgress from './ScanProgress.vue'
+import { corePurpose, aiExplanationParts, coreAdvice, cleaningConclusion } from '../utils/core-explanation.mjs'
+import { aiRequestScope, aiTargetKey } from '../utils/ai-request-scope.mjs'
 const props = defineProps({ disabled: Boolean, initialPath: { type: String, default: '' } })
 const emit = defineEmits(['changed', 'started'])
 const target = ref('')
 const item = ref(null)
 const busy = ref(false)
+const inspecting = ref(false)
 const error = ref('')
 const moved = ref(false)
 const folderSizeBusy = ref(false)
 const folderSizeCancelling = ref(false)
 const folderSizeProgress = ref(null)
 const aiAnswer = ref(null)
-const aiPurpose = computed(() => corePurpose(aiAnswer.value?.id === item.value?.id ? aiAnswer.value?.text : ''))
-const purpose = computed(() => aiPurpose.value || corePurpose(item.value?.what) || '具体用途暂不明确，建议保留。')
+const aiCopy = computed(() => aiExplanationParts(aiAnswer.value?.id === item.value?.id ? aiAnswer.value?.text : '', { fallbackAnalysis: item.value?.what, fallbackAdvice: item.value ? coreAdvice(item.value) : '' }))
+const aiPurpose = computed(() => aiCopy.value.analysis)
+const purpose = computed(() => aiPurpose.value || corePurpose(item.value?.what) || '具体用途暂未确认。')
 const api = window.trashVoidAPI
 const stopFolderSizeProgress = api?.onFolderSizeProgress?.(progress => {
   if (progress.id === item.value?.id) folderSizeProgress.value = progress
@@ -86,14 +92,16 @@ onBeforeUnmount(() => {
 })
 async function analyze(mode = 'path') {
   if (busy.value || props.disabled) return
+  aiRequestScope.inspectionStarted(mode === 'path' ? aiTargetKey('', target.value) : '')
+  emit('started')
   resetFolderSizeScan()
-  error.value = ''; busy.value = true
+  error.value = ''; busy.value = true; inspecting.value = true
   try {
     if (!api?.inspectFile) throw new Error('请在桌面版选择本地文件。')
     const result = mode === 'path' ? await api.inspectFile(target.value) : await api.selectInspectionTarget(mode === 'folder')
     if (result) { item.value = result; target.value = result.path; moved.value = false }
   } catch (e) { item.value = null; error.value = e.message || '分析没有完成，请重试。' }
-  finally { busy.value = false }
+  finally { busy.value = false; inspecting.value = false }
 }
 async function drop(event) {
   if (busy.value) return
@@ -102,33 +110,30 @@ async function drop(event) {
   target.value = file.path
   await analyze()
 }
-async function locate() {
-  try { await api.showItemInFolder(item.value.path) }
-  catch { error.value = '无法打开位置，请检查文件是否已移动。' }
-}
+function locate() { return locatePath(item.value?.path, message => { error.value = message }) }
 async function remove() {
-  if (busy.value || !item.value?.canDelete || moved.value) return
-  try {
-    await ElMessageBox.confirm(`${item.value.name}\n${item.value.impact}\n确认不再需要后，放入回收站？`, '确认处理文件', {
-      type: 'warning', confirmButtonText: '移入回收站', cancelButtonText: '保留'
-    })
-  } catch { return }
+  if (busy.value || props.disabled || folderSizeBusy.value || !item.value?.canDelete || moved.value) return
+  const selectedItem = item.value
+  const selectedId = selectedItem.id, selectedPath = selectedItem.path
+  if (!await confirmFileTrash(selectedItem)) return
+  if (item.value?.id !== selectedId || item.value.path !== selectedPath || !item.value.canDelete || busy.value || props.disabled || folderSizeBusy.value || moved.value) return
   busy.value = true; error.value = ''
-  try { await api.trashInspectedFile(item.value.id); moved.value = true; emit('changed') }
-  catch (e) { error.value = e.message || '文件没有被移动。' }
+  try { await api.trashInspectedFile(selectedId); moved.value = true; emit('changed'); notifyTrashed() }
+  catch (e) { error.value = actionError(e, '文件没有被移动，请重新查看后再试。') }
   finally { busy.value = false }
 }
 watch(() => props.initialPath, value => {
-  if (value) { target.value = value; analyze(); emit('started') }
+  if (value) { target.value = value; analyze() }
 }, { immediate: true })
 </script>
 
 <template>
-  <section class="file-inspector" data-guide="inspect" aria-labelledby="inspector-title" @dragover.prevent @drop.prevent="!disabled && drop($event)">
+  <section class="file-inspector" :class="{ 'has-result': !!item, 'is-active': busy || !!item || !!error }" aria-labelledby="inspector-title" @dragover.prevent @drop.prevent="!disabled && drop($event)">
+    <div class="inspector-entry" data-guide="inspect">
     <div class="inspector-heading"><div>
       <h2 id="inspector-title">这个文件是什么？</h2>
-      <p>拖入文件、选择文件夹或粘贴路径，马上了解用途和处理影响。</p>
     </div></div>
+    <div class="inspector-inputs">
     <form @submit.prevent="analyze()">
       <input v-model="target" aria-label="文件或文件夹完整路径" placeholder="粘贴文件或文件夹的完整路径" :disabled="busy || disabled" />
       <button type="submit" :disabled="busy || disabled || !target.trim()">{{ busy ? '分析中…' : '看用途' }}</button>
@@ -139,31 +144,36 @@ watch(() => props.initialPath, value => {
       <span>本地分析 · 不限文件大小</span>
     </div>
     <p v-if="error" class="inspector-error" role="alert">{{ error }}</p>
+    <ScanProgress v-if="inspecting" label="正在读取文件信息…" />
+    </div>
+    <p v-if="!item" class="inspector-hint">看不懂的缓存、安装包、游戏文件，都可以从这里开始。分析会说明已知用途，无法确认的内容会明确标出。</p>
+    </div>
     <div v-if="item" class="inspector-result" aria-live="polite">
       <div class="inspector-item-title"><strong :title="item.name">{{ item.name }}</strong><span class="inspector-size-badge">{{ itemSize(item) }}</span></div>
       <small v-if="item.kind === 'folder'" class="inspector-size-note">{{ item.sizeNote }}</small>
       <div v-if="item.kind === 'folder'" class="folder-size-controls">
-        <p v-if="folderSizeBusy" class="folder-size-progress" role="status" aria-live="polite">
-          {{ folderSizeCancelling ? '正在停止。' : '' }}{{ folderProgressText(folderSizeProgress) }}
+        <ScanProgress v-if="folderSizeBusy" class="folder-size-progress" :label="folderSizeCancelling ? '正在停止统计…' : '正在统计文件夹大小…'" :detail="folderProgressText(folderSizeProgress)" />
+        <p v-else-if="item.fullFolderBytes != null && (item.fullFolderUnreadableCount || item.fullFolderSkippedCount)" class="folder-size-status" role="status">
+          <span v-if="item.fullFolderUnreadableCount">无法读取 {{ item.fullFolderUnreadableCount }} 项</span>
+          <span v-if="item.fullFolderSkippedCount">{{ item.fullFolderUnreadableCount ? '，' : '' }}跳过 {{ item.fullFolderSkippedCount }} 个链接或特殊项目</span>
         </p>
-        <p v-else-if="item.fullFolderBytes != null" class="folder-size-status" role="status">
-          {{ item.fullFolderCancelled ? '已取消' : item.fullFolderPartial ? '部分统计' : '完整统计' }}：{{ item.fullFolderPartial ? '至少 ' : '' }}{{ size(item.fullFolderBytes) }}
-          <span v-if="item.fullFolderUnreadableCount">，无法读取 {{ item.fullFolderUnreadableCount }} 项</span>
-          <span v-if="item.fullFolderSkippedCount">，跳过 {{ item.fullFolderSkippedCount }} 个链接或特殊项目</span>
-        </p>
-        <button v-if="!folderSizeBusy" type="button" :disabled="busy || disabled || moved" @click="measureFolderSize">完整统计文件夹大小</button>
+        <button v-if="!folderSizeBusy" type="button" :disabled="busy || disabled || moved" @click="measureFolderSize">{{ item.fullFolderBytes != null ? '重新统计文件夹大小' : '完整统计文件夹大小' }}</button>
         <button v-else type="button" :disabled="folderSizeCancelling" @click="cancelFolderSizeScan">{{ folderSizeCancelling ? '正在停止…' : '取消统计' }}</button>
       </div>
       <p class="inspector-purpose" :class="{ 'is-ai': !!aiPurpose }">{{ purpose }}</p>
-      <p class="inspector-advice"><b>{{ moved ? '已放入回收站' : item.canDelete ? '确认后再处理' : '建议保留' }}</b> · {{ moved ? '需要时可从回收站恢复。' : coreAdvice(item) }}</p>
+      <p v-if="aiPurpose && !moved" class="inspector-advice is-ai"><b>清理结论：</b>{{ cleaningConclusion(item, aiCopy.analysis + ' ' + aiCopy.advice) }}</p>
+      <p v-else class="inspector-advice"><b>{{ moved ? '已放入回收站' : '清理结论' }}</b> · {{ moved ? '需要时可从回收站恢复。' : coreAdvice(item) }}</p>
+      <p v-if="aiPurpose" class="inspector-ai-reference">{{ aiCopy.note }}</p>
       <p class="inspector-path" :title="item.path">{{ item.path }}</p>
       <div class="inspector-actions">
+        <FileActionMenu :context="item.name">
         <button type="button" :disabled="busy || disabled || moved" @click="locate">打开位置</button>
-        <button v-if="item.canDelete && !moved" type="button" :disabled="busy || disabled" @click="remove">移入回收站</button>
+        <button v-if="!moved" type="button" class="advice-action--danger" :disabled="busy || disabled || folderSizeBusy || !item.canDelete" :title="item.canDelete ? '确认后移入回收站' : coreAdvice(item)" @click="remove">{{ FILE_TRASH_LABEL }}</button>
+        <span v-if="!item.canDelete && !moved" class="data-action-note">{{ item.actionReason || coreAdvice(item) || '此项目受保护，建议保留。' }}</span>
+        </FileActionMenu>
       </div>
       <InlineAiExplanation :item="item" :disabled="busy || disabled || moved" @answer="aiAnswer = $event" />
     </div>
-    <p v-else class="inspector-hint">看不懂的缓存、安装包、游戏文件，都可以从这里开始。分析会说明已知用途，无法确认的内容会明确标出。</p>
   </section>
 </template>
 
@@ -178,4 +188,5 @@ button:disabled{opacity:.55;cursor:default}.inspector-picker,.inspector-actions{
 @media(max-width:650px){.file-inspector{padding:18px}form{flex-wrap:wrap}}
 .inspector-purpose{line-height:1.7;margin:12px 0 8px;overflow-wrap:anywhere}.inspector-advice{margin:0 0 12px}.inspector-path{font-size:11px;white-space:normal;overflow:visible;text-overflow:clip;color:#7b8b9c}.inspector-size-note{display:block;margin-top:4px;color:#6f8196}.folder-size-controls{margin-top:8px}.folder-size-controls button{padding:6px 10px}.folder-size-progress,.folder-size-status{margin:4px 0 8px;color:#63758b;font-size:12px;overflow-wrap:anywhere}
 .inspector-item-title strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}.inspector-item-title .inspector-size-badge{flex:0 0 auto;background:var(--accent-soft);border-radius:5px;padding:3px 7px;color:var(--accent);font-weight:600}
+.inspector-advice.is-ai{font-size:13px;line-height:1.7;margin-bottom:6px}.inspector-advice.is-ai b{color:var(--text);font-weight:600}.inspector-ai-reference{font-size:11px;color:var(--muted);margin:0 0 12px}
 </style>

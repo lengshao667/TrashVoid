@@ -22,6 +22,7 @@ const handle = (name, fn) => ipcMain.handle('trashvoid:' + name, fn)
 handle('list-drives', () => [drive]); handle('load-scan-cache', () => null)
 handle('get-schedule', () => ({ enabled: false })); handle('get-schedule-history', () => ({ runs: [] }))
 handle('ai-settings', () => ({ enabled: false }))
+handle('list-space-advice-kept', () => [])
 handle('application-inventory', () => ({ items: records.length ? [visible] : [], phase: 'complete', warnings: [] }))
 handle('application-details', () => ({ items: records.length ? [visible] : [], phase: 'complete', warnings: [] }))
 handle('prepare-application-uninstall', (event, reference) => {

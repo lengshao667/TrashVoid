@@ -32,7 +32,8 @@ function loadScanner(filename, filesystem) {
   const compiled = new Module(originalPath, module)
   compiled.filename = originalPath; compiled.paths = module.paths
   const inheritedRequire = compiled.require.bind(compiled)
-  compiled.require = name => name === 'node:fs/promises' ? filesystem : inheritedRequire(name)
+  compiled.require = name => name === 'node:fs/promises' ? filesystem
+    : name === './file-storage-state' ? { inspectStoragePath: async () => ({ allowed: true }) } : inheritedRequire(name)
   compiled._compile(fs.readFileSync(filename || originalPath, 'utf8'), originalPath)
   return compiled.exports
 }

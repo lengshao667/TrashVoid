@@ -2,18 +2,22 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { explainFile } = require('./file-explainer')
 const { createAdviceCollector } = require('./space-advisor')
-const { statTimeMs } = require('./file-operation-guard')
+const { statTimeMs, fileIdentity, sameIdentity } = require('./file-operation-guard')
+const { inspectStoragePath } = require('./file-storage-state')
 
-async function scanCapacity(root, { signal, onProgress = () => {}, concurrency = 8, describeRows = true } = {}) {
+async function scanCapacity(root, { signal, onProgress = () => {}, concurrency = 8, describeRows = true, adviceContext, keptKeys, storageProbe = inspectStoragePath, filesystem = fs } = {}) {
   if (!path.isAbsolute(root)) throw new Error('请选择有效磁盘')
   root = path.resolve(root)
+  const rootStorage = await storageProbe(root)
+  if (!rootStorage.allowed) throw Object.assign(new Error(rootStorage.message), { code: rootStorage.code })
   const rootStat = await fs.lstat(root)
+  const rootIdentity = fileIdentity(rootStat)
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('扫描根目录必须是实际文件夹')
   const start = Date.now()
   const roots = new Map()
   const hardlinks = new Set()
   const issues = []
-  const adviceCollector = createAdviceCollector()
+  const adviceCollector = createAdviceCollector({ actionContext: adviceContext, keptKeys })
   const queue = [root]
   const active = new Set()
   let bytes = 0, files = 0, directories = 0, unreadable = 0, linksSkipped = 0, duplicateLinks = 0, multiLinkFiles = 0
@@ -54,12 +58,14 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   async function visit(directory) {
     let stream
     try {
-      const stat = await fs.lstat(directory)
+      const storage = await storageProbe(directory)
+      if (!storage.allowed) { issue(directory, storage.code || 'unreadable'); return }
+      const stat = await filesystem.lstat(directory)
       if (stat.isSymbolicLink()) { linksSkipped++; return }
       const directoryRows = buckets(directory, 'folder')
       for (const row of directoryRows) row.directories++
       if (directoryRows.length) directoryRows[directoryRows.length - 1].mtimeMs = stat.mtimeMs
-      stream = await fs.opendir(directory)
+      stream = await filesystem.opendir(directory)
       directories++
       for await (const entry of stream) {
         if (signal?.aborted) break
@@ -71,7 +77,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
             continue
           }
           if (entry.isDirectory()) { buckets(target, 'folder'); queue.push(target); progress(); continue }
-          const stat = await fs.lstat(target, { bigint: true })
+          const stat = await filesystem.lstat(target, { bigint: true })
           if (stat.isSymbolicLink()) { linksSkipped++; continue }
           if (!stat.isFile()) continue
           files++
@@ -106,6 +112,9 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     if (active.size) await Promise.race(active)
   }
   await Promise.all(active)
+  let rootChanged = false
+  try { rootChanged = !sameIdentity(await fs.lstat(root), rootIdentity) } catch { rootChanged = true }
+  if (rootChanged) issue(root, 'root-changed')
   progress(true)
   const traversalMs = Date.now() - start
   let serializedRows = 0
@@ -135,7 +144,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   return {
     root, bytes, files, directories, unreadable, linksSkipped, duplicateLinks, multiLinkFiles, issues,
     roots: rootsResult, cancelled: signal?.aborted === true,
-    partial: Boolean(signal?.aborted || unreadable), scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
+    partial: Boolean(signal?.aborted || unreadable), rootChanged, scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
     measurement: 'logical-file-bytes-hardlinks-deduplicated',
     timings: { traversalMs, finalizationMs: Date.now() - start - traversalMs },
     adviceCandidates: adviceCollector.values(),

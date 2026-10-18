@@ -5,6 +5,7 @@ release-*/
 .vite/
 *.log
 .trashvoid-private/
+.trashvoid-delivery/
 .trashvoid-inspect-*/
 build/trashvoid.ico
 build/**-qa/

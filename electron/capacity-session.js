@@ -39,7 +39,7 @@ function createCapacitySession(root, { signal, onProgress = () => {}, stopTimeou
     if (!live) return
     if (message.type === 'progress') { latest = message.progress; try { onProgress(latest) } catch {} }
     else if (message.type === 'done') settle(null, message.result)
-    else if (message.type === 'error') { fail(new Error(message.error)); dispose() }
+    else if (message.type === 'error') { fail(Object.assign(new Error(message.error), { code: message.code })); dispose() }
     else if (message.type === 'page') {
       const request = requests.get(message.id)
       if (!request) return

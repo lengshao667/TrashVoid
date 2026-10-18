@@ -1,0 +1,85 @@
+const fs = require('node:fs/promises')
+const path = require('node:path').win32
+const { createHash } = require('node:crypto')
+const { software } = require('./file-knowledge')
+const { normalize, inside, noLinks, scanTree } = require('./uninstall-residue-policy')
+const { inspectStoragePath } = require('./file-storage-state')
+
+const productKey = value => String(value || '').toLowerCase().replace(/\b(?:v?\d+(?:\.\d+)*|x64|x86|64-bit|32-bit)\b/g, '').replace(/[^a-z\u4e00-\u9fff]+/g, '')
+function sameProduct(a, b) {
+  const left = productKey(a), right = productKey(b)
+  return Boolean(left && right) && (left === right || (Math.min(left.length, right.length) >= 4 && (left.includes(right) || right.includes(left))))
+}
+function ownerInstalled(owner, registered, catalogue = software) {
+  const aliases = catalogue.filter(([, name]) => name === owner).map(([token]) => token)
+  return registered.some(app => sameProduct(app.name, owner) || aliases.some(alias => sameProduct(app.name, path.basename(alias)) ||
+    (app.location && ('\\' + normalize(app.location) + '\\').includes('\\' + alias.toLowerCase() + '\\'))))
+}
+function historyInstalled(record, registered) {
+  return registered.some(app => (record.registryKey && app.registryKey === record.registryKey) || sameProduct(app.name, record.name) ||
+    (record.location && app.location && (inside(record.location, app.location) || inside(app.location, record.location))))
+}
+
+async function findHistoricalLeftovers({ registered, tracked = [], exclusions = [], environment = process.env, filesystem = fs,
+  catalogue = software, now = Date.now, maxMs = 6000, maxDirectories = 1200, maxCandidates = 100, storageProbe = inspectStoragePath } = {}) {
+  const shared = require('./unified-runtime').unifiedRuntime()
+  if (shared && filesystem === fs) {
+    const volume = path.parse(environment.APPDATA || environment.LOCALAPPDATA).root
+    const indexed = await shared.filesystem(volume)
+    try { return await findHistoricalLeftovers({ registered, tracked, environment, catalogue, now, exclusions,
+      maxMs: Infinity, maxDirectories: Infinity, maxCandidates: Infinity, filesystem: indexed, storageProbe }) }
+    finally { indexed.close() }
+  }
+  if (!Array.isArray(registered)) throw new Error('安装清单未完整读取，本次没有判定卸载残留。')
+  const roots = [...new Set([environment.APPDATA, environment.LOCALAPPDATA, environment.PROGRAMDATA].filter(root => /^[a-z]:\\/i.test(root || '')).map(normalize))]
+  const rules = [...catalogue].sort((a, b) => b[0].length - a[0].length)
+  const items = [], seen = new Set(), warnings = [], start = now()
+  let checked = 0, partial = false
+  const exhausted = () => checked >= maxDirectories || items.length >= maxCandidates || now() - start >= maxMs
+  for (const root of roots) {
+    const stack = [{ target: root, depth: 0 }]
+    while (stack.length && !exhausted()) {
+      const { target, depth } = stack.pop()
+      if (!await noLinks(target, { filesystem, storageProbe })) { partial = true; continue }
+      let entries
+      try { entries = await filesystem.readdir(target, { withFileTypes: true }) }
+      catch { partial = true; continue }
+      for (const entry of entries) {
+        if (exhausted()) { partial = true; break }
+        const directory = path.join(target, entry.name)
+        checked++
+        let stat
+        try { stat = await filesystem.lstat(directory) } catch { partial = true; continue }
+        if (stat.isSymbolicLink()) { partial = true; continue }
+        if (!stat.isDirectory() || exclusions.some(rule => inside(directory, rule.path)) || tracked.some(record => inside(directory, record.record.location))) continue
+        if (registered.some(app => app.location && (inside(directory, app.location) || inside(app.location, directory)))) continue
+        const relative = path.relative(root, directory).toLowerCase()
+        const known = rules.find(([token]) => relative === token.toLowerCase() || relative.endsWith('\\' + token.toLowerCase()))
+        const recorded = !known && tracked.find(record => sameProduct(entry.name, record.record.name))
+        const match = known || (recorded ? [entry.name, recorded.record.name] : null)
+        if (!match) { if ((shared || depth < 1) && !/^(?:packages|windows|temp|common files)$/i.test(entry.name)) stack.push({ target: directory, depth: depth + 1 }); continue }
+        const [token, owner] = match
+        if (ownerInstalled(owner, registered, catalogue) || seen.has(normalize(directory))) continue
+        seen.add(normalize(directory))
+        const remainingMs = maxMs - (now() - start)
+        if (remainingMs <= 0) { partial = true; break }
+        const measured = await scanTree(directory, { filesystem, storageProbe, maxEntries: shared ? Infinity : 1500, maxMs: shared ? Infinity : Math.min(250, remainingMs), now })
+        if (measured.missing || !measured.rootStamp) { partial ||= measured.partial; continue }
+        const bytes = measured.files.reduce((total, file) => total + file.bytes, 0)
+        if (!bytes && !measured.partial) continue
+        partial ||= measured.partial
+        items.push({ id: 'historical-' + createHash('sha256').update(normalize(directory)).digest('hex').slice(0, 24),
+          name: path.basename(directory), owner, path: directory, bytes, partial: measured.partial, selectable: false,
+          what: `${owner}可能留下的数据目录，其中也可能有账号、设置、存档或其他个人内容。`,
+          reason: '当前安装清单没有对应应用，但这不能证明软件已卸载，也不能证明文件可以删除。',
+          evidence: [recorded ? '目录名称与 TV 的卸载记录对应，但这里没有卸载前的文件记录' : `目录名称符合本地已知软件规则：${token}`, '未找到对应的安装记录；便携版或未登记的应用仍可能在使用它'],
+          handling: '默认保留。先查看内容；确认不再需要的数据，请通过所属软件或系统回收站手动处理。' })
+      }
+    }
+    if (stack.length || exhausted()) partial = true
+  }
+  if (partial) warnings.push('只检查了部分目录或文件；未列出的内容没有被纳入清理，显示的大小可能偏小。')
+  items.sort((a, b) => b.bytes - a.bytes)
+  return { items, warnings, partial, checked, scannedAt: now(), token: null }
+}
+module.exports = { findHistoricalLeftovers, ownerInstalled, historyInstalled, sameProduct }

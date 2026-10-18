@@ -1,3 +1,5 @@
+import { purposeText, commonHandling } from './core-explanation.mjs'
+
 export function itemBytes(item) {
   return Math.max(0, Number(item.bytes) || Number(item.sizeGb || 0) * 1024 ** 3)
 }
@@ -11,7 +13,7 @@ export function summarizeCleanup(groups) {
         item.ruleId ? '' : item.what || ''])
       if (!buckets.has(key)) buckets.set(key, {
         key, risk, name: item.ruleLabel || item.name || '未命名项目',
-        summary: item.plainSummary || item.what || '用途暂未确认，请先查看位置。',
+        summary: purposeText(item),
         items: [], bytes: 0
       })
       const bucket = buckets.get(key)
@@ -19,13 +21,13 @@ export function summarizeCleanup(groups) {
       bucket.bytes += itemBytes(item)
     }
   }
-  return [...buckets.values()].sort((a, b) => b.bytes - a.bytes)
+  return [...buckets.values()].map(bucket => ({ ...bucket, handling: commonHandling(bucket.items) })).sort((a, b) => b.bytes - a.bytes)
 }
 
 export function spaceItems(categories) {
   return (categories || []).flatMap(category => (category.files || []).map(item => ({
     ...item, category: category.key, categoryName: category.name,
-    bytes: itemBytes(item), summary: item.purposeSummary || item.plainSummary || item.what || category.note
+    bytes: itemBytes(item), summary: purposeText(item)
   }))).sort((a, b) => b.bytes - a.bytes)
 }
 

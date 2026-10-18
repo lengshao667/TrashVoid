@@ -24,3 +24,10 @@ test('Private, UUID and hash-like names are never promoted to AI clues', () => {
 test('Short personal names and numeric identifiers are not treated as public technical terms', () => {
   for (const name of ['John', 'Amy', 'Room1024', 'Bob1989']) assert.deepEqual(publicNameClues(`D:\\${name}`, 'folder'), [])
 })
+
+test('Curated compound directory identifiers remain intact and never accept private prefixes', () => {
+  for (const name of ['.ipynb_checkpoints', '__pycache__', 'node_modules', '.ghcp-appmod']) {
+    assert.deepEqual(publicNameClues('D:\\PrivateFixture\\' + name, 'folder'), [name])
+    assert.ok(!publicNameClues('D:\\PrivateFixture\\my-' + name, 'folder').includes(name))
+  }
+})

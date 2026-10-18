@@ -1,15 +1,20 @@
 <script setup>
+import { locatePath } from '../utils/file-actions.mjs'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import AiExplainButton from '../components/AiExplainButton.vue'
+import LocalExplainButton from '../components/LocalExplainButton.vue'
+import FileActionMenu from '../components/FileActionMenu.vue'
 import GuideCallout from '../components/GuideCallout.vue'
 import { cleanupCandidates } from '../utils/cleanup-selection.mjs'
 import { summarizeCleanup, formatBytes, itemBytes } from '../utils/space-summary.mjs'
+import { handlingText } from '../utils/core-explanation.mjs'
+import { cleanupScanNotes } from '../utils/cleanup-scan-summary.mjs'
 
 const props = defineProps({
   groups: { type: Array, required: true },
   scanTruncations: { type: Array, default: () => [] },
   ruleAudit: { type: Object, default: null },
+  scanStats: { type: Array, default: () => [] },
   ruleError: { type: String, default: null },
   scanToken: { type: String, default: null },
   quickMode: { type: Boolean, default: false },
@@ -25,13 +30,19 @@ const locked = computed(() => deleting.value || confirming.value)
 const errorMessage = ref('')
 const selectionDialogOpen = ref(false)
 const expandedBuckets = ref(new Set())
-const fileLimits = ref({})
+const filePages = ref({})
+const FILE_PAGE_SIZE = 40
+function filePage(bucket, prefix = '') {
+  return Math.min(filePages.value[prefix + bucket.key] || 1, Math.max(1, Math.ceil(bucket.items.length / FILE_PAGE_SIZE)))
+}
+function visibleFiles(bucket, prefix = '') {
+  const start = (filePage(bucket, prefix) - 1) * FILE_PAGE_SIZE
+  return bucket.items.slice(start, start + FILE_PAGE_SIZE)
+}
 const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
 const exclusionDialogOpen = ref(false)
 const exclusions = ref([])
 const exclusionsLoading = ref(false)
-const explanationDialogOpen = ref(false)
-const explanationItem = ref(null)
 const desktopExclusionsAvailable = Boolean(api?.addCleanupExclusion)
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 let stopCleanupProgress
@@ -74,12 +85,13 @@ function toggleDetails(key) {
 }
 function selectSafeFromGuide() { selectSafe(); emit('guide-next', 'finish') }
 function truncationReason(item) {
+  if (item.reason === 'unreadable') return '有 ' + (item.unreadableCount || 1) + ' 个位置无法读取，其他可读位置已继续扫描'
+  if (item.reason === 'result-limit') return '已统计 ' + item.matched + ' 个匹配文件，清单列出 ' + item.collected + ' 个；其余 ' + item.omitted + ' 个不会在本次清理' + (item.unreadableCount ? '。另有 ' + item.unreadableCount + ' 个位置无法读取' : '')
   return item.reason === 'file-limit'
     ? '已扫描 ' + item.collected + ' 项，达到本条规则的数量上限'
     : '已扫描 ' + item.collected + ' 项，达到本条规则的时间上限'
 }
-function openItemLocation(item) { if (item.path) api?.showItemInFolder?.(item.path) }
-function openExplanation(item) { explanationItem.value = item; explanationDialogOpen.value = true }
+function openItemLocation(item) { return locatePath(item.path) }
 
 onMounted(() => {
   selectSafe()
@@ -120,12 +132,12 @@ async function submit() {
   errorMessage.value = ''; confirming.value = true
   try {
     if (isElectronRuntime && (!api?.cleanup || !token)) {
-      errorMessage.value = '桌面清理接口或扫描凭证不可用，请返回后重新扫描。'; return
+      errorMessage.value = '当前扫描结果不能用于清理，请返回后重新扫描。'; return
     }
     const cautionCount = plan.filter(item => item.risk === 'caution').length
     let allowCaution = false
     if (cautionCount) {
-      await ElMessageBox.confirm('本次包含 ' + cautionCount + ' 个需确认项目。请核对处理影响及位置，确认后放入回收站。',
+      await ElMessageBox.confirm('本次包含 ' + cautionCount + ' 个需确认项目。请看清文件位置和删除后会怎样，确认不再需要后再放入回收站。',
         '确认清理需确认项目', { type: 'warning', confirmButtonText: '确认放入回收站', cancelButtonText: '返回检查' })
       allowCaution = true
     }
@@ -133,7 +145,7 @@ async function submit() {
     if (token !== props.scanToken || plan.some(item => {
       const latest = current.get(item.id)
       return !latest || latest.path !== item.path || latest.risk !== item.risk
-    })) { errorMessage.value = '清单在确认期间发生变化，请重新核对后再清理。'; return }
+    })) { errorMessage.value = '确认期间清单发生变化，请重新查看后再清理。'; return }
     if (!api?.cleanup || !token) {
       emit('done', { bytes: plan.reduce((sum, item) => sum + itemBytes(item), 0), count: plan.length,
         results: plan.map(item => ({ id: item.id, name: item.name, path: item.path, status: 'trashed', count: 1, bytes: itemBytes(item) })) })
@@ -144,7 +156,7 @@ async function submit() {
     if (result.status === 'expired') { errorMessage.value = '这份扫描结果已经过期，请返回重新扫描后再清理。'; return }
     if (result.status === 'error' && !result.results?.length) { errorMessage.value = result.message || '清理没有完成，请稍后再试。'; return }
     emit('done', { bytes: result.bytes, count: result.count, failed: result.failed || 0,
-      results: Array.isArray(result.results) ? result.results : [], restoreToken: result.restoreToken || null, restoreCount: Number(result.restoreCount) || 0 })
+      results: Array.isArray(result.results) ? result.results : [], restoreToken: result.restoreToken || null, restoreCount: Number(result.restoreCount) || 0, diskSpaceChange: result.diskSpaceChange || null })
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') errorMessage.value = '清理没有完成，请检查回收站权限后再试。'
   } finally { confirming.value = false; deleting.value = false }
@@ -152,19 +164,19 @@ async function submit() {
 </script>
 
 <template>
-  <main class="cleanup-page">
-    <header class="cleanup-head">
-      <div><h1>清理清单</h1><p>这里只列出本次已选的文件，确认后放入回收站。</p></div>
+  <main class="cleanup-page workspace-page">
+    <header class="cleanup-head workspace-heading">
+      <h1>清理清单</h1>
       <div class="cleanup-head-actions">
         <el-button :disabled="locked" @click="$emit('back')">返回空间清理</el-button>
         <el-button :disabled="locked" @click="selectionDialogOpen = true">调整项目</el-button>
       </div>
     </header>
-    <div class="cleanup-summary">
-      <strong>本次 {{ selectedItems.length }} 个文件，共 {{ formatBytes(selectedBytes) }}</strong>
-      <details v-if="scanTruncations.length || ruleAudit?.duplicateTargetCount">
-        <summary>{{ scanTruncations.length ? scanTruncations.length + ' 条规则只完成部分扫描' : '扫描说明' }}</summary>
+    <div v-if="scanTruncations.length || ruleAudit?.duplicateTargetCount || cleanupScanNotes(scanStats).length" class="cleanup-summary">
+      <details>
+        <summary>{{ scanTruncations.length ? scanTruncations.length + ' 条清理规则有补充说明' : '扫描说明' }}</summary>
         <p>只处理已选且列在本次清单中的文件。</p>
+        <p v-for="note in cleanupScanNotes(scanStats)" :key="note">{{ note }}</p>
         <p v-for="item in scanTruncations" :key="item.id + item.ruleRoot">{{ item.ruleLabel }}：{{ truncationReason(item) }}</p>
         <p v-if="ruleAudit?.duplicateTargetCount">已合并重复规则，同一文件不会重复清理。</p>
       </details>
@@ -177,7 +189,7 @@ async function submit() {
       title="新手演练完成" description="只有点击“确认清理”后，清单中的文件才会移入回收站。"
       action-label="结束指引，自己操作" @next="$emit('guide-exit')" @exit="$emit('guide-exit')" />
 
-    <section class="cleanup-plan" aria-label="本次将处理的文件">
+    <section class="cleanup-plan" :class="{ 'workspace-empty': !pendingBuckets.length }" aria-label="本次将处理的文件">
       <article v-for="bucket in pendingBuckets" :key="bucket.key" class="cleanup-plan-bucket">
         <div class="plan-bucket-head">
           <button type="button" class="plan-toggle" :aria-expanded="expandedBuckets.has(bucket.key)" @click="toggleDetails(bucket.key)">
@@ -188,15 +200,15 @@ async function submit() {
         </div>
         <div v-if="expandedBuckets.has(bucket.key)" class="plan-files data-table readable-table">
           <div class="data-head"><span>文件名及位置</span><span>大小</span><span>操作</span></div>
-          <div v-for="item in bucket.items.slice(0, fileLimits[bucket.key] || 40)" :key="item.id" class="cleanup-item data-row">
+          <div v-for="item in visibleFiles(bucket)" :key="item.id" class="cleanup-item data-row">
             <div class="data-cell"><strong class="data-title">{{ item.name }}</strong><span class="data-path">{{ item.path }}</span></div>
             <strong class="data-size">{{ formatBytes(itemBytes(item)) }}</strong>
-            <div class="data-actions"><el-button size="small" @click="openItemLocation(item)">位置</el-button><el-button size="small" text :disabled="locked" @click="keepItems([item])">本次保留</el-button></div>
+            <div class="data-actions"><FileActionMenu :context="item.name"><el-button size="small" @click="openItemLocation(item)">位置</el-button><el-button size="small" text :disabled="locked" @click="keepItems([item])">本次保留</el-button></FileActionMenu></div>
           </div>
-          <el-button v-if="bucket.items.length > (fileLimits[bucket.key] || 40)" class="load-more" size="small" @click="fileLimits[bucket.key] = (fileLimits[bucket.key] || 40) + 100">显示更多文件</el-button>
+          <el-pagination v-if="bucket.items.length > FILE_PAGE_SIZE" class="cleanup-pagination" small :page-size="FILE_PAGE_SIZE" :total="bucket.items.length" :current-page="filePage(bucket)" layout="prev, pager, next" @current-change="filePages[bucket.key] = $event" />
         </div>
       </article>
-      <el-empty v-if="!pendingBuckets.length" description="本次没有待处理文件，可通过“调整项目”选择" />
+      <el-empty v-if="!pendingBuckets.length" :image-size="80" description="本次没有待处理文件，可通过“调整项目”选择" />
     </section>
     <p v-if="errorMessage" class="cleanup-error" role="alert">{{ errorMessage }}</p>
     <footer class="cleanup-bar">
@@ -206,6 +218,7 @@ async function submit() {
         <small>{{ cleanupProgress.name || '正在准备清理…' }}</small>
       </div>
       <span v-else>将处理 {{ selectedItems.length }} 个文件 · {{ formatBytes(selectedBytes) }}</span>
+      <small class="choice-note">文件将移入回收站；清空后才会释放相应空间。</small>
       <el-button class="cleanup-submit" type="primary" :loading="deleting" :disabled="!selectedItems.length || locked || !!ruleError" @click="submit">确认清理</el-button>
     </footer>
 
@@ -218,16 +231,17 @@ async function submit() {
         <div v-for="bucket in group.buckets" :key="bucket.key" class="choice-bucket">
           <div class="choice-bucket-head"><el-checkbox :disabled="locked" :model-value="bucketSelected(bucket) === bucket.items.length" :indeterminate="bucketSelected(bucket) > 0 && bucketSelected(bucket) < bucket.items.length" @change="toggleBucket(bucket, $event)">选择本组</el-checkbox><strong>{{ bucket.name }}</strong><span>{{ bucket.items.length }} 个文件 · {{ formatBytes(bucket.bytes) }}</span></div>
           <p class="choice-note">{{ bucket.summary }}</p>
+          <p v-if="bucket.handling" class="choice-note">{{ bucket.handling }}</p>
           <details><summary>查看文件和处理影响</summary>
             <el-checkbox-group v-model="selected" class="choice-files">
-              <div v-for="item in bucket.items.slice(0, fileLimits[bucket.key] || 40)" :key="item.id" class="choice-file">
+              <div v-for="item in visibleFiles(bucket, 'choice:')" :key="item.id" class="choice-file">
                 <el-checkbox :value="item.id" :disabled="locked" :aria-label="'选择 ' + item.name" />
-                <div><strong>{{ item.name }}</strong><small>{{ item.path }}</small><small v-if="item.risk === 'caution'">{{ item.result || item.impact || item.plainSummary }}</small></div>
+                <div><strong>{{ item.name }}</strong><small>{{ item.path }}</small><small v-if="item.risk === 'caution' && !bucket.handling">{{ handlingText(item) }}</small></div>
                 <span>{{ formatBytes(itemBytes(item)) }}</span>
-                <div><el-button size="small" @click="openItemLocation(item)">位置</el-button><el-button size="small" @click="openExplanation(item)">识别</el-button><el-button v-if="desktopExclusionsAvailable" size="small" :disabled="locked" @click="excludeItem(item)">以后忽略</el-button></div>
+                <div><FileActionMenu :context="item.name"><el-button size="small" @click="openItemLocation(item)">位置</el-button><LocalExplainButton :path="item.path" /><el-button v-if="desktopExclusionsAvailable" size="small" :disabled="locked" @click="excludeItem(item)">以后忽略</el-button></FileActionMenu></div>
               </div>
             </el-checkbox-group>
-            <el-button v-if="bucket.items.length > (fileLimits[bucket.key] || 40)" size="small" @click="fileLimits[bucket.key] = (fileLimits[bucket.key] || 40) + 100">显示更多文件</el-button>
+            <el-pagination v-if="bucket.items.length > FILE_PAGE_SIZE" class="cleanup-pagination" small :page-size="FILE_PAGE_SIZE" :total="bucket.items.length" :current-page="filePage(bucket, 'choice:')" layout="prev, pager, next" @current-change="filePages['choice:' + bucket.key] = $event" />
           </details>
         </div>
       </section>
@@ -240,14 +254,11 @@ async function submit() {
       <el-empty v-else-if="!exclusions.length" description="还没有忽略任何项目" />
       <div v-for="item in exclusions" :key="item.path" class="exclusion-item"><span>{{ item.path }}</span><el-button size="small" @click="restoreExclusion(item)">恢复显示</el-button></div>
     </el-dialog>
-    <el-dialog v-model="explanationDialogOpen" title="用途与处理影响" width="min(560px, 94vw)">
-      <template v-if="explanationItem"><h3>{{ explanationItem.name }}</h3><p>{{ explanationItem.plainSummary || explanationItem.what }}</p><p>{{ explanationItem.result || explanationItem.impact }}</p><p class="choice-note">{{ explanationItem.path }}</p><AiExplainButton :path="explanationItem.path" /></template>
-    </el-dialog>
   </main>
 </template>
 
 <style scoped>
-.cleanup-page{max-width:1160px;margin:0 auto;padding:28px;color:#17243a}.cleanup-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.cleanup-head h1{margin:0 0 6px;font-size:28px}.cleanup-head p{margin:0;color:#63758b;font-size:13px}.cleanup-head-actions,.choice-tools{display:flex;flex-wrap:wrap;gap:8px}.cleanup-summary{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 14px;font-size:14px}.cleanup-summary details{font-size:12px;color:#7b6527}.cleanup-summary p{font-size:12px}.cleanup-plan{border:1px solid #d8e6e1;border-radius:10px;overflow:hidden;background:white}.cleanup-plan-bucket+.cleanup-plan-bucket{border-top:1px solid #d8e6e1}.plan-bucket-head{display:grid;grid-template-columns:minmax(200px,1fr) 95px 110px 95px;align-items:center;gap:16px;padding:13px 16px;background:#edf8f3}.plan-toggle{display:flex;gap:10px;align-items:center;border:0;padding:4px 0;background:none;color:#236d58;cursor:pointer;text-align:left;font:inherit;min-width:0}.plan-toggle strong{overflow-wrap:anywhere;font-size:14px}.plan-count,.plan-size{font-size:13px;text-align:right}.plan-toggle:focus-visible,summary:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}.plan-files{--data-columns:minmax(240px,1fr) 110px 190px;--data-min-width:580px;border:0;border-radius:0}.load-more{margin:12px 16px}.cleanup-bar{position:sticky;bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:22px;padding:14px 18px;border:1px solid #d6e6df;border-radius:10px;background:#fff;z-index:2;font-size:14px}.cleanup-progress{flex:1;display:grid;gap:5px;min-width:0}.cleanup-progress small{color:#63758b;font-size:12px;overflow-wrap:anywhere}.cleanup-error{padding:10px 12px;background:#fff0ef;color:#a33535;border-radius:8px;overflow-wrap:anywhere;font-size:13px}.choice-note{color:#63758b;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.choice-group h3{font-size:15px;margin:20px 0 10px}.choice-bucket{padding:12px 0;border-top:1px solid #e1e8ef}.choice-bucket-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.choice-bucket-head strong{flex:1}.choice-bucket-head>span{font-size:12px;color:#63758b}.choice-bucket summary{font-size:12px;color:#3974a1;cursor:pointer;margin-bottom:8px}.choice-file{display:grid;grid-template-columns:24px minmax(160px,1fr) 85px 160px;gap:10px;align-items:start;padding:10px 0;border-top:1px solid #e4eaf0}.choice-file strong{font-size:13px}.choice-file small{display:block;font-size:11px;line-height:1.6;color:#63758b;overflow-wrap:anywhere}.choice-file>span{font-size:12px}.choice-file>div:last-child{display:flex;flex-wrap:wrap;gap:6px}.exclusion-item{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:10px 0;font-size:12px;overflow-wrap:anywhere}@media(max-width:700px){.cleanup-page{padding:20px}.cleanup-summary{flex-wrap:wrap}.plan-bucket-head{grid-template-columns:1fr auto auto;gap:8px}.plan-toggle{grid-column:1/-1}.plan-count{text-align:left}.choice-file{grid-template-columns:24px minmax(0,1fr) 75px}.choice-file>div:last-child{grid-column:2/-1}.cleanup-bar{padding:12px;flex-wrap:wrap;gap:10px}}
+.cleanup-head-actions,.choice-tools{display:flex;flex-wrap:wrap;gap:8px}.cleanup-summary{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 14px;font-size:14px}.cleanup-summary details{font-size:12px;color:#7b6527}.cleanup-summary p{font-size:12px}.cleanup-plan{margin-bottom:22px;border:1px solid #d8e6e1;border-radius:10px;overflow:hidden;background:white}.cleanup-plan-bucket+.cleanup-plan-bucket{border-top:1px solid #d8e6e1}.plan-bucket-head{display:grid;grid-template-columns:minmax(200px,1fr) 95px 110px 95px;align-items:center;gap:16px;padding:13px 16px;background:#edf8f3}.plan-toggle{display:flex;gap:10px;align-items:center;border:0;padding:4px 0;background:none;color:#236d58;cursor:pointer;text-align:left;font:inherit;min-width:0}.plan-toggle strong{overflow-wrap:anywhere;font-size:14px}.plan-count,.plan-size{font-size:13px;text-align:right}.plan-toggle:focus-visible,summary:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}.plan-files{--data-columns:minmax(240px,1fr) 110px 190px;--data-min-width:580px;border:0;border-radius:0}.load-more{margin:12px 16px}.cleanup-bar{position:sticky;bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:auto;padding:14px 18px;border:1px solid #d6e6df;border-radius:10px;background:#fff;z-index:2;font-size:14px}.cleanup-progress{flex:1;display:grid;gap:5px;min-width:0}.cleanup-progress small{color:#63758b;font-size:12px;overflow-wrap:anywhere}.cleanup-error{padding:10px 12px;background:#fff0ef;color:#a33535;border-radius:8px;overflow-wrap:anywhere;font-size:13px}.choice-note{color:#63758b;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.choice-group h3{font-size:15px;margin:20px 0 10px}.choice-bucket{padding:12px 0;border-top:1px solid #e1e8ef}.choice-bucket-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.choice-bucket-head strong{flex:1}.choice-bucket-head>span{font-size:12px;color:#63758b}.choice-bucket summary{font-size:12px;color:#3974a1;cursor:pointer;margin-bottom:8px}.choice-file{display:grid;grid-template-columns:24px minmax(160px,1fr) 85px 160px;gap:10px;align-items:start;padding:10px 0;border-top:1px solid #e4eaf0}.choice-file strong{font-size:13px}.choice-file small{display:block;font-size:11px;line-height:1.6;color:#63758b;overflow-wrap:anywhere}.choice-file>span{font-size:12px}.choice-file>div:last-child{display:flex;flex-wrap:wrap;gap:6px}.exclusion-item{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:10px 0;font-size:12px;overflow-wrap:anywhere}@media(max-width:700px){.cleanup-summary{flex-wrap:wrap}.plan-bucket-head{grid-template-columns:1fr auto auto;gap:8px}.plan-toggle{grid-column:1/-1}.plan-count{text-align:left}.choice-file{grid-template-columns:24px minmax(0,1fr) 75px}.choice-file>div:last-child{grid-column:2/-1}.cleanup-bar{padding:12px;flex-wrap:wrap;gap:10px}}
 .choice-file{line-height:1.6}.choice-file>div{min-width:0}.choice-file strong{display:block;line-height:1.55;overflow-wrap:anywhere}.choice-file>span{white-space:nowrap}.choice-file .el-checkbox{margin-right:0}.choice-file>div:last-child .el-button{margin-left:0}
 </style>
 <style scoped>

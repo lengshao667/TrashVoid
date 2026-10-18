@@ -67,3 +67,13 @@ test('a successful recycle operation is reported even if clearing an old scan ca
   assert.equal((await f.manager.trash(scan.token, movie.id, 7)).success, true)
   assert.deepEqual(f.deleted, [movie.path])
 })
+
+test('Expired result pages release their source even without another search', async () => {
+  let clock = 0, disposed = 0
+  const manager = createLargeFileManager({ now: () => clock,
+    findLargeFiles: async () => ({ items: [], dispose: () => { disposed++ } }),
+    listRegisteredApps: async () => [], listExclusions: async () => [] })
+  await manager.find('C:', 1); manager.expire(); assert.equal(disposed, 0)
+  clock = 11 * 60000; manager.expire(); assert.equal(disposed, 1)
+  manager.expire(); manager.clear(); assert.equal(disposed, 1)
+})

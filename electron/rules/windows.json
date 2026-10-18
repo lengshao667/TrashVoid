@@ -136,6 +136,38 @@
       "source": { "name": "Microsoft Learn：使用 Windows 错误报告排查问题", "url": "https://learn.microsoft.com/en-us/windows-server/failover-clustering/troubleshooting-using-wer-reports", "license": "TrashVoid rule; Microsoft documentation referenced" },
       "tested": { "platform": "Windows 10/11 x64", "product": "Windows Error Reporting ReportArchive", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "官方目录语义核对、正反路径样本、ProgramData 真实目录只读检查、30 天保留期测试", "status": "verified", "reviewedAt": "2026-09-03" },
       "samples": { "positive": ["%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\Report.wer"], "negative": ["%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportQueue\\AppCrash_example\\Report.wer"] }
+    },
+    {
+      "id": "windows.system-memory-dump",
+      "revision": 1,
+      "label": "Windows 系统崩溃转储",
+      "category": "diagnostic",
+      "risk": "caution",
+      "minAgeHours": 48,
+      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
+      "target": { "template": "%WINDIR%\\MEMORY.DMP", "operation": "delete-file" },
+      "what": "Windows 蓝屏时保存的系统故障记录，可能占用较大空间。",
+      "result": "不再排查这次蓝屏时可以清理；删除后不能再用这份记录分析故障，不会修改系统或驱动。",
+      "plainSummary": "这是至少两天前的 Windows 蓝屏诊断文件。不再排查这次故障时，确认后可以清理。",
+      "source": { "name": "Microsoft Learn：蓝屏与内存转储", "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/stop-error-or-blue-screen-error-troubleshooting", "license": "TrashVoid rule; Microsoft documentation referenced" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Windows 系统内存转储", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "官方精确文件路径、48 小时保留期、相邻系统文件反向样本、需确认与路径复核测试", "status": "verified", "reviewedAt": "2026-10-15" },
+      "samples": { "positive": ["%WINDIR%\\MEMORY.DMP"], "negative": ["%WINDIR%\\MEMORY.DMP.bak", "%WINDIR%\\System32\\MEMORY.DMP", "%WINDIR%\\MEMORY.DMP\\other.dmp"] }
+    },
+    {
+      "id": "windows.system-minidumps",
+      "revision": 1,
+      "label": "Windows 小型蓝屏记录",
+      "category": "diagnostic",
+      "risk": "caution",
+      "minAgeHours": 48,
+      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
+      "target": { "template": "%WINDIR%\\Minidump", "operation": "delete-matches", "includePatterns": ["*.dmp"] },
+      "what": "Windows 每次蓝屏后留下的小型诊断记录。",
+      "result": "不再排查对应蓝屏时可以清理；删除后会失去这些历史故障记录。",
+      "plainSummary": "这是至少两天前的小型蓝屏记录。不再排查这些旧故障时，确认后可以清理。",
+      "source": { "name": "Microsoft Learn：读取小型内存转储", "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/read-small-memory-dump-file", "license": "TrashVoid rule; Microsoft documentation referenced" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "Windows Minidump", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "官方目录、仅匹配 dmp、48 小时保留期、相邻目录与其他扩展名反向样本、需确认门禁测试", "status": "verified", "reviewedAt": "2026-10-15" },
+      "samples": { "positive": ["%WINDIR%\\Minidump\\Mini101526-01.dmp"], "negative": ["%WINDIR%\\Minidump\\notes.txt", "%WINDIR%\\System32\\driver.sys"] }
     }
   ]
 }

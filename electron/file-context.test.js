@@ -75,7 +75,7 @@ test('Extensionless project files and non-game formats receive specific explanat
     ['archive.pst', 'mail-data', '邮件'],
     ['recording.flac', 'media-file', '音频'],
     ['drawing.dwg', 'design-project', 'CAD'],
-    ['ext4.vhdx', 'virtual-disk', '磁盘'],
+    ['ext4.vhdx', 'virtual-disk', '硬盘'],
     ['model.safetensors', 'ai-model', 'AI'],
     ['passwords.kdbx', 'security-data', '密码库']
   ]) {

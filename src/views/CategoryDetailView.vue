@@ -1,4 +1,5 @@
 <script setup>
+import { explanationText } from '../utils/core-explanation.mjs'
 const props = defineProps({
   category: { type: Object, required: true }
 })
@@ -44,12 +45,7 @@ function sizeLabel(file) {
 }
 
 function plainSummaryFor(file) {
-  if (file.plainSummary) return file.plainSummary
-  const what = String(file.what || '一个暂时无法确认来源的文件').replace(/[。；;，,\s]+$/u, '')
-  const lead = what.startsWith('这是') ? what : `这是${what}`
-  if (file.risk === 'safe') return `${lead}，建议删除；如果相关软件正在使用它，先关闭软件。`
-  if (file.risk === 'forbidden') return `${lead}，不建议删除，否则可能影响电脑正常使用。`
-  return `${lead}，不建议直接删除，先确认它是否还需要。`
+  return explanationText(file)
 }
 </script>
 

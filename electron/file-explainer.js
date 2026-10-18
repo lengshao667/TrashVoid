@@ -470,7 +470,11 @@ function buildPlainSummary(explanation = {}, risk = 'caution') {
 }
 
 const { enrichExplanation } = require('./file-context')
+const { plainLanguage } = require('./plain-language')
 module.exports = {
-  explainFile: input => annotateExplanation(enrichExplanation(input, explainFile(input)), { type: input?.type || 'file' }),
+  explainFile: input => {
+    const explanation = annotateExplanation(enrichExplanation(input, explainFile(input)), { type: input?.type || 'file' })
+    return { ...explanation, what: plainLanguage(explanation.what), result: plainLanguage(explanation.result) }
+  },
   buildPlainSummary
 }

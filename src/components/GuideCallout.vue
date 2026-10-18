@@ -33,24 +33,23 @@ defineEmits(['next', 'exit'])
   position: relative;
   margin: 12px 0 20px;
   padding: 15px 54px 15px 17px;
-  border: 1px solid rgba(69, 240, 168, 0.62);
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(18, 47, 67, 0.98), rgba(8, 25, 47, 0.98));
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 0 24px rgba(69, 240, 168, 0.1);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
 }
 
 .guide-progress {
   display: block;
   margin-bottom: 6px;
-  color: var(--green);
+  color: var(--accent);
   font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 1px;
+  font-weight: 600;
 }
 
 .guide-callout strong {
   display: block;
-  color: var(--green-soft);
+  color: var(--text);
   font-size: 16px;
 }
 
@@ -71,11 +70,10 @@ defineEmits(['next', 'exit'])
   position: absolute;
   right: 20px;
   bottom: 13px;
-  color: var(--green);
+  color: var(--accent);
   font-size: 34px;
   font-weight: 900;
   line-height: 1;
-  animation: guide-bounce 1.1s ease-in-out infinite;
 }
 
 .arrow-left,
@@ -84,8 +82,4 @@ defineEmits(['next', 'exit'])
   transform: translateY(50%);
 }
 
-@keyframes guide-bounce {
-  0%, 100% { opacity: 0.58; }
-  50% { opacity: 1; }
-}
 </style>

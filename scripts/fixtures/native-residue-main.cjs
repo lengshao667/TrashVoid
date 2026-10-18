@@ -13,6 +13,8 @@ app.setPath('userData', path.join(output, 'electron-user-data'))
 app.disableHardwareAcceleration()
 const exists = target => fs.lstat(target).then(() => true, error => error.code === 'ENOENT' ? false : Promise.reject(error))
 app.whenReady().then(async () => {
+  const started = Date.now(), trace = checkpoint => console.log(JSON.stringify({ checkpoint, elapsedMs: Date.now() - started }))
+  trace('ready')
   const sample = JSON.parse(await fs.readFile(path.join(output, 'recovery-config.json'), 'utf8'))
   assert.equal(path.dirname(sample.root), output)
   assert.equal(await fs.readFile(path.join(sample.root, '.fixture-token'), 'utf8'), sample.token)
@@ -27,10 +29,14 @@ app.whenReady().then(async () => {
   if (phase === 'clean') {
     const service = createApplicationUninstaller({ listRegisteredApps, listWindowsAppxApps: async () => [], captureResidue: record => manager.capture(record),
       inspectResidue: (record, baseline, owner, options) => manager.preview(record, baseline, owner, options) })
-    const preview = await service.prepare(sample.record, 1), initial = await service.execute(preview.token, 1)
+    trace('prepare')
+    const preview = await service.prepare(sample.record, 1)
+    trace('execute')
+    const initial = await service.execute(preview.token, 1)
     let job = initial
     while (job.state === 'running') { await new Promise(resolve => setTimeout(resolve, 25)); job = await service.status(job.id, 1) }
     assert.equal(job.state, 'removed')
+    trace('remainder')
     const residue = await service.remainder(job.id, 1)
     const items = residue.items.filter(item => ['engine.dll', 'engine2.dll'].includes(item.name))
     if (items.length !== 2 || !items.every(item => item.selectable)) {
@@ -39,7 +45,9 @@ app.whenReady().then(async () => {
         files: residue.items.map(item => ({ name: item.name, selectable: item.selectable, reason: item.reason })) }))
     }
     assert.equal(residue.items.find(item => item.name === 'settings.json').selectable, false)
+    trace('clean')
     const result = await manager.clean(residue.token, items.map(item => item.id), 1)
+    trace('clean-finished')
     assert.equal(result.cleaned, 2)
     assert.equal(await exists(path.join(sample.root, 'engine.dll')), false)
     assert.equal(await exists(path.join(sample.root, 'engine2.dll')), false)

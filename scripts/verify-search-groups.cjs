@@ -3,11 +3,12 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { createServer } = require('vite')
+const { fileAction } = require('./fixtures/file-menu.cjs')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 
 async function run() {
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-search-groups-'))
-  const server = await createServer({ server: { host: '127.0.0.1', port: 0 }, plugins: [{
+  const server = await createServer({ cacheDir: path.join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 0, watch: null }, plugins: [{
     name: 'search-group-fixture', configureServer(server) {
       server.middlewares.use('/__search-groups', async (req, res) => {
         const html = '<html><head><meta charset="utf-8"></head><body><div id="fixture"></div><script type="module">import {createApp} from "vue";import ElementPlus from "element-plus";import "element-plus/dist/index.css";import "/src/styles.css";import SearchView from "/src/views/SearchView.vue";createApp(SearchView,{drives:[]}).use(ElementPlus).mount("#fixture");</script></body></html>'
@@ -69,7 +70,7 @@ async function run() {
     await appGroup.locator('.search-folder-heading').click()
     await page.screenshot({ path: path.join(output, 'grouped-search-1180.png'), fullPage: false })
     const selected = appGroup.locator('.search-result').filter({ has: page.getByText('D:\\Apps\\Editor\\data\\report.txt', { exact: true }) })
-    await selected.getByRole('button', { name: '移入回收站' }).click()
+    await fileAction(page, selected, '删除（移入回收站）')
     await page.getByRole('dialog').getByRole('button', { name: '移入回收站', exact: true }).click()
     await selected.waitFor({ state: 'detached' })
     assert.deepEqual(await page.evaluate(() => window.searchGroupFixture.deleted), ['nested'])
@@ -105,14 +106,16 @@ async function run() {
     await page.getByRole('textbox', { name: '搜索名称或路径' }).fill('java')
     await page.getByRole('button', { name: '搜索', exact: true }).click()
     const details = page.locator('.search-details')
-    await details.locator('summary').filter({ hasText: '30 秒时限' }).waitFor()
+    await details.locator('summary').filter({ hasText: '部分结果 · 查看原因' }).waitFor()
     const collapsedHeight = (await page.locator('.search-information').boundingBox()).height
     assert.ok(collapsedHeight <= 40, 'desktop search information fits a compact row')
     assert.equal(await details.locator('.notice').isVisible(), false)
-    assert.match(await details.locator('summary').innerText(), /99 处未读到/)
+    assert.equal(await details.locator('summary').innerText(),'部分结果 · 查看原因')
     await page.screenshot({ path: path.join(output, 'compact-search-information.png'), fullPage: false })
     await details.locator('summary').click()
     assert.equal(await details.locator('.notice').isVisible(), true)
+    assert.match(await details.locator('.notice').innerText(),/30 秒.*99 个位置无法读取/s)
+    assert.equal((await details.innerText()).match(/99/g)?.length,1,'unreadable count is shown only in expanded details')
     assert.match(await details.innerText(), /844.*865/s)
     await details.locator('summary').click()
     assert.ok((await page.locator('.search-information').boundingBox()).height <= 40)

@@ -2,8 +2,9 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { formats } = require('./file-knowledge')
 const { compoundFormats } = require('./domain-knowledge')
+const { inspectStoragePath } = require('./file-storage-state')
 const LIMIT = 200
-const SKIP = new Set(['account-data', 'security-data', 'chat-data', 'cloud-data', 'system-data', 'medical-data'])
+const SKIP = new Set(['account-data', 'security-data', 'chat-data', 'cloud-data', 'remote-data', 'system-data', 'medical-data'])
 const labels = { document: '文档或表格', 'media-file': '图片、音频或视频', archive: '压缩包',
   installer: '安装包', executable: '程序文件', 'program-resource': '程序组件', 'development-source': '源代码',
   'development-dependency': '开发依赖', 'software-config': '配置文件', database: '数据库',
@@ -19,6 +20,8 @@ async function readFolderOverview(target, { role, expectedStat, maxEntries = LIM
   if (SKIP.has(role) || !path.isAbsolute(target) || /^\\\\/.test(target)) return empty('skipped')
   let handle
   try {
+    const storage = await inspectStoragePath(target)
+    if (!storage.allowed) return empty(storage.context ? 'skipped' : 'unreadable')
     const before = expectedStat || await fs.lstat(target)
     if (!before.isDirectory() || before.isSymbolicLink()) return empty('skipped')
     let parent = path.dirname(target)

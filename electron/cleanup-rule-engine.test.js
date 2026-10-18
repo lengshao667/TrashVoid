@@ -25,11 +25,11 @@ const {
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
-  assert.equal(rules.length, 60)
+  assert.equal(rules.length, 62)
   for (const rule of rules) {
     assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
     assert.ok(['safe', 'caution'].includes(rule.risk))
-    assert.ok(['delete-children', 'delete-matches'].includes(rule.target.operation))
+    assert.ok(['delete-children', 'delete-matches', 'delete-file'].includes(rule.target.operation))
     assert.ok(rule.plainSummary.length > 20)
     assert.ok(rule.source.name)
     assert.match(rule.source.url, /^https:\/\//)
@@ -355,7 +355,7 @@ test('Version compatibility is deterministic and safe rules downgrade outside th
   assert.equal(compareVersions('152.0.1', '152.0.0'), 1)
   assert.equal(compareVersions('1.127', '1.127.0'), 0)
   assert.equal(evaluateRuleCompatibility(rule, '152.0.4191.53').status, 'supported')
-  assert.equal(evaluateRuleCompatibility(rule, '153.0.0').status, 'out-of-range')
+  assert.equal(evaluateRuleCompatibility(rule, '156.0.0').status, 'out-of-range')
   assert.equal(evaluateRuleCompatibility(rule, undefined).status, 'unknown')
 })
 
@@ -377,7 +377,7 @@ test('An out-of-range browser version produces a caution candidate', async (t) =
       ProgramFiles: path.join(tempRoot, 'Program Files'),
       'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
     },
-    detectedVersions: { 'edge.web-cache': '153.0.0' }
+    detectedVersions: { 'edge.web-cache': '156.0.0' }
   })
   const candidate = build.candidates.find((item) => item.ruleId === 'edge.web-cache')
 
@@ -484,7 +484,7 @@ test('Personal folders, including Downloads, are advisory-only and never cleanup
   assert.equal(documents.cleanupCandidate, false)
 })
 
-test('Cleanup collection reports when a rule only returns partial results', async (t) => {
+test('Cleanup collection scans past the former 500-file limit', async (t) => {
   const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-rule-limit-'))
   await Promise.all(Array.from({ length: 501 }, (_, index) => (
     fsp.writeFile(path.join(tempRoot, `cache-${String(index).padStart(3, '0')}.tmp`), 'cache')
@@ -507,12 +507,10 @@ test('Cleanup collection reports when a rule only returns partial results', asyn
     }
   ], { protectedRoots: [], safeRoots: [tempRoot] })
 
-  assert.ok(collection.entries.length > 0)
-  assert.ok(collection.entries.length <= 500)
-  assert.equal(collection.truncations.length, 1)
-  assert.equal(collection.truncations[0].collected, collection.entries.length)
-  assert.ok(['file-limit', 'time-limit'].includes(collection.truncations[0].reason))
-  assert.ok(collection.entries.every((item) => item.scanPartial === true))
+  assert.equal(collection.entries.length, 501)
+  assert.deepEqual(collection.truncations, [])
+  assert.equal(collection.statistics[0].matchedFiles, 501)
+  assert.ok(collection.entries.every((item) => item.scanPartial !== true))
 })
 
 test('Cleanup collection does not claim truncation when exactly 500 files were fully scanned', async (t) => {

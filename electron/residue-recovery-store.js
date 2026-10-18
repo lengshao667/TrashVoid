@@ -2,8 +2,9 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const validRecoveryRecord = record => record?.version === 1 && ID.test(record.id || '') && Boolean(record.app?.root) && Array.isArray(record.items) && record.items.length <= 100
 
-function createRecoveryStore({ directory, encryption, filesystem = fs }) {
+function createRecoveryStore({ directory, encryption, filesystem = fs, validateRecord = validRecoveryRecord }) {
   let resolvedDirectory
   async function root() {
     if (!resolvedDirectory) {
@@ -26,13 +27,16 @@ function createRecoveryStore({ directory, encryption, filesystem = fs }) {
   }
   async function save(record) {
     requireEncryption()
+    if (!validateRecord(record)) throw new Error('恢复记录内容无效。')
     const target = await filename(record.id)
     const existing = await filesystem.lstat(target).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error))
     if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error('恢复记录文件无效。')
     const temporary = target + '.' + randomUUID() + '.tmp'
     const encrypted = encryption.encryptString(JSON.stringify(record)).toString('base64')
+    const contents = JSON.stringify({ version: 1, id: record.id, encrypted })
+    if (Buffer.byteLength(contents, 'utf8') > 16 * 1024 ** 2) throw new Error('文件记录过大，未写入，原有记录保持不变。')
     const handle = await filesystem.open(temporary, 'wx', 0o600)
-    try { await handle.writeFile(JSON.stringify({ version: 1, id: record.id, encrypted }), 'utf8'); await handle.sync() }
+    try { await handle.writeFile(contents, 'utf8'); await handle.sync() }
     finally { await handle.close() }
     try { await filesystem.rename(temporary, target) }
     catch (error) { await filesystem.unlink(temporary).catch(() => {}); throw error }
@@ -46,7 +50,7 @@ function createRecoveryStore({ directory, encryption, filesystem = fs }) {
     let record
     try { record = JSON.parse(encryption.decryptString(Buffer.from(envelope.encrypted, 'base64'))) }
     catch { throw new Error('恢复记录无法解密或已经损坏，未执行恢复。') }
-    if (record.id !== id || record.version !== 1 || !record.app?.root || !Array.isArray(record.items) || record.items.length > 100) throw new Error('恢复记录内容无效。')
+    if (record.id !== id || !validateRecord(record)) throw new Error('恢复记录内容无效。')
     return record
   }
   async function list() {

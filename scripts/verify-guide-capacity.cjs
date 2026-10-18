@@ -3,7 +3,10 @@ const fs = require('node:fs/promises')
 const assert = require('node:assert/strict')
 const { chromium } = require('C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const { scanCapacity } = require('../electron/capacity-scanner')
+const { fileAction } = require('./fixtures/file-menu.cjs')
 async function run() {
+  const { onboardingSteps } = await import('../src/data/onboarding.mjs')
+  const guideLength = onboardingSteps().length
   const output = path.resolve(__dirname, '../build/guide-capacity-qa')
   await fs.mkdir(output, { recursive: true })
   const fixture = await fs.mkdtemp(path.join(output, 'fixture-'))
@@ -18,8 +21,18 @@ async function run() {
     const page = await browser.newPage({ viewport: { width: 1180, height: 850 } })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.exposeFunction('capacityFixture', async () => ({ ...await scanCapacity(fixture), drive: { usedBytes: 50, freeBytes: 50 }, usedSpaceDifference: 20 }))
+    await page.exposeFunction('capacityFixture', async () => {
+      const result = await scanCapacity(fixture)
+      for (const row of result.roots) row.hasChildren = (await fs.lstat(row.path)).isDirectory()
+      return { ...result, capacityToken: 'isolated-capacity-fixture', drive: { usedBytes: 50, freeBytes: 50 }, usedSpaceDifference: 20 }
+    })
+    await page.exposeFunction('capacityChildrenFixture', async directory => {
+      const target = path.resolve(directory)
+      assert.ok(target === fixture || target.startsWith(fixture + path.sep), 'only isolated fixture descendants may be inspected')
+      return { children: (await scanCapacity(target)).roots }
+    })
     await page.addInitScript(() => {
+      localStorage.setItem('trashvoid-onboarding-v1', 'done')
       window.scanCalls = 0
       window.trashVoidAPI = {
         listDrives: async () => [{ letter: 'C:', label: '测试盘', totalGb: 100, usedGb: 50 }],
@@ -27,23 +40,25 @@ async function run() {
         scanDrive: async () => { window.scanCalls++; return {} },
         onScanProgress: () => () => {}, onCleanupProgress: () => () => {},
         onCapacityProgress: () => () => {}, scanCapacity: () => window.capacityFixture(), cancelCapacity: () => {},
+        getCapacityChildren: (_token, directory) => window.capacityChildrenFixture(directory),
         getSchedule: async () => ({ enabled: false, frequency: 'weekly', time: '12:00' }),
         onRecycleProgress: () => () => {}, onTransferProgress: () => () => {}
       }
     })
     await page.goto('http://127.0.0.1:5184')
-    await page.getByRole('dialog', { name: '日常清理从这里开始' }).waitFor()
+    await page.getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('button', { name: '新手指引', exact: true }).click()
+    await page.getByText('新手指引 1 / ' + guideLength, { exact: true }).waitFor()
     await page.screenshot({ path: path.join(output, 'first-guide.png'), fullPage: true })
-    for (let index = 0; index < 4; index++) await page.getByRole('button', { name: '下一步', exact: true }).click()
+    for (let index = 0; index < guideLength - 1; index++) await page.locator('.guide-next').click()
     await page.getByRole('button', { name: '开始使用', exact: true }).click()
     assert.equal(await page.evaluate(() => window.scanCalls), 0)
     await page.reload()
-    await page.getByRole('button', { name: '更多工具', exact: true }).waitFor()
+    await page.getByRole('button', { name: '更多', exact: true }).waitFor()
     assert.equal(await page.locator('.first-guide').count(), 0)
-    await page.getByRole('button', { name: '更多工具', exact: true }).hover()
-    await page.getByRole('menuitem', { name: '设置与定期清理' }).click()
-    await page.getByRole('button', { name: '重新观看新手指引' }).click()
-    await page.getByRole('dialog', { name: '日常清理从这里开始' }).waitFor()
+    await page.getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('button', { name: '新手指引', exact: true }).click()
+    await page.getByText('新手指引 1 / ' + guideLength, { exact: true }).waitFor()
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole('button', { name: '下一步', exact: true }).click()
     await page.waitForFunction(() => {
@@ -53,20 +68,24 @@ async function run() {
     await page.screenshot({ path: path.join(output, 'guide-narrow.png'), fullPage: true })
     await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 1180, height: 850 })
-    await page.getByRole('button', { name: /空间去哪了/ }).click()
+    await page.getByRole('button', { name: '空间', exact: true }).click()
     await page.getByRole('button', { name: '开始完整统计' }).click()
+    await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.getByText('30 B', { exact: true }).waitFor()
+    await page.getByText('文件大小合计', { exact: false }).waitFor()
+    assert.match(await page.locator('.capacity-panel').innerText(), /目录按文件大小统计，不等于实际占用/)
+    assert.match(await page.locator('.data-head').innerText(), /文件大小/)
     assert.equal(await page.locator('.space-row').count(), 2)
-    await page.getByRole('button', { name: '查看下一级' }).click()
+    await fileAction(page, page.locator('.space-row').filter({ hasText: '资料' }), '下一级')
     await page.getByRole('button', { name: '返回磁盘根目录' }).waitFor()
     assert.match(await page.locator('.space-row').textContent(), /example.txt/)
     await page.getByRole('button', { name: '返回磁盘根目录' }).click()
     await page.screenshot({ path: path.join(output, 'capacity.png'), fullPage: true })
-    await page.getByRole('button', { name: '返回主页' }).click()
-    await page.getByRole('button', { name: /空间去哪了/ }).click()
+    await page.getByRole('button', { name: '日常清理', exact: true }).click()
+    await page.getByRole('button', { name: '空间', exact: true }).click()
     await page.getByText('30 B', { exact: true }).waitFor()
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ status: 'passed', checks: ['first-run guide', 'five steps without actions', 'persistent dismissal', 'settings replay', 'narrow viewport', 'Escape', 'complete capacity', 'directory breakdown', 'snapshot retained'], output }))
+    console.log(JSON.stringify({ status: 'passed', checks: ['current ' + guideLength + '-step guide', 'no actions during guide', 'persistent dismissal', 'More-only replay', 'narrow viewport', 'Escape', 'complete capacity', 'directory breakdown', 'snapshot retained'], output }))
   } finally {
     await browser.close(); await server.close()
     assert.ok(fixture.startsWith(output + path.sep))

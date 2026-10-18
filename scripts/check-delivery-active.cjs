@@ -1,0 +1,5 @@
+const path = require('node:path')
+const { validateActiveUpdate } = require('./delivery-state.cjs')
+const [archive, installed, childPid] = process.argv.slice(2)
+validateActiveUpdate(path.resolve(__dirname, '..'), archive, installed, childPid, process.env.TV_DELIVERY_SESSION)
+  .catch(error => { console.error(error.message); process.exitCode = 1 })

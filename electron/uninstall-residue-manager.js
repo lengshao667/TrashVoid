@@ -1,12 +1,16 @@
 const fs = require('node:fs/promises')
 const path = require('node:path').win32
 const { randomUUID, createHash } = require('node:crypto')
-const { normalize, inside, rootProblem, statStamp, sameStamp, noLinks, scanTree, classifyFile, validRegistrySnapshot, referenceTarget, registryFingerprint } = require('./uninstall-residue-policy')
+const { storageContext } = require('./cloud-storage')
+const { inspectStoragePath, assertLocalStoragePath } = require('./file-storage-state')
+const { normalize, inside, rootProblem, statStamp, rootStamp, sameStamp, noLinks, scanTree, classifyFile, validRegistrySnapshot, referenceTarget, registryFingerprint } = require('./uninstall-residue-policy')
 
 async function digestFile(target, expectedStamp, filesystem = fs) {
+  if (storageContext(target)) throw new Error('同步盘或网络盘内容不读取正文，也不作为残留清理。')
+  await assertLocalStoragePath(target)
   const handle = await filesystem.open(target, 'r')
   try {
-    const before = await handle.stat()
+    const before = await handle.stat({ bigint: true })
     if (!before.isFile() || (expectedStamp && !sameStamp(statStamp(before), expectedStamp))) throw new Error('文件已经变化。')
     const hash = createHash('sha256'), buffer = Buffer.alloc(256 * 1024)
     let offset = 0
@@ -15,7 +19,7 @@ async function digestFile(target, expectedStamp, filesystem = fs) {
       if (!bytesRead) break
       hash.update(buffer.subarray(0, bytesRead)); offset += bytesRead
     }
-    if (!sameStamp(statStamp(before), statStamp(await handle.stat()))) throw new Error('文件在核对期间发生变化。')
+    if (!sameStamp(statStamp(before), statStamp(await handle.stat({ bigint: true })))) throw new Error('文件在核对期间发生变化。')
     return hash.digest('hex')
   } finally { await handle.close() }
 }
@@ -36,12 +40,12 @@ function publicRecovery(record) {
 }
 
 function createUninstallResidueManager({ registry, store, listRegisteredApps, listExclusions = async () => [], trashItem,
-  captureRecycleBinState, findNewRecycleItems, restoreRecycleBinItems, filesystem = fs,
+  captureRecycleBinState, findNewRecycleItems, restoreRecycleBinItems, filesystem = fs, storageProbe = inspectStoragePath,
   hashFile = (target, stamp) => digestFile(target, stamp, filesystem), now = Date.now,
   operationBusy = () => false, onChanged = async () => {}, scanOptions = {} }) {
   const plans = new Map()
   let working = false
-  const tree = root => scanTree(root, { filesystem, ...scanOptions })
+  const tree = root => scanTree(root, { filesystem, storageProbe, ...scanOptions, fresh: true })
   async function missing(target) {
     try { await filesystem.lstat(target); return false } catch (error) { return error.code === 'ENOENT' }
   }
@@ -63,9 +67,16 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     } catch (error) { return { root: record.location, blocked: error.message, tree: { files: [], partial: true }, registry: [], warnings: [] } }
   }
   async function sameRoot(record, baseline) {
-    if (!baseline?.tree?.rootStamp || !await noLinks(record.location, { filesystem })) return false
-    const stat = await filesystem.lstat(record.location)
-    return stat.isDirectory() && JSON.stringify([stat.dev, stat.ino, stat.birthtimeMs].map(String)) === JSON.stringify(baseline.tree.rootStamp)
+    if (!baseline?.tree?.rootStamp || !await noLinks(record.location, { filesystem, storageProbe })) return false
+    const stat = await filesystem.lstat(record.location, { bigint: true })
+    if (!stat.isDirectory()) return false
+    if (String(baseline.tree.rootStamp[2]).startsWith('ns:')) return sameStamp(rootStamp(stat), baseline.tree.rootStamp)
+    // Old recovery journals remain usable only where their numeric identity was
+    // lossless. Never reconstruct a rounded 64-bit identity to authorize a move.
+    if (![stat.dev, stat.ino].every(value => Number.isSafeInteger(Number(value)))) return false
+    const legacy = await filesystem.lstat(record.location)
+    if (String(legacy.dev) !== String(stat.dev) || String(legacy.ino) !== String(stat.ino)) return false
+    return sameStamp(rootStamp(legacy), baseline.tree.rootStamp)
   }
   async function preview(record, baseline, ownerId, { restartRequired = false } = {}) {
     for (const [key, plan] of plans) if (plan.ownerId === ownerId || plan.expires < now()) plans.delete(key)
@@ -77,16 +88,18 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     if (restartRequired) warnings.push('卸载需要重启，本次只显示残留，不执行清理。')
     const [after, references] = await Promise.all([tree(record.location).catch(() => ({ files: [], partial: true })), registry.references(record.location)])
     const rootUnchanged = await sameRoot(record, baseline).catch(() => false)
+    const legacyPrecision = !String(baseline.tree.rootStamp?.[2]).startsWith('ns:') && after.files.some(file => String(file.stamp[3]).startsWith('ns:'))
+    if (legacyPrecision) warnings.push('这份旧文件记录没有保存足够的信息，文件只供查看，不直接清理。')
     if (after.partial || baseline.tree.partial) warnings.push('目录快照不完整，只能处理已在卸载前记录并核对的文件。')
     if (!references.complete) warnings.push('部分运行引用无法核实，文件只供查看。')
     if (references.items?.length) warnings.push('仍有程序、服务或计划任务引用该安装目录，文件只供查看。')
     const beforeFiles = new Map((baseline.tree.files || []).map(item => [normalize(item.path), item]))
     const items = after.files.map(file => {
       const policy = classifyFile(file, record, beforeFiles.get(normalize(file.path)), exclusions)
-      const reason = problem || (restartRequired ? '等待重启后再核对。' : '') || (!rootUnchanged ? '安装目录已变化。' : '') ||
+      const reason = problem || (restartRequired ? '等待重启后再核对。' : '') || (legacyPrecision ? '旧记录信息不足，无法确认文件是否改过，本次保留。' : '') || (!rootUnchanged ? '安装目录已变化。' : '') ||
         (!references.complete || references.items?.length ? '仍有运行引用或依赖未核实。' : '') || policy.reason
       return { id: randomUUID(), kind: 'file', name: path.basename(file.path), target: file.path, bytes: file.bytes,
-        selectable: policy.selectable && !problem && !restartRequired && rootUnchanged && references.complete && !references.items?.length,
+        selectable: policy.selectable && !legacyPrecision && !problem && !restartRequired && rootUnchanged && references.complete && !references.items?.length,
         reason, snapshot: file }
     })
     for (const before of baseline.registry || []) {
@@ -104,15 +117,14 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
       } catch { warnings.push('部分登记项未能重新核对，已保留。') }
     }
     items.sort((a, b) => Number(b.selectable) - Number(a.selectable) || b.bytes - a.bytes || a.name.localeCompare(b.name, 'zh-CN'))
-    if (items.length > 300) warnings.push('本次展示前 300 个项目，其余未列入清理。')
-    const token = randomUUID(), visibleItems = items.slice(0, 300)
-    plans.set(token, { token, record, baseline, items: visibleItems, ownerId, expires: now() + 10 * 60 * 1000 })
-    return { token, name: record.name, items: visibleItems.map(publicItem), warnings: [...new Set(warnings)] }
+    const token = randomUUID()
+    plans.set(token, { token, record, baseline, items, ownerId, expires: now() + 10 * 60 * 1000 })
+    return { token, name: record.name, items: items.map(publicItem), warnings: [...new Set(warnings)] }
   }
   async function validateFile(item, plan) {
     const { exclusions } = await currentOwner(plan.record)
-    if (!await sameRoot(plan.record, plan.baseline) || !await noLinks(item.snapshot.path, { filesystem })) throw new Error('文件目录已变化，已保留。')
-    const stat = await filesystem.lstat(item.snapshot.path)
+    if (!await sameRoot(plan.record, plan.baseline) || !await noLinks(item.snapshot.path, { filesystem, storageProbe })) throw new Error('文件目录已变化，已保留。')
+    const stat = await filesystem.lstat(item.snapshot.path, { bigint: true })
     if (!stat.isFile() || !sameStamp(statStamp(stat), item.snapshot.stamp)) throw new Error('文件已经变化，已保留。')
     const policy = classifyFile({ ...item.snapshot, links: stat.nlink }, plan.record, item.snapshot, exclusions)
     if (!policy.selectable) throw new Error(policy.reason)
@@ -122,7 +134,7 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     if (!registryOwned(item.snapshot, plan.record.location)) throw new Error('登记归属无法确认。')
     const current = await registry.read(item.snapshot), target = referenceTarget(item.snapshot)
     if (!current || registryFingerprint(current) !== registryFingerprint(item.snapshot)) throw new Error('登记已移除或已经变化。')
-    if (!await noLinks(target, { filesystem, allowMissing: true }) || !await missing(target)) throw new Error('登记引用的程序仍存在，已保留。')
+    if (!await noLinks(target, { filesystem, storageProbe, allowMissing: true }) || !await missing(target)) throw new Error('登记引用的程序仍存在，已保留。')
   }
   async function clean(token, ids, ownerId, progress = () => {}) {
     if (working || operationBusy()) throw new Error('已有卸载、清理或恢复正在进行。')
@@ -208,7 +220,7 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
         try {
           await currentOwner(owner)
           if (entry.kind === 'file') {
-            if (!inside(entry.snapshot.path, owner.location) || !await noLinks(entry.snapshot.path, { filesystem, allowMissing: true })) throw new Error('unsafe-path')
+            if (!inside(entry.snapshot.path, owner.location) || !await noLinks(entry.snapshot.path, { filesystem, storageProbe, allowMissing: true })) throw new Error('unsafe-path')
             if (!await missing(entry.snapshot.path)) status = 'conflict'
             else if (!entry.hash || !await sameRoot(owner, { tree: { rootStamp: record.baselineRootStamp } })) status = 'unsafe-path'
             else {
@@ -218,7 +230,7 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
                 paired = found.find(item => normalize(item.originalPath) === normalize(entry.snapshot.path) && Number(item.bytes) === Number(entry.snapshot.bytes))
               }
               if (!paired) status = 'missing'
-              else if (normalize(paired.originalPath) !== normalize(entry.snapshot.path) || !await noLinks(paired.payloadPath, { filesystem }) || await hashFile(paired.payloadPath) !== entry.hash) status = 'changed'
+              else if (normalize(paired.originalPath) !== normalize(entry.snapshot.path) || !await noLinks(paired.payloadPath, { filesystem, storageProbe }) || await hashFile(paired.payloadPath) !== entry.hash) status = 'changed'
               else {
                 const restored = await restoreRecycleBinItems([paired])
                 status = restored.results[0]?.status || 'error'

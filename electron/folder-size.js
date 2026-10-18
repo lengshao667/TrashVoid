@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { assertLocalStoragePath } = require('./file-storage-state')
 
 const sameDirectory = (a, b) => ['dev', 'ino', 'mtimeMs', 'ctimeMs'].every(key => a[key] === b[key])
 const pause = () => new Promise(resolve => setImmediate(resolve))
@@ -7,6 +8,7 @@ const pause = () => new Promise(resolve => setImmediate(resolve))
 async function measureFolderSize(root, { signal, onProgress = () => {} } = {}) {
   const target = path.resolve(root)
   if (!path.isAbsolute(target) || /^\\\\/.test(target)) throw new Error('只支持统计本机文件夹。')
+  await assertLocalStoragePath(target)
 
   const before = await fs.lstat(target)
   if (!before.isDirectory() || before.isSymbolicLink()) throw new Error('目标不是普通文件夹，或属于链接目录。')
@@ -33,7 +35,7 @@ async function measureFolderSize(root, { signal, onProgress = () => {} } = {}) {
     if (signal?.aborted) { cancelled = true; break }
     const directory = directories.pop()
     let handle
-    try { handle = await fs.opendir(directory) } catch { unreadableCount++; partial = true; continue }
+    try { await assertLocalStoragePath(directory); handle = await fs.opendir(directory) } catch { unreadableCount++; partial = true; continue }
     try {
       while (!cancelled) {
         if (signal?.aborted) { cancelled = true; break }

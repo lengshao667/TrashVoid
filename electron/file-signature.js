@@ -1,5 +1,8 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { readPeVersionInfo } = require('./program-version')
+const { storageContext } = require('./cloud-storage')
+const { inspectStoragePath } = require('./file-storage-state')
 
 const HEADER_LIMIT = 66000
 // Compound-file (OLE2) directories are read from wherever the header points and the FAT is only
@@ -7,7 +10,7 @@ const HEADER_LIMIT = 66000
 // byte-prefix budget. It is still a hard cap: the whole file is never read (a large .msi can be
 // hundreds of megabytes), and a real directory walk needs only a few dozen kilobytes.
 const OLE2_LIMIT = 1 << 20
-const SKIP_ROLES = new Set(['security-data', 'account-data', 'chat-data', 'cloud-data', 'system-data', 'medical-data'])
+const SKIP_ROLES = new Set(['security-data', 'account-data', 'chat-data', 'cloud-data', 'remote-data', 'system-data', 'medical-data'])
 const OLE2_MAGIC = 'd0cf11e0a1b11ae1'
 const ZIP_EOCD = 0x06054b50
 const ZIP64_EOCD = 0x06064b50
@@ -299,8 +302,10 @@ async function ole2StreamNames(read) {
 async function readFileSignature(target, { role, expectedStat } = {}) {
   let handle, readBytes = 0
   const unknown = status => ({ status, readBytes, formatKind: null, formatLabel: '尚未核实', evidence: [] })
-  if (SKIP_ROLES.has(role)) return unknown('skipped')
+  if (SKIP_ROLES.has(role) || storageContext(target)) return unknown('skipped')
   try {
+    const storage = await inspectStoragePath(target)
+    if (!storage.allowed) return unknown(storage.context ? 'skipped' : 'unreadable')
     const before = expectedStat || await fs.lstat(target)
     if (!before.isFile() || before.isSymbolicLink()) return unknown('skipped')
     let parent = path.dirname(target)
@@ -323,7 +328,7 @@ async function readFileSignature(target, { role, expectedStat } = {}) {
     }
     const head = await read(0, 128)
     const hex = head.toString('hex'), ascii = head.toString('latin1')
-    let kind, label, evidence
+    let kind, label, evidence, programIdentity
     const detected = (k, l, e) => { kind = k; label = l; evidence = e }
     if (hex.startsWith('89504e470d0a1a0a')) detected('media-file', 'PNG 图片', 'PNG 文件签名')
     else if (hex.startsWith('ffd8ff')) detected('media-file', 'JPEG 图片', 'JPEG 文件签名')
@@ -339,6 +344,10 @@ async function readFileSignature(target, { role, expectedStat } = {}) {
     else if (hex.startsWith('377abcaf271c')) detected('archive', '7z 压缩包', '7z 文件签名')
     else if (hex.startsWith('526172211a07')) detected('archive', 'RAR 压缩包', 'RAR 文件签名')
     else if (hex.startsWith('1f8b')) detected('archive', 'GZIP 压缩包', 'GZIP 文件签名')
+    else if (hex.startsWith('514649fb') && head.length >= 72 && [2, 3].includes(head.readUInt32BE(4)) &&
+      head.readUInt32BE(20) >= 9 && head.readUInt32BE(20) <= 21 && head.readBigUInt64BE(24) > 0n) {
+      detected('virtual-disk', 'QCOW2 虚拟机磁盘', 'QCOW 标识、版本、磁盘容量与块大小字段一致')
+    }
     else if (hex.startsWith('504b0304') || hex.startsWith('504b0506')) {
       detected('archive', 'ZIP 容器', 'ZIP 文件签名')
       // Read bounded central-directory records only; never extract or execute entries.
@@ -373,12 +382,7 @@ async function readFileSignature(target, { role, expectedStat } = {}) {
         if (pe.length === 24 && pe.toString('latin1', 0, 4) === 'PE\0\0') {
           const dll = Boolean(pe.readUInt16LE(22) & 0x2000)
           detected(dll ? 'program-resource' : 'executable', dll ? 'Windows 本地程序组件（PE DLL）' : 'Windows 可执行程序（PE）', 'MZ、PE 文件头及组件标志')
-          // P1-4 (owner from content) is intentionally NOT implemented in this pass.
-          // Entry point when it is: walk the .rsrc data directory (optional header data
-          // directory index 2), follow the RT_VERSION (16) resource, parse VS_VERSIONINFO
-          // and read the UTF-16 StringFileInfo values CompanyName / ProductName, strictly
-          // length-bounded. It would only ever enrich the `owner` statement and must never
-          // touch deletion permission. TODO: implement bounded VS_VERSIONINFO reader.
+          programIdentity = await readPeVersionInfo(read, offset, pe, before.size).catch(() => null)
         }
       }
     } else if (hex.startsWith('4c0000000114020000000000c000000000000046')) detected('shortcut', 'Windows 快捷方式', 'Shell Link 文件签名')
@@ -397,7 +401,8 @@ async function readFileSignature(target, { role, expectedStat } = {}) {
     else if (hex.startsWith('38425053')) detected('design-project', 'Photoshop 工程', 'PSD 文件签名')
     else if (hex.startsWith('4d534346')) detected('archive', 'Cabinet 压缩包', 'CAB 文件签名')
     if (!sameFile(before, await handle.stat()) || !sameFile(before, await fs.lstat(target))) return unknown('changed')
-    return kind ? { status: 'verified', formatKind: kind, formatLabel: label, evidence: [evidence], readBytes } : unknown('unknown')
+    return kind ? { status: 'verified', formatKind: kind, formatLabel: label, evidence: [evidence], readBytes,
+      ...(programIdentity ? { programIdentity } : {}) } : unknown('unknown')
   } catch { return unknown('unreadable') }
   finally { await handle?.close().catch(() => {}) }
 }

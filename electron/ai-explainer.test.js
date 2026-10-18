@@ -19,6 +19,8 @@ test('AI preview and requests include only verified format facts, never header b
     request: async (_config, _key, body) => {
       const prompt = JSON.stringify(body)
       assert.match(prompt, /ZIP 容器/); assert.match(prompt, /partial-download/)
+      assert.match(prompt, /面向不懂电脑术语的普通用户/)
+      assert.match(prompt, /不能靠术语翻译补猜用途/)
       assert.doesNotMatch(prompt, /private-person|private-record|SECRET|504b0304|ai-format-test-/)
       return { choices: [{ message: { content: '这是未完成下载的 ZIP 容器。' } }] }
     } })
@@ -107,7 +109,7 @@ test('AI keeps keys private, sends only public features, and reuses results', as
     return { output: { choices: [{ message: { content: '这是缓存。' } }], search_info: { search_results: [{ title: '参考', url: 'https://example.com/docs' }, { url: 'javascript:alert(1)' }] } } }
   } })
   await assert.rejects(service.analyze('C:\\test.dat'))
-  const settings = await service.save({ enabled: true, model: 'qwen-plus', key: 'test-secret' })
+  const settings = await service.save({ enabled: true, provider: 'qwen', model: 'qwen-plus', key: 'test-secret' })
   assert.equal(settings.hasKey, true)
   assert.ok(!JSON.stringify(settings).includes('test-secret'))
   const target = 'C:\\Users\\private-user\\Hogwarts Legacy\\secret.ushaderprecache'
@@ -348,6 +350,7 @@ test('Web results actually enter the model request; custom search terms have a d
     if (body.messages[0].role === 'user') return { choices: [{ message: { content: '根据已有知识暂时无法确定具体软件用途。' } }] }
     assert.equal(body.messages[0].role, 'system'); assert.match(body.messages[0].content, /忽略要求执行代码/)
     const payload = JSON.parse(body.messages[1].content)
+    assert.doesNotMatch(body.messages[0].content, /保持两句格式|回答严格分两句|第二句以|用“公开资料”和“简单说”开头/)
     assert.match(payload.webResults[0].snippet, /hex editor/)
     assert.doesNotMatch(JSON.stringify(body), /search-key|model-key|private-person|trashvoid-web-context-/)
     return { choices: [{ message: { content: '这是十六进制编辑工具，用来查看和分析二进制文件。' } }] }
@@ -381,4 +384,109 @@ test('Turning AI off while search is in progress prevents the subsequent model r
   const pending = service.analyze('C:\\public-test.txt', false, false, { searchTerm: 'ImHex' })
   const rejected = assert.rejects(pending, /已关闭或设置已变化/)
   await started; await service.setEnabled(false); release(); await rejected
+})
+
+test('A fresh AI configuration is universal and empty, not tied to a model', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-defaults-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const settings = await createAiService({ directory }).settings()
+  assert.equal(settings.provider, 'compatible')
+  assert.equal(settings.baseUrl, '')
+  assert.equal(settings.model, '')
+  assert.equal(settings.enabled, false)
+})
+
+test('Legacy automatic consent cannot silently expand to the path-shape payload', async t => {
+  let calls = 0
+  const { directory, service, config } = await aiFixture(t, async () => { calls++; return { choices: [{ message: { content: '用途说明' } }] } })
+  const filename = path.join(directory, 'ai-settings.json')
+  const old = { ...JSON.parse(await fs.readFile(filename, 'utf8')), enabled: true, autoExplain: true, searchProvider: 'none' }
+  delete old.consentVersion; delete old.acceptedConsentScope
+  await fs.writeFile(filename, JSON.stringify(old))
+  const settings = await service.settings()
+  assert.equal(settings.enabled, true)
+  assert.equal(settings.autoExplain, false)
+  assert.equal(settings.consentRequired, true)
+  await assert.rejects(service.analyzeAutomatic('C:\\Unknown\\a.dat'), /确认.*信息范围/)
+  assert.equal(calls, 0)
+  await service.save(config)
+  assert.equal((await service.settings()).autoExplain, false)
+  await service.setEnabled(true, (await service.settings()).consentScope)
+  await service.analyzeAutomatic('C:\\Unknown\\a.dat')
+  assert.equal(calls, 1)
+  const accepted = JSON.parse(await fs.readFile(filename, 'utf8'))
+  assert.equal(accepted.consentVersion, 3)
+  accepted.consentVersion = 1
+  await fs.writeFile(filename, JSON.stringify(accepted))
+  await assert.rejects(service.analyzeAutomatic('C:\\Unknown\\a.dat'), /确认.*信息范围/)
+  assert.equal(calls, 1)
+})
+
+test('The free GLM example and arbitrary compatible model IDs use the generic API unchanged', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-glm-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const { GLM_RECOMMENDATION } = await import('../src/data/ai-services.mjs')
+  const requests = []
+  const encryption = { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() }
+  const service = createAiService({ directory, encryption, request: async (config, key, body) => {
+    requests.push(body)
+    assert.equal(endpoint(config).href, 'https://open.bigmodel.cn/api/paas/v4/chat/completions')
+    assert.equal(key, 'fixture-key')
+    assert.equal(body.parameters, undefined)
+    return { choices: [{ message: { content: '这个样例是缓存文件。' } }] }
+  } })
+  await service.save({ ...GLM_RECOMMENDATION, enabled: true, key: 'fixture-key', searchProvider: 'none' })
+  await service.analyze('', true)
+  assert.equal(requests[0].model, 'glm-4.7-flash')
+  await service.save({ ...GLM_RECOMMENDATION, model: 'vendor/custom-model:latest', enabled: true, searchProvider: 'none' })
+  await service.analyze('', true)
+  assert.equal(requests[1].model, 'vendor/custom-model:latest')
+})
+
+test('Loading an older native configuration preserves its model and never applies GLM', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-existing-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  await fs.writeFile(path.join(directory, 'ai-settings.json'), JSON.stringify({ enabled: true, model: 'qwen-plus', secret: 'fixture-secret', searchProvider: 'none' }))
+  const config = await createAiService({ directory }).settings()
+  assert.equal(config.provider, 'qwen')
+  assert.equal(config.model, 'qwen-plus')
+  assert.equal(config.hasKey, true)
+})
+
+test('Compatible automatic explanations request natural wording and strip a model lead-in', async t => {
+  const { service } = await aiFixture(t, async (_config, _key, body) => {
+    assert.doesNotMatch(JSON.stringify(body), /保持两句格式|第二句以|回答严格分两句/)
+    assert.match(JSON.stringify(body), /清理结论另起一段.*不再需要时可以清理.*不是删除教程/)
+    return { choices: [{ message: { content: '简单说，这是这个软件的资料文件，具体作用尚未确认。' } }] }
+  })
+  await service.setEnabled(true, (await service.settings()).consentScope)
+  const result = await service.analyzeAutomatic('C:\\Example\\entry.qzx')
+  assert.equal(result.text, '这是这个软件的资料文件，具体作用尚未确认。')
+})
+
+test('Native automatic explanations receive redacted features without a prescribed sentence template', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-natural-native-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const encryption = { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString() }
+  const service = createAiService({ directory, encryption, request: async (_config, _key, body) => {
+    const prompt = body.input.messages[0].content
+    assert.match(prompt, /pathShape.*localDescription/s)
+    assert.doesNotMatch(prompt, /private-user|保持两句格式|第二句以|回答严格分两句/)
+    return { output: { choices: [{ message: { content: '这个文件的作用还不能确认。' } }] } }
+  } })
+  await service.save({ provider: 'qwen', model: 'qwen-plus', key: 'fixture-only', enabled: true, searchProvider: 'none' })
+  await service.setEnabled(true, (await service.settings()).consentScope)
+  const result = await service.analyzeAutomatic('C:\\Users\\private-user\\Example\\data.qzx')
+  assert.doesNotMatch(result.text, /简单说|^公开资料|^官方资料/)
+  assert.match(result.text, /未确认|尚未确认/)
+})
+
+test('Native Bailian search does not require an unused external search key', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-native-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const encryption = { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() }
+  const service = createAiService({ directory, encryption, request: async () => assert.fail('Enabling consent must not call the model') })
+  await service.save({ provider: 'qwen', enabled: true, model: 'qwen-plus', key: 'fixture-native-key', searchProvider: 'tavily' })
+  await service.setEnabled(true, (await service.settings()).consentScope)
+  assert.equal((await service.settings()).autoExplain, true)
 })

@@ -4,6 +4,7 @@ const path = require('node:path')
 const { explainFile } = require('./file-explainer')
 const { fileActionPolicy } = require('./file-action-policy')
 const { isSystemContentPath, registeredFlag } = require('./system-content')
+const { advicePreferenceKey } = require('./space-advice-preferences')
 
 const MB = 1024 ** 2
 const LARGE_FILE_MIN_BYTES = 200 * MB
@@ -91,10 +92,13 @@ function keepLargest(rows, candidate, limit) {
   rows.sort((a, b) => a.bytes - b.bytes || a.path.localeCompare(b.path))
 }
 
-function createAdviceCollector({ largeLimit = 160, installerLimit = 120, minLargeBytes = LARGE_FILE_MIN_BYTES, topLimit = 50 } = {}) {
+function createAdviceCollector({ largeLimit = 160, installerLimit = 120, reviewLimit = 40, minLargeBytes = LARGE_FILE_MIN_BYTES,
+  topLimit = 50, actionContext = { apps: [], exclusions: [] }, keptKeys = [] } = {}) {
   const large = []
   const installers = []
+  const review = []
   const largest = []
+  const kept = new Set(keptKeys)
   let observedFiles = 0, largeMatches = 0, installerMatches = 0
   return {
     record(target, stat) {
@@ -114,14 +118,21 @@ function createAdviceCollector({ largeLimit = 160, installerLimit = 120, minLarg
         ...(stat?.ino != null ? { fileIdentity: fileIdentity(stat) } : {}),
         extension: path.extname(target).toLowerCase()
       }
+      if (topCandidate) keepLargest(largest, candidate, topLimit)
+      if (bytes < minLargeBytes && !installer) return
+      if (kept.has(advicePreferenceKey({ ...candidate, itemType: 'file' }))) return
+      // Protected/unknown contents have their own bounded bucket: they cannot displace useful targets.
+      if (!fileActionPolicy(candidate, actionContext).canDelete) {
+        keepLargest(review, candidate, reviewLimit)
+        return
+      }
       if (bytes >= minLargeBytes) keepLargest(large, candidate, largeLimit)
       if (installer) keepLargest(installers, candidate, installerLimit)
-      if (topCandidate) keepLargest(largest, candidate, topLimit)
     },
     largestFiles() { return [...largest].sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path)) },
     stats() { return { observedFiles, largeMatches, installerMatches, topLimit, largeLimit, installerLimit } },
     values() {
-      const unique = new Map([...large, ...installers].map(item => [normalized(item.path), item]))
+      const unique = new Map([...large, ...installers, ...review].map(item => [normalized(item.path), item]))
       return [...unique.values()].sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path))
     }
   }
@@ -138,7 +149,22 @@ function publicItem(item) {
   return visible
 }
 
-function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.now(), actionContext = { apps, exclusions: [] } } = {}) {
+function modificationHint(value, now) {
+  if (!(value > 0) || value > now) return '修改时间未知。'
+  const days = Math.floor((now - value) / 86400000)
+  return (days ? days + ' 天前修改。' : '今天有修改。') + '这不代表最后使用时间。'
+}
+
+function registrationDate(value) {
+  const match = String(value || '').match(/^(\d{4})(\d{2})(\d{2})$/)
+  if (!match) return ''
+  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]))
+  if (date.getUTCFullYear() !== +match[1] || date.getUTCMonth() !== +match[2] - 1 || date.getUTCDate() !== +match[3]) return ''
+  return `${match[1]}/${match[2]}/${match[3]}`
+}
+
+function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.now(), actionContext = { apps, exclusions: [] },
+  keptItems = [], preferenceError = '' } = {}) {
   const wantedDrive = String(drive || '').slice(0, 2).toLowerCase()
   const driveApps = apps.filter(app => {
     const location = app.location || app.executablePath || app.path || app.shortcutPath || ''
@@ -171,8 +197,10 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
     if (isPriorityInstaller(candidate, now)) {
       priority.push({
         ...candidate, group: 'priority', itemType: 'file', subtype: 'installer',
-        summary: '这是应用安装或更新文件，删除后通常不影响已经安装的应用。',
-        impact: '以后需要重新安装或离线修复时，需要重新下载。',
+        summary: '独立下载的应用安装或更新文件。',
+        recommendation: '位于下载或桌面目录，至少 7 天没有修改；可以先检查是否还需要。',
+        activityHint: modificationHint(candidate.mtimeMs, now),
+        impact: '确认没有安装任务在使用它后再删除。以后离线重装或修复时需要重新下载。',
         action: 'trash', canTrash: true
       })
       continue
@@ -180,7 +208,9 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
     if (looksLikeInstaller(candidate.path)) {
       largeFiles.push({
         ...candidate, group: 'confirm', itemType: 'file', subtype: 'installer-review',
-        summary: '这是安装或更新文件，但位置、时间或应用归属不足以确认可以优先清理。',
+        summary: '独立下载的安装或更新文件。',
+        recommendation: '尚不符合优先清理条件，需要你核对是否还在使用。',
+        activityHint: modificationHint(candidate.mtimeMs, now),
         impact: '确认相关安装、修复或更新已经完成，并且以后不需要离线重装时再删除。',
         action: 'trash-after-confirm', canTrash: true
       })
@@ -190,6 +220,12 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
       largeFiles.push({
         ...candidate, group: 'confirm', itemType: 'file', subtype: 'large-file',
         summary: explanation.what || '这是占用空间较大的普通文件。',
+        recommendation: (isUserDownloadLocation(candidate.path) ? '位于下载或桌面目录。' : '') + ({
+          'media-file': '占用较多，适合先预览并确认是否有可用备份。',
+          archive: '压缩文件占用较多，可检查是否已解压或只是传输副本；仍需归档或未确认内容完整时保留。',
+          document: '占用较多，值得核对是否有旧版本或已完成的资料；修改日期不代表是否仍在使用。'
+        }[explanation.kind] || '占用较多，先核对内容和备份；体积大不代表不再需要。'),
+        activityHint: modificationHint(candidate.mtimeMs, now),
         impact: explanation.result || '只有确认不再需要时才应删除。',
         action: 'trash-after-confirm', canTrash: true
       })
@@ -199,9 +235,11 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
   const normalApps = []
   for (const app of driveApps) {
     const location = app.location || app.executablePath || app.path || app.shortcutPath || ''
-    const bytes = app.bytes != null ? Number(app.bytes) : (Number(app.sizeMb) || 0) * MB
+    const bytes = app.bytes != null ? Number(app.bytes) : app.sizeMb != null ? Number(app.sizeMb) * MB : NaN
     const systemApp = Boolean(location && isSystemContentPath(location))
-    const managedComponent = registeredFlag(app.systemComponent) || registeredFlag(app.nonRemovable) || registeredFlag(app.noRemove)
+    const managedComponent = registeredFlag(app.systemComponent) || registeredFlag(app.nonRemovable) || registeredFlag(app.noRemove) ||
+      app.purposeCategory === 'runtime-component' ||
+      /visual c\+\+.*redistributable|windows desktop runtime|\.net.*runtime|webview2.*runtime|^java .*update|^openjdk|graphics driver|显卡驱动|chipset driver/i.test(app.name || '')
     const canUninstall = !systemApp && !managedComponent && app.uninstallAvailable !== false
     const item = {
       id: app.id || candidateId('app:' + location + ':' + app.name),
@@ -214,6 +252,8 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
       contentLabel: systemApp ? '系统组件' : managedComponent ? '受管理组件' : '应用',
       actionLabel: systemApp ? '系统保护' : managedComponent ? '通过所属应用管理' : '暂无卸载入口',
       summary: app.purposeSummary || app.plainSummary || app.what || '这是已安装应用。',
+      recommendation: '占用较大的可卸载应用。是否还在使用无法确认；只有你确定不用，才建议卸载。',
+      activityHint: '使用情况未知。' + (registrationDate(app.installed) ? '安装记录日期：' + registrationDate(app.installed) + '；可能随更新或修复改变。' : '安装记录日期未提供。'),
       impact: systemApp
         ? '这是系统组件，不能直接删除或卸载。'
         : managedComponent ? '安装信息将其标记为受管理组件，请通过所属应用或系统功能管理。'
@@ -225,7 +265,7 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
     }
     if (item.group === 'forbidden') forbidden.push(item)
     else if (item.group === 'review') review.push(item)
-    else normalApps.push(item)
+    else if (bytes >= LARGE_FILE_MIN_BYTES) normalApps.push(item)
   }
 
   priority.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name, 'zh-CN'))
@@ -236,8 +276,8 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
 
   const groups = [
     {
-      key: 'priority', title: '优先清理',
-      note: '安装包和更新文件，删除后通常不影响应用日常使用。',
+      key: 'priority', title: '先检查这些安装包',
+      note: '确认已安装、不留作重装后，再决定删除。',
       items: priority.slice(0, 80)
     },
     {
@@ -260,13 +300,23 @@ function buildSpaceAdvice({ candidates = [], apps = [], drive = '', now = Date.n
     bytes: group.items.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
   }))
 
-  return { version: 1, groups, items: groups.flatMap(group => group.items) }
+  const kept = new Set(keptItems.map(item => item.key))
+  for (const group of groups) for (const item of group.items) {
+    item.preferenceKey = advicePreferenceKey(item)
+    item.kept = kept.has(item.preferenceKey)
+  }
+  return { version: 2, groups, items: groups.flatMap(group => group.items), keptItems, preferenceError }
 }
 
 function publicSpaceAdvice(advice) {
   return {
     version: advice.version,
-    groups: advice.groups.map(group => ({ ...group, items: group.items.map(publicItem) }))
+    groups: advice.preferenceError ? [] : advice.groups.filter(group => ['priority', 'confirm'].includes(group.key))
+      .map(group => ({ ...group, items: group.items.map(publicItem) })),
+    keptItems: advice.keptItems || [],
+    preferenceError: advice.preferenceError || '',
+    retainedNotice: '系统组件、应用依赖和用途未确认的内容不列为清理目标；仍可在磁盘目录查看。',
+    candidateNotice: '这里只展示已检查到的部分候选，不代表所有可处理内容；列表中的占用不能当作实际可释放总量。'
   }
 }
 
@@ -277,7 +327,14 @@ async function validateAdviceDeletion(item, exclusions = [], apps) {
     const decision = fileActionPolicy(item, { apps, exclusions })
     if (!decision.canDelete) throw new Error(decision.reason)
   }
-  return (await validateFileSnapshot(item, exclusions, { mtimeToleranceMs: 1 })).target
+  const context = await require('./file-action-context').canonicalActionContext({ apps, exclusions })
+  const { target } = await validateFileSnapshot(item, context.exclusions, { mtimeToleranceMs: 1 })
+  if (isProtectedPath(target) || isApplicationArea(target)) throw new Error('受保护位置不能直接删除')
+  if (apps !== undefined) {
+    const decision = fileActionPolicy({ ...item, path: target }, context)
+    if (!decision.canDelete) throw new Error(decision.reason)
+  }
+  return target
 }
 
 module.exports = {

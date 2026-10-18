@@ -52,7 +52,7 @@ test('Background CPU work does not block main-thread heartbeat', async t => {
 test('Worker errors reject promptly, and disposal invalidates pending results', async t => {
   const root = await fixture(t, 0), absent = createCapacitySession(path.join(root, 'absent'))
   t.after(() => absent.dispose())
-  await assert.rejects(absent.result, /ENOENT/)
+  await assert.rejects(absent.result, error => error.code === 'ENOENT' && /位置已不存在|磁盘已断开/.test(error.message))
   const session = createCapacitySession(root)
   session.dispose()
   await assert.rejects(session.result, /失效/)

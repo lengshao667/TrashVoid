@@ -1,0 +1,145 @@
+<script setup>
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import MascotDebrisIcon from './MascotDebrisIcon.vue'
+import RunnerCharacter from './RunnerCharacter.vue'
+import RunnerObstacleIcon from './RunnerObstacleIcon.vue'
+import { absorbRunner, advanceRunner, createRunner, jumpRunner, runnerMouth, runnerPose, runnerX, startRunner, suctionArea, RUNNER_WIDTH, RUNNER_HEIGHT, RUNNER_TRACK_HEIGHT, RUNNER_GROUND_OFFSET, SUCTION_DURATION } from '../utils/loading-runner.mjs'
+
+const root = ref(null), track = ref(null)
+let game = createRunner(), animation = 0, lastTime = 0, resize, visibility, mounted = false, inView = true
+const frame = shallowRef({ ...game })
+const range = computed(() => suctionArea(frame.value))
+const rangeId = 'runner-range-' + getCurrentInstance().uid
+const running = computed(() => frame.value.status === 'running')
+const actionLabel = computed(() => ({ idle: '开始玩', paused: '继续', over: '再来一次', running: '暂停' })[frame.value.status])
+const hint = computed(() => ({ idle: '左键跳跃 · 右键范围吸取 +1', paused: '已暂停', over: '撞到路障了，再来？', running: '左键跳跃 · 右键范围吸取' })[frame.value.status])
+const trackLabel = computed(() => running.value ? '鼠标左键跳跃，右键吸取蓝色范围内的垃圾；吊着的垃圾要跳起来吸。空格或上箭头跳跃，Enter 吸取，Esc 暂停' : actionLabel.value + '跳障碍小游戏')
+function publish() { frame.value = { ...game, entities: game.entities.map(item => ({ ...item })), effects: game.effects.map(effect => ({ ...effect })) } }
+function effectStyle(effect) {
+  const progress = Math.min(1, effect.age / effect.duration), pull = 1 - (1 - progress) ** 3, mouth = runnerMouth(frame.value)
+  const x = (effect.x + effect.width / 2) * (1 - pull) + mouth.x * pull
+  const bottom = (effect.bottom + effect.height / 2) * (1 - pull) + mouth.bottom * pull + Math.sin(progress * Math.PI) * 18
+  return { bottom: RUNNER_GROUND_OFFSET + bottom - 21 + 'px', transform: `translateX(${x - 21}px) rotate(${progress * 150}deg) scale(${1 - progress * .85})`, opacity: 1 - progress * .6 }
+}
+function stopAnimation() { cancelAnimationFrame(animation); animation = 0; lastTime = 0 }
+function pause() {
+  if (game.status !== 'running') return
+  game.status = 'paused'; stopAnimation(); publish()
+}
+function tick(now) {
+  animation = 0
+  if (!mounted || game.status !== 'running') return
+  if (document.hidden || !inView) { pause(); return }
+  if (!lastTime) lastTime = now
+  if (now - lastTime >= 1000 / 30) {
+    advanceRunner(game, (now - lastTime) / 1000); lastTime = now; publish()
+  }
+  if (game.status === 'running') animation = requestAnimationFrame(tick)
+}
+function begin() {
+  if (document.hidden || !inView) return
+  if (game.status === 'paused') game.status = 'running'
+  else startRunner(game)
+  publish(); stopAnimation(); animation = requestAnimationFrame(tick)
+}
+function act() {
+  if (game.status === 'running') jump()
+  else begin()
+}
+function suck() {
+  if (game.status !== 'running') return
+  absorbRunner(game); publish(); track.value?.focus({ preventScroll: true })
+}
+function jump() { if (game.status === 'running') { jumpRunner(game); publish(); track.value?.focus({ preventScroll: true }) } }
+function control() {
+  if (running.value) pause()
+  else { begin(); track.value?.focus({ preventScroll: true }) }
+}
+function key(event) {
+  if (!['Space', 'ArrowUp', 'Enter', 'Escape'].includes(event.code)) return
+  event.preventDefault(); event.stopPropagation()
+  if (event.repeat) return
+  if (event.code === 'Escape') pause()
+  else if (event.code === 'Enter') suck()
+  else { if (!running.value) begin(); jump() }
+}
+function focusOut(event) { if (!root.value?.contains(event.relatedTarget)) pause() }
+function pageVisibility() { if (document.hidden) pause() }
+function updateWidth() {
+  const width = Math.max(240, track.value?.clientWidth || 720)
+  if (Math.abs(game.width - width) < 1) return
+  pause()
+  for (const item of [...game.entities, ...game.effects]) item.x *= width / game.width
+  game.width = width; publish()
+}
+onMounted(() => {
+  mounted = true; updateWidth()
+  resize = new ResizeObserver(updateWidth); resize.observe(track.value)
+  visibility = new IntersectionObserver(entries => { inView = entries[0].isIntersecting; if (!inView) pause() })
+  visibility.observe(track.value)
+  document.addEventListener('visibilitychange', pageVisibility)
+  window.addEventListener('blur', pause)
+})
+onBeforeUnmount(() => {
+  mounted = false; stopAnimation(); resize?.disconnect(); visibility?.disconnect()
+  document.removeEventListener('visibilitychange', pageVisibility); window.removeEventListener('blur', pause)
+})
+</script>
+
+<template>
+  <section ref="root" class="loading-runner" :style="{ '--runner-track-height': RUNNER_TRACK_HEIGHT + 'px', '--runner-ground-offset': RUNNER_GROUND_OFFSET + 'px' }" aria-label="等待时的跳障碍小游戏" @focusout="focusOut">
+    <div class="runner-toolbar">
+      <span class="runner-hint">{{ hint }}</span>
+      <span class="runner-score">{{ frame.score }} 分</span>
+      <button v-if="running" type="button" class="runner-control runner-jump" aria-label="跳过路障" @click="jump">跳跃</button>
+      <button v-if="running" type="button" class="runner-control runner-suck" aria-label="吸取范围内的垃圾" @click="suck">吸取</button>
+      <button type="button" class="runner-control runner-state" @click="control">{{ actionLabel }}</button>
+    </div>
+    <button ref="track" type="button" class="runner-track" :class="{ 'is-running': running }" :aria-label="trackLabel" @click="act" @contextmenu.prevent="suck" @keydown="key">
+      <span class="runner-ground" :style="{ backgroundPositionX: -frame.distance + 'px' }" aria-hidden="true"></span>
+      <svg v-if="frame.suction > 0" class="runner-suction-range" :viewBox="`0 0 ${range.width} ${range.height}`" :style="{ left: range.left + 'px', bottom: RUNNER_GROUND_OFFSET + range.bottom + 'px', width: range.width + 'px', height: range.height + 'px', opacity: Math.min(1, frame.suction / .1) }" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient :id="rangeId">
+            <stop offset="0" stop-color="#1467eb" stop-opacity=".5"/>
+            <stop offset=".38" stop-color="#348ffc" stop-opacity=".26"/>
+            <stop offset=".72" stop-color="#79ceff" stop-opacity=".08"/>
+            <stop offset="1" stop-color="#a3deff" stop-opacity="0"/>
+          </linearGradient>
+          <filter :id="rangeId + '-soft'" filterUnits="userSpaceOnUse" x="0" y="0" :width="range.width" :height="range.height" color-interpolation-filters="sRGB">
+            <feGaussianBlur stdDeviation="4"/>
+          </filter>
+        </defs>
+        <path :d="range.path" :fill="`url(#${rangeId})`" :filter="`url(#${rangeId}-soft)`" />
+      </svg>
+      <span class="runner-character" :style="{ width: RUNNER_WIDTH + 'px', height: RUNNER_HEIGHT + 'px', transform: `translate(${runnerX(frame)}px, ${-frame.y}px)` }" aria-hidden="true">
+        <RunnerCharacter :pose="runnerPose(frame)" :height="frame.y" :distance="frame.distance" :sucking="frame.suction > 0" :suction-progress="1 - frame.suction / SUCTION_DURATION" />
+      </span>
+      <span v-for="item in frame.entities" :key="item.id" class="runner-entity" :class="['runner-' + item.kind, { 'runner-hanging': item.hanging }]" :data-entity-id="item.id" :data-kind="item.kind" :style="{ bottom: RUNNER_GROUND_OFFSET + item.bottom + 'px', width: item.width + 'px', height: item.height + 'px', transform: `translateX(${item.x}px)` }" aria-hidden="true">
+        <span v-if="item.hanging" class="runner-rope" :style="{ height: RUNNER_TRACK_HEIGHT - RUNNER_GROUND_OFFSET - item.bottom - item.height - 8 + 'px' }"></span>
+        <RunnerObstacleIcon v-if="item.kind === 'barrier'" :height-class="item.heightClass" />
+        <MascotDebrisIcon v-else :type="item.type" />
+        <span class="runner-entity-label">{{ item.kind === 'trash' ? '+1' : item.heightClass === 'high' ? '高路障' : '矮路障' }}</span>
+      </span>
+      <MascotDebrisIcon v-for="effect in frame.effects" :key="'pull-' + effect.id" class="runner-absorbed" :type="effect.type" :style="effectStyle(effect)" />
+      <span v-if="frame.feedbackFor > 0" class="runner-feedback" :class="{ 'is-point': frame.feedback === '+1' }" aria-hidden="true">{{ frame.feedback }}</span>
+      <span v-if="!running" class="runner-prompt" aria-hidden="true">{{ frame.status === 'over' ? '左键跳路障，右键吸垃圾' : frame.status === 'paused' ? '点击继续' : '点击开始 · 右键吸到垃圾才得分' }}</span>
+    </button>
+  </section>
+</template>
+
+<style scoped>
+.loading-runner{margin:0 0 14px;color:var(--muted);font-size:12px;line-height:1.5;user-select:none}
+.runner-toolbar{display:flex;align-items:center;gap:14px;min-height:28px}.runner-hint{flex:1;min-width:0}.runner-score{color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+.runner-control{border:0;border-radius:4px;padding:3px 9px;background:var(--accent-soft);color:var(--accent);font:inherit;cursor:pointer}.runner-control:hover{background:#dbe4f8}
+.runner-track{display:block;position:relative;overflow:hidden;width:100%;height:var(--runner-track-height);border:0;border-bottom:1px solid var(--line);padding:0;background:var(--panel);color:var(--muted);font:inherit;text-align:left;cursor:pointer;touch-action:manipulation;contain:layout paint}
+.runner-track:focus-visible,.runner-control:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.runner-character{position:absolute;left:0;bottom:var(--runner-ground-offset);pointer-events:none;will-change:transform}
+.runner-suction-range{position:absolute;display:block;overflow:visible;pointer-events:none}
+.runner-entity{position:absolute;left:0;display:block}.runner-entity>svg{display:block;width:100%;height:100%}.runner-trash{filter:drop-shadow(0 0 3px #70cfe255)}.runner-barrier{cursor:not-allowed}.runner-entity-label{position:absolute;top:-19px;left:0;right:0;text-align:center;white-space:nowrap;color:#9b6517;font-size:11px;font-weight:650}.runner-trash .runner-entity-label{color:var(--accent)}
+.runner-rope{position:absolute;left:50%;bottom:100%;width:2px;background:repeating-linear-gradient(135deg,#8c9cae 0 2px,#c9d3de 2px 4px);pointer-events:none}.runner-rope::before{content:"";position:absolute;top:-2px;left:-3px;width:8px;height:3px;border-radius:2px;background:#b8c5d5}.runner-hanging .runner-entity-label{left:26px;right:auto;top:-1px}
+.runner-absorbed{position:absolute;left:0;width:42px;height:42px;pointer-events:none;transform-origin:50% 50%}
+.runner-ground{position:absolute;left:0;right:0;bottom:13px;height:6px;border-top:1px solid #bac7db;background:repeating-linear-gradient(90deg,transparent 0 22px,#d9e1ed 22px 25px,transparent 25px 43px);pointer-events:none}
+.runner-feedback{position:absolute;left:50%;top:50%;translate:-50% -50%;padding:4px 10px;border-radius:4px;background:var(--panel-2);color:var(--muted);pointer-events:none;white-space:nowrap;font-size:12px}.runner-feedback.is-point{left:110px;top:auto;bottom:108px;padding:0;background:none;color:var(--accent);font-size:17px;font-weight:700}
+.runner-prompt{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 16px 42px 108px;pointer-events:none;font-size:12px}
+@media(max-width:420px){.runner-toolbar{gap:6px;font-size:11px}.runner-control{padding:3px 6px}.runner-hint{line-height:1.5}.runner-prompt{padding-left:95px;font-size:11px}.runner-feedback{font-size:11px}}
+</style>

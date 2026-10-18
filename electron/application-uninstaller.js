@@ -218,12 +218,12 @@ function findSelectedRecord(selected, records) {
   return matches[0]
 }
 
-function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdentities = listRegisteredApps, listWindowsAppxApps, launch = executePlan, planOptions, diagnoseOptions, now = Date.now, onChanged = () => {}, captureResidue, inspectResidue, inspectExecutable: fingerprintExecutable = inspectExecutable }) {
+function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdentities = listRegisteredApps, listWindowsAppxApps, launch = executePlan, planOptions, diagnoseOptions, now = Date.now, onChanged = () => {}, onRemoved, captureResidue, inspectResidue, inspectExecutable: fingerprintExecutable = inspectExecutable }) {
   const pending = new Map(), jobs = new Map()
   let active = null
   const recordsFor = selected => selected.packageFullName || selected.source === 'appx' || String(selected.id).startsWith('app-appx-')
     ? listWindowsAppxApps() : listRegisteredApps()
-  const publicJob = job => ({ id: job.id, name: job.record.name, state: job.state, message: job.message, restartRequired: job.restartRequired, kind: job.plan.kind, canInspectRemainder: job.state === 'removed' && job.plan.kind !== 'appx' })
+  const publicJob = job => ({ id: job.id, name: job.record.name, state: job.state, message: job.message, restartRequired: job.restartRequired, kind: job.plan.kind, canInspectRemainder: job.state === 'removed' && job.plan.kind !== 'appx', historyId: job.historyId || null, historyWarning: job.historyWarning || '' })
   function prune() {
     for (const [key, item] of pending) if (item.expires < now()) pending.delete(key)
     for (const [key, item] of jobs) if (item.state !== 'running' && item.expires < now()) jobs.delete(key)
@@ -262,8 +262,14 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
       else if (job.execution?.launchError || (job.execution?.exitCode != null && ![0, 3010, 1641].includes(job.execution.exitCode))) { job.state = 'failed'; job.message = '卸载程序未完成，应用仍在安装清单中。' }
       else { job.state = 'unconfirmed'; job.message = job.restartRequired ? '卸载程序要求重启，安装登记仍在，尚不能确认完成。' : '卸载程序已返回，但安装登记仍在；可能尚未完成或已取消。完成向导后可重新检查。' }
     } catch { job.state = 'unconfirmed'; job.message = '卸载程序已返回，但暂时无法读取安装登记，请重新检查。' }
+    if (job.state === 'removed' && job.plan.kind !== 'appx' && onRemoved && !job.historyId) {
+      job.historyRecording ||= Promise.resolve().then(() => onRemoved(job)).then(id => { job.historyId = id; job.historyWarning = '' })
+        .catch(() => { job.historyWarning = '卸载已完成，但未能保存残留检查记录。仍可在本窗口检查；关闭后可能无法再次核对。' })
+        .finally(() => { job.historyRecording = null })
+      await job.historyRecording
+    }
   }
-  async function execute(token, ownerId) {
+  async function execute(token, ownerId, { onSettled = () => {} } = {}) {
     prune()
     const prepared = pending.get(token)
     if (!prepared || prepared.ownerId !== ownerId || prepared.expires < now()) throw new Error('卸载确认已过期，请重新选择应用。')
@@ -292,7 +298,9 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
         await inspectResult(job)
         job.expires = now() + 30 * 60 * 1000
         try { await onChanged(publicJob(job)) } catch {}
-      }).finally(() => { if (active === job.id) active = null })
+      }).finally(async () => {
+        try { await onSettled() } finally { if (active === job.id) active = null }
+      })
       return publicJob(job)
     } catch (error) { active = null; throw error }
   }
@@ -300,6 +308,7 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
     prune()
     const job = jobs.get(id)
     if (!job || job.ownerId !== ownerId) throw new Error('没有找到本次卸载记录。')
+    if (job.state !== 'running') await job.done
     if (recheck && job.state !== 'running') {
       await inspectResult(job)
       try { await onChanged(publicJob(job)) } catch {}
@@ -309,6 +318,7 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
   async function remainder(id, ownerId) {
     const job = jobs.get(id)
     if (!job || job.ownerId !== ownerId || job.state !== 'removed') throw new Error('请先确认卸载已完成。')
+    await job.done
     if (inspectResidue) return inspectResidue(job.record, job.baseline, ownerId, { restartRequired: job.restartRequired })
     return inspectRemainder(job.record, await listRegisteredApps())
   }

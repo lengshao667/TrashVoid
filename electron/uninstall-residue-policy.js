@@ -1,16 +1,20 @@
 const fs = require('node:fs/promises')
 const path = require('node:path').win32
 const { createHash } = require('node:crypto')
+const { storageContext } = require('./cloud-storage')
+const { inspectStoragePath } = require('./file-storage-state')
 const normalize = value => path.normalize(String(value || '')).replace(/\\+$/, '').toLowerCase()
 const inside = (target, root) => Boolean(root) && (normalize(target) === normalize(root) || normalize(target).startsWith(normalize(root) + '\\'))
 const DATA_PARTS = /(?:^|\\)(?:user ?data|profiles?|settings?|config(?:uration)?s?|saves?|saved ?games|documents?|downloads?|backups?|workspaces?|projects?|mods?|plugins?|extensions?|licenses?|accounts?|data|steamapps|games|libraries|shared|个人|用户|配置|设置|存档|项目|备份|插件)(?:\\|$)/i
-const PROGRAM_TYPES = new Set(['.exe', '.dll', '.node', '.pyd', '.mui', '.resources', '.pak', '.asar', '.wasm'])
+const PROGRAM_TYPES = new Set(['.exe', '.dll', '.node', '.pyd', '.mui', '.resources', '.asar', '.wasm'])
+const DATA_NAMES = /^(?:user[ _-]?data|settings?|preferences?|configs?|accounts?|profiles?|credentials?|tokens?|licenses?|chats?|messages?|history|sessions?|saves?|savegames?|backups?)(?:[._ -]|$)|^(?:聊天|存档|账号|配置|设置|备份)/i
 const TEMP_TYPES = new Set(['.log', '.tmp', '.dmp'])
 const RUN_KEYS = ['Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce']
 const APP_PATHS = 'Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\'
 
 function rootProblem(record, registered = [], exclusions = [], { ignoreSelf = false, environment = process.env } = {}) {
   const root = record.location || ''
+  if (storageContext(root)) return '同步盘或网络盘目录不作为应用残留清理，请在对应服务中确认。'
   if (record.source === 'appx' || record.packageFullName || record.systemComponent || record.nonRemovable) return '系统托管应用的残留由 Windows 管理。'
   if (!/^[a-z]:\\/i.test(root) || /[\0\r\n<>|?*]/.test(root) || /^[a-z]:\\?$/i.test(root)) return '未确认独立的本机安装目录。'
   const key = normalize(root)
@@ -25,13 +29,21 @@ function rootProblem(record, registered = [], exclusions = [], { ignoreSelf = fa
   return ''
 }
 
-function statStamp(stat) {
-  return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs].map(value => String(value ?? ''))
+function exactIdentity(stat) {
+  if ([stat.dev, stat.ino].some(value => typeof value === 'number' && !Number.isSafeInteger(value))) throw Error('文件编号精度不足，已保留。')
 }
+const timeStamp = (stat, field) => stat[field + 'Ns'] == null ? String(stat[field + 'Ms'] ?? '') : 'ns:' + String(stat[field + 'Ns'])
+function statStamp(stat) {
+  exactIdentity(stat)
+  return [String(stat.dev ?? ''), String(stat.ino ?? ''), String(stat.size ?? ''), ...['mtime', 'ctime', 'birthtime'].map(field => timeStamp(stat, field))]
+}
+function rootStamp(stat) { exactIdentity(stat); return [String(stat.dev ?? ''), String(stat.ino ?? ''), timeStamp(stat, 'birthtime')] }
 const sameStamp = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
-async function noLinks(target, { filesystem = fs, allowMissing = false } = {}) {
+async function noLinks(target, { filesystem = fs, allowMissing = false, storageProbe = inspectStoragePath } = {}) {
   if (!/^[a-z]:\\/i.test(target) || /[\0\r\n]/.test(target)) return false
+  const storage = await storageProbe(target)
+  if (!storage.allowed && !(allowMissing && storage.code === 'ENOENT')) return false
   const absolute = path.resolve(target), root = path.parse(absolute).root
   const parts = absolute.slice(root.length).split('\\').filter(Boolean)
   let current = root
@@ -45,37 +57,64 @@ async function noLinks(target, { filesystem = fs, allowMissing = false } = {}) {
   return true
 }
 
-async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500, now = Date.now } = {}) {
-  const files = [], stack = [root], started = now()
+async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500, now = Date.now, storageProbe = inspectStoragePath, fresh = false } = {}) {
+  const shared = require('./unified-runtime').unifiedRuntime()
+  if (shared && filesystem === fs && !fresh) {
+    try {
+      const snapshot = await shared.ensure(shared.rootFor(root))
+      if (!await noLinks(root, { filesystem, storageProbe })) return { files: [], partial: true, rootStamp: null }
+      const rootStat = await filesystem.lstat(root, { bigint: true })
+      if (!rootStat.isDirectory()) return { files: [], partial: true, rootStamp: null }
+      return shared.read(snapshot.root, reader => ({
+        files: [...reader.files(root)].map(row => ({ path: row.path, bytes: row.bytes, links: row.links,
+          stamp: statStamp({ dev: row.fileIdentity.dev, ino: row.fileIdentity.ino, size: row.bytes, mtimeNs: row.mtimeNs, ctimeNs: row.ctimeNs, birthtimeNs: row.birthtimeNs }) })),
+        partial: reader.measure(root).partial, rootStamp: rootStamp(rootStat)
+      }))
+    } catch (error) { return { files: [], partial: error.code !== 'ENOENT', rootStamp: null, missing: error.code === 'ENOENT' } }
+  }
+  if (shared && fresh) { maxEntries = Infinity; maxMs = Infinity }
+  const files = [], stack = [root]
   let visited = 0, partial = false
   try { await filesystem.lstat(root) } catch (error) { return { files, partial: error.code !== 'ENOENT', rootStamp: null, missing: error.code === 'ENOENT' } }
-  if (!await noLinks(root, { filesystem })) return { files, partial: true, rootStamp: null }
-  const rootStat = await filesystem.lstat(root)
+  if (!await noLinks(root, { filesystem, storageProbe })) return { files, partial: true, rootStamp: null }
+  const rootStat = await filesystem.lstat(root, { bigint: true })
   if (!rootStat.isDirectory()) return { files, partial: true, rootStamp: null }
+  // Cold native-helper startup belongs to root validation, not the bounded
+  // traversal. Otherwise a small local directory can look incomplete before
+  // the first entry was inspected, disabling legitimate residue previews.
+  const started = now()
   while (stack.length && visited < maxEntries && now() - started < maxMs) {
     const directory = stack.pop()
     try {
-      if (!await noLinks(directory, { filesystem })) { partial = true; continue }
+      if (!await noLinks(directory, { filesystem, storageProbe })) { partial = true; continue }
       for (const entry of await filesystem.readdir(directory, { withFileTypes: true })) {
         if (++visited > maxEntries || now() - started >= maxMs) { partial = true; break }
         const target = path.join(directory, entry.name)
-        const stat = await filesystem.lstat(target)
+        if (!(await storageProbe(target)).allowed) { partial = true; continue }
+        const stat = await filesystem.lstat(target, { bigint: true })
         if (stat.isSymbolicLink()) { partial = true; continue }
         if (stat.isDirectory()) stack.push(target)
-        else if (stat.isFile()) files.push({ path: target, bytes: stat.size, links: stat.nlink, stamp: statStamp(stat) })
+        else if (stat.isFile()) {
+          const bytes = Number(stat.size)
+          if (!Number.isSafeInteger(bytes) || bytes < 0) { partial = true; continue }
+          files.push({ path: target, bytes, links: Number(stat.nlink), stamp: statStamp(stat) })
+        }
       }
     } catch { partial = true }
   }
-  return { files, partial: partial || stack.length > 0, rootStamp: [rootStat.dev, rootStat.ino, rootStat.birthtimeMs].map(String) }
+  return { files, partial: partial || stack.length > 0, rootStamp: rootStamp(rootStat) }
 }
 
 function classifyFile(item, record, before, exclusions = []) {
+  if (storageContext(item.path)) return { selectable: false, reason: '此文件位于同步盘或网络盘，默认保留。' }
   const relative = path.relative(record.location, item.path)
   if (!inside(item.path, record.location) || !relative || relative.startsWith('..')) return { selectable: false, reason: '无法确认文件归属。' }
   if (exclusions.some(rule => inside(item.path, rule.path))) return { selectable: false, reason: '已加入忽略清单。' }
+  if (before && !String(before.stamp?.[3]).startsWith('ns:') && String(item.stamp?.[3]).startsWith('ns:')) return { selectable: false, reason: '旧记录信息不足，无法确认文件是否改过，本次保留。' }
   if (!before || !sameStamp(before.stamp, item.stamp)) return { selectable: false, reason: '卸载前未记录，或文件已经变化。' }
   if (item.links > 1) return { selectable: false, reason: '文件存在多个硬链接，可能被其他程序共用。' }
   if (DATA_PARTS.test(relative)) return { selectable: false, reason: '可能包含配置、账号、存档、插件或个人数据。' }
+  if (DATA_NAMES.test(path.basename(item.path))) return { selectable: false, reason: '可能保存个人设置、账号、聊天记录、存档或备份，默认保留。' }
   const extension = path.extname(item.path).toLowerCase()
   if (TEMP_TYPES.has(extension)) return { selectable: true, reason: '原安装目录中未变化的日志或临时文件。' }
   if (PROGRAM_TYPES.has(extension)) return { selectable: true, reason: '原安装目录中未变化的程序文件；仍需确认不再使用。' }
@@ -104,4 +143,4 @@ function registryFingerprint(snapshot) {
     values: [...snapshot.values].sort((a, b) => a.name.localeCompare(b.name)), subKeys: [...(snapshot.subKeys || [])].sort() })).digest('hex')
 }
 
-module.exports = { normalize, inside, rootProblem, statStamp, sameStamp, noLinks, scanTree, classifyFile, validRegistrySnapshot, referenceTarget, registryFingerprint, RUN_KEYS, APP_PATHS }
+module.exports = { normalize, inside, rootProblem, statStamp, rootStamp, sameStamp, noLinks, scanTree, classifyFile, validRegistrySnapshot, referenceTarget, registryFingerprint, RUN_KEYS, APP_PATHS }

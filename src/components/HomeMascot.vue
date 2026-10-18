@@ -4,6 +4,7 @@ import mascotImage from '../assets/trashvoid-mascot-pearl.jpg'
 import frogImage from '../assets/trashvoid-mascot-frog.png'
 import frogClosedImage from '../assets/trashvoid-mascot-frog-closed.png'
 import bagImage from '../assets/trashvoid-bag-state.jpg'
+import MascotDebrisIcon from './MascotDebrisIcon.vue'
 
 const props = defineProps({ size: { type: Number, default: 220 }, state: { type: String, default: 'idle' }, swallowCount: { type: Number, default: 0 }, variant: { type: String, default: 'pearl' } })
 const labels = { idle: '等待开始', scanning: '正在扫描文件', ready: '扫描完成，等待清理', cleaning: '正在清理垃圾', success: '清理完成', protected: '文件已保留' }
@@ -18,6 +19,21 @@ const pending = ref(0)
 const reduced = ref(false)
 let timer, blinkTimer, blinkOpenTimer, media, batchId = 0, mounted = false
 const MEAL_MS = 1250
+// A fixed CSS-only pool, independent of file counts and the actual cleanup queue.
+const scanDebris = [
+  { id: 'left-paper', type: 0, lane: 6, duration: 3.8, delay: -.4, drift: .018, spin: 150 },
+  { id: 'left-crumple', type: 3, lane: 15, duration: 4.2, delay: -2.3, drift: -.022, spin: -180 },
+  { id: 'right-cup', type: 4, lane: 84, duration: 3.5, delay: -1.1, drift: .014, spin: 115 },
+  { id: 'right-sheets', type: 5, lane: 93, duration: 4.5, delay: -3.2, drift: -.015, spin: -145 },
+  { id: 'left-cup', type: 4, lane: 10, duration: 4.4, delay: -3.6, drift: -.018, spin: -125 },
+  { id: 'right-crumple', type: 3, lane: 89, duration: 3.9, delay: -2.4, drift: .016, spin: 200 },
+  { id: 'left-sheets', type: 5, lane: 19, duration: 3.6, delay: -1.7, drift: -.016, spin: 130 },
+  { id: 'right-paper', type: 0, lane: 80, duration: 4.1, delay: -.6, drift: .018, spin: -165 }
+]
+function scanPieceStyle(piece) {
+  return { '--lane': `${piece.lane}%`, '--fall-time': `${piece.duration}s`, '--fall-delay': `${piece.delay}s`,
+    '--fall-drift': `${piece.drift * props.size}px`, '--fall-spin': `${piece.spin}deg` }
+}
 
 function clearMeals() {
   clearTimeout(timer); timer = null; meal.value = null; pending.value = 0
@@ -112,10 +128,15 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); clearBlink(); media?.remo
 
 <template>
   <div class="trashvoid-mascot home-mascot" :class="[`is-${state}`, { 'is-feeding': !!meal, 'is-frog': isFrog }]"
-    :style="{ width: size + 'px', height: size + 'px', '--piece-size': size * 0.125 + 'px' }" role="img" :aria-label="label">
+    :style="{ width: size + 'px', height: size + 'px', '--piece-size': size * 0.125 + 'px', '--scan-piece-size': size * 0.095 + 'px', '--fall-distance': size * 0.96 + 'px' }" role="img" :aria-label="label">
     <div class="mascot-ground" aria-hidden="true"></div>
     <div class="character-float">
       <div class="character-pose">
+        <div v-if="state === 'scanning' && !reduced" class="scan-debris" aria-hidden="true">
+          <div v-for="piece in scanDebris" :key="piece.id" class="scan-debris-flight" :style="scanPieceStyle(piece)">
+            <MascotDebrisIcon class="scan-trash-icon" :type="piece.type" />
+          </div>
+        </div>
         <img class="mascot-image" :src="visibleCharacterImage" alt="" draggable="false" />
         <svg v-if="!isFrog" class="eye-lids" viewBox="0 0 100 100" aria-hidden="true">
           <g transform="rotate(17 43 33)"><ellipse cx="43" cy="33" rx="4.7" ry="8.2" fill="#e8f5fc" /><path d="M39.6 33 Q43 35 46.5 33" fill="none" stroke="#062640" stroke-width="1.15" stroke-linecap="round" /></g>
@@ -131,14 +152,7 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); clearBlink(); media?.remo
         <img v-if="!isFrog && (state === 'cleaning' || meal)" class="portal-detail" :src="mascotImage" alt="" draggable="false" aria-hidden="true" />
         <div v-if="meal" :key="meal.id" class="meal" aria-hidden="true">
           <div v-for="piece in meal.pieces" :key="piece.id" class="debris-flight" :style="pieceStyle(piece)">
-            <svg class="debris-icon" viewBox="0 0 40 40">
-              <g v-if="piece.type === 0" stroke="#3b81b2" stroke-width="2" stroke-linejoin="round"><path d="M9 4h16l7 7v25H9Z" fill="#f4fbff"/><path d="M25 4v8h7M14 18h12M14 24h12M14 30h7" fill="none"/></g>
-              <g v-else-if="piece.type === 1" stroke="#419bb4" stroke-width="2" stroke-linejoin="round"><path d="M5 10h12l4 5h14v19H5Z" fill="#bceef4"/><path d="M5 15h30"/><path d="M12 22h14M12 27h9" stroke="#fff"/></g>
-              <g v-else-if="piece.type === 2" stroke="#5a85be" stroke-width="2"><rect x="7" y="6" width="26" height="28" rx="5" fill="#a9d7fa"/><path d="M13 13h14M13 20h9M13 27h14" stroke="#f8fdff"/></g>
-              <g v-else-if="piece.type === 3" stroke="#b18e57" stroke-width="1.6" stroke-linejoin="round"><path d="m11 4 17 4 7 16-10 12-19-8-2-13Z" fill="#fff0d2"/><path d="m11 4 5 16-10 8m10-8 19 4m-19-4 9 16m-9-16 12-12" fill="none"/></g>
-              <g v-else-if="piece.type === 4" stroke="#5b9ba9" stroke-width="2"><ellipse cx="20" cy="9" rx="12" ry="4" fill="#d9f6fa"/><path d="m8 9 4 25q8 4 16 0l4-25" fill="#eefcff"/><ellipse cx="20" cy="9" rx="12" ry="4" fill="#afd9e4"/><path d="M16 17h8v10h-8Z" fill="#65d8c7" stroke="none"/></g>
-              <g v-else stroke="#8584b9" stroke-width="2" stroke-linejoin="round"><path d="M7 8h24v26H7Z" fill="#e6e1ff"/><path d="M11 4h22v26" fill="none"/><path d="M12 15h14M12 21h14M12 27h8" stroke="#aca0d8"/></g>
-            </svg>
+            <MascotDebrisIcon class="debris-icon" :type="piece.type" />
           </div>
           <div class="portal-ripple"></div>
         </div>
@@ -191,6 +205,9 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); clearBlink(); media?.remo
 .meal{position:absolute;inset:0;z-index:5;overflow:hidden}
 .debris-flight{position:absolute;left:50.4%;top:59.5%;width:0;height:0;transform-origin:0 0;animation:debris-in 1.08s cubic-bezier(.42,0,.88,.56) var(--delay) both}
 .debris-icon{position:absolute;left:calc(var(--piece-size) / -2);top:calc(var(--piece-size) / -2);width:var(--piece-size);height:var(--piece-size);filter:drop-shadow(0 2px 2px #3c7ea433)}
+.scan-debris{position:absolute;inset:0;z-index:5;overflow:hidden;pointer-events:none}
+.scan-debris-flight{position:absolute;left:calc(var(--lane) - var(--scan-piece-size) / 2);top:0;width:var(--scan-piece-size);height:var(--scan-piece-size);opacity:0;will-change:transform,opacity;animation:scan-trash-fall var(--fall-time) linear var(--fall-delay) infinite}
+.scan-trash-icon{display:block;width:100%;height:100%;filter:drop-shadow(0 1px 1px #6588a22b)}
 .portal-ripple{position:absolute;left:50.4%;top:59.5%;width:18%;height:15%;border:2px solid #a3f6ff;border-radius:50%;box-shadow:0 0 9px #16d6ee;z-index:3;animation:gulp-ripple 1.25s ease-out both}
 .completion-mark{position:absolute;right:13%;top:24%;width:16%;height:16%;z-index:11;animation:complete-pop 1.15s ease-out both}
 .completion-mark svg{width:100%;height:100%}
@@ -212,11 +229,12 @@ onBeforeUnmount(() => { mounted = false; clearMeals(); clearBlink(); media?.remo
 @keyframes mouth-breathe{0%,100%{transform:rotate(-18deg) scale(.96)}50%{transform:rotate(-24deg) scale(1.08)}}
 @keyframes mouth-gulp{0%{transform:rotate(-18deg) scale(1)}24%{transform:rotate(-24deg) scale(.84)}66%{transform:rotate(-5deg) scale(1.17)}83%{transform:rotate(-18deg) scale(.87)}100%{transform:rotate(-18deg) scale(1)}}
 @keyframes debris-in{0%{opacity:0;transform:translate(var(--sx),var(--sy)) rotate(var(--angle)) scale(.75)}10%{opacity:1;transform:translate(var(--sx),var(--sy)) rotate(var(--angle)) scale(1)}26%{opacity:1;transform:translate(var(--jx),var(--jy)) rotate(-12deg) scale(1.08)}48%{opacity:1;transform:translate(var(--mx),var(--my)) rotate(50deg) scale(.97)}72%{opacity:1;transform:translate(var(--nx),var(--ny)) rotate(165deg) scale(.8,1.04)}91%{opacity:1;transform:translate(0,0) rotate(265deg) scale(.13,.28)}100%{opacity:0;transform:translate(0,0) rotate(300deg) scale(0)}}
+@keyframes scan-trash-fall{0%{opacity:0;transform:translate3d(0,calc(var(--scan-piece-size) * -1),0) rotate(-15deg) scale(.88)}10%{opacity:.78}45%{opacity:.9;transform:translate3d(var(--fall-drift),calc(var(--fall-distance) * .42),0) rotate(calc(var(--fall-spin) * .45)) scale(1)}82%{opacity:.78}100%{opacity:0;transform:translate3d(0,var(--fall-distance),0) rotate(var(--fall-spin)) scale(.9)}}
 @keyframes gulp-ripple{0%,67%{opacity:0;transform:translate(-50%,-50%) rotate(-18deg) scale(.4)}76%{opacity:.95}100%{opacity:0;transform:translate(-50%,-50%) rotate(-18deg) scale(2.25)}}
 @keyframes tongue-lick{0%{opacity:0;stroke-dashoffset:34;transform:translate(-2px,1px) scale(.92)}24%{opacity:.25}58%{opacity:.95;stroke-dashoffset:0;transform:translate(1px,-1px) scale(1.03)}82%{opacity:.45}100%{opacity:0;stroke-dashoffset:-30;transform:translate(-1px,1px) scale(.96)}}
 @keyframes frog-lick-body{0%,100%{transform:translateY(0) rotate(0deg) scale(1)}24%{transform:translateY(2px) rotate(-1deg) scale(1.015,.99)}55%{transform:translateY(-2px) rotate(1deg) scale(.99,1.015)}78%{transform:translateY(1px) rotate(0deg) scale(1.01,.995)}}
 @keyframes frog-scan-look{0%,100%{transform:translate(0,0) rotate(0)}24%,36%{transform:translate(-3px,-2px) rotate(-1deg)}64%,76%{transform:translate(3px,-1px) rotate(1deg)}}
 @keyframes happy-bounce{0%{transform:scale(1)}25%{transform:translateY(-9px) scale(.98,1.04)}52%{transform:translateY(2px) scale(1.04,.97)}78%{transform:translateY(-3px)}100%{transform:scale(1)}}
 @keyframes complete-pop{0%{opacity:0;transform:scale(.3) rotate(-15deg)}25%,65%{opacity:1;transform:scale(1) rotate(0)}100%{opacity:0;transform:translateY(-9px) scale(.85)}}
-@media(prefers-reduced-motion:reduce){.home-mascot *{animation:none!important;transition:none!important}.eye-lids,.meal,.suction-lines,.frog-lick{display:none}.completion-mark{opacity:1}}
+@media(prefers-reduced-motion:reduce){.home-mascot *{animation:none!important;transition:none!important}.eye-lids,.meal,.suction-lines,.frog-lick,.scan-debris{display:none}.completion-mark{opacity:1}}
 </style>

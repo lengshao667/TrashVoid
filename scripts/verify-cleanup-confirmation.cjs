@@ -3,11 +3,12 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { createServer } = require('vite')
+const { fileAction } = require('./fixtures/file-menu.cjs')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 
 async function run() {
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-cleanup-confirmation-'))
-  const server = await createServer({ server: { host: '127.0.0.1', port: 0 }, plugins: [{
+  const server = await createServer({ cacheDir: path.join(output, 'vite-cache'), server: { host: '127.0.0.1', port: 0, watch: null }, plugins: [{
     name: 'cleanup-confirmation-fixture', configureServer(server) {
       server.middlewares.use('/__cleanup-confirmation', async (req, res) => {
         const html = '<html><head><meta charset="utf-8"></head><body><div id="fixture"></div><script type="module">import {createApp,h,ref} from "vue";import ElementPlus from "element-plus";import "element-plus/dist/index.css";import "/src/styles.css";import CleanupView from "/src/views/CleanupView.vue";createApp({setup(){const token=ref("cleanup-fixture"),ruleError=ref(null);window.cleanupFixture.replaceToken=value=>token.value=value;window.cleanupFixture.failRules=()=>ruleError.value="fixture-rule-error";return()=>h(CleanupView,{groups:window.cleanupFixture.groups,scanToken:token.value,ruleError:ruleError.value,scanTruncations:[{id:"r",ruleLabel:"浏览器缓存",reason:"file-limit",collected:2,ruleRoot:"C:\\\\Cache"}],onDone:value=>window.cleanupFixture.done.push(value)});}}).use(ElementPlus).mount("#fixture");</script></body></html>'
@@ -46,7 +47,8 @@ async function run() {
       }
     })
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/__cleanup-confirmation')
-    await page.locator('.cleanup-summary').getByText('本次 2 个文件，共 30 B', { exact: true }).waitFor()
+    await page.locator('.cleanup-bar').getByText('将处理 2 个文件 · 30 B', { exact: true }).waitFor()
+    assert.equal(await page.locator('.cleanup-summary strong').count(),0,'total selection appears only beside confirmation')
     assert.equal(await page.locator('.cleanup-plan-bucket').count(), 1)
     assert.equal(await page.locator('.risk-filter,.zone-list,.batch-tools,.quick-confirm').count(), 0)
     assert.equal(await page.getByText('do-not-delete.sys', { exact: true }).count(), 0)
@@ -60,8 +62,8 @@ async function run() {
     }
     await page.screenshot({ path: path.join(output, 'cleanup-confirmation-390.png'), fullPage: false })
     await page.setViewportSize({ width: 1180, height: 850 })
-    await page.locator('.cleanup-item').filter({ has: page.getByText('a.tmp', { exact: true }) }).getByRole('button', { name: '本次保留', exact: true }).click()
-    assert.match(await page.locator('.cleanup-summary').innerText(), /本次 1 个文件，共 20 B/)
+    await fileAction(page, page.locator('.cleanup-item').filter({ has: page.getByText('a.tmp', { exact: true }) }), '本次保留')
+    assert.match(await page.locator('.cleanup-bar').innerText(), /将处理 1 个文件 · 20 B/)
     await page.getByRole('button', { name: '调整项目', exact: true }).click()
     const selection = page.getByRole('dialog', { name: '调整本次清理', exact: true })
     assert.equal(await selection.getByText('do-not-delete.sys', { exact: true }).count(), 0)
@@ -90,7 +92,7 @@ async function run() {
     await page.setViewportSize({ width: 1180, height: 850 })
     await cautionGroup.getByText('选择本组', { exact: true }).click()
     await selection.getByRole('button', { name: '完成调整', exact: true }).click()
-    assert.match(await page.locator('.cleanup-summary').innerText(), /本次 3 个文件，共 70 B/)
+    assert.match(await page.locator('.cleanup-bar').innerText(), /将处理 3 个文件 · 70 B/)
     await page.getByRole('button', { name: '确认清理', exact: true }).click()
     const warning = page.getByRole('dialog', { name: '确认清理需确认项目', exact: true })
     await warning.getByRole('button', { name: '返回检查', exact: true }).click()
@@ -99,13 +101,13 @@ async function run() {
     await warning.waitFor()
     await page.evaluate(() => window.cleanupFixture.replaceToken('changed-token'))
     await warning.getByRole('button', { name: '确认放入回收站', exact: true }).click()
-    await page.getByText('清单在确认期间发生变化，请重新核对后再清理。', { exact: true }).waitFor()
+    await page.getByText('确认期间清单发生变化，请重新查看后再清理。', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => window.cleanupFixture.calls.length), 0)
     await page.evaluate(() => window.cleanupFixture.replaceToken('cleanup-fixture'))
     await page.getByRole('button', { name: '调整项目', exact: true }).click()
     await selection.getByRole('button', { name: '只选低风险', exact: true }).click()
     await selection.getByRole('button', { name: '完成调整', exact: true }).click()
-    assert.match(await page.locator('.cleanup-summary').innerText(), /本次 2 个文件/)
+    assert.match(await page.locator('.cleanup-bar').innerText(), /将处理 2 个文件/)
     await page.evaluate(() => { window.cleanupFixture.mode = 'expired' })
     await page.getByRole('button', { name: '确认清理', exact: true }).click()
     await page.getByText('这份扫描结果已经过期，请返回重新扫描后再清理。', { exact: true }).waitFor()
@@ -124,6 +126,16 @@ async function run() {
     await page.evaluate(() => window.cleanupFixture.failRules())
     assert.equal(await page.locator('.cleanup-plan-bucket').count(), 0)
     assert.equal(await page.getByRole('button', { name: '确认清理', exact: true }).isDisabled(), true)
+    for(const height of [600,850,1080]) {
+      await page.setViewportSize({width:960,height}); await page.evaluate(()=>scrollTo(0,0))
+      const fit=await page.locator('.cleanup-page').evaluate(el=>({
+        pageHeight:document.documentElement.scrollHeight,footerBottom:el.querySelector('.cleanup-bar').getBoundingClientRect().bottom,
+        emptyHeight:el.querySelector('.workspace-empty').getBoundingClientRect().height,
+        headingSize:parseFloat(getComputedStyle(el.querySelector('h1')).fontSize)
+      }))
+      assert.ok(fit.emptyHeight>=180 && fit.pageHeight<=height+2 && fit.footerBottom<=height,`empty cleanup plan and footer fit viewport: ${JSON.stringify({height,fit})}`)
+      assert.equal(fit.headingSize,22)
+    }
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ checks: ['only selected files', 'safe defaults', 'keep and adjust', 'caution confirmation', 'changed-token guard', 'expired-token guard', 'exact submitted IDs', 'rule failure', 'responsive layout', 'long filenames and paths do not overlap'], output }))
   } finally { await browser.close(); await server.close() }

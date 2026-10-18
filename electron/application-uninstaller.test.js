@@ -131,6 +131,23 @@ test('a registered Steam uninstall URI is passed only to the platform launcher',
   await assert.rejects(planUninstall({ ...base, uninstallCommand: 'https://example.com/remove.exe' }, planOptions))
 })
 
+test('Uninstall remains busy until its completion protection has actually released', async () => {
+  let finishLaunch, finishRelease, releaseCalls = 0
+  const launch = new Promise(done => { finishLaunch = done })
+  const release = new Promise(done => { finishRelease = done })
+  const fixture = managerFixture(async (_plan, removeRecord) => { await launch; removeRecord(); return { exitCode: 0 } })
+  const preview = await fixture.manager.prepare(base, 1)
+  const job = await fixture.manager.execute(preview.token, 1, { onSettled: async () => { releaseCalls++; await release } })
+  assert.equal(job.state, 'running'); assert.equal(fixture.manager.isBusy(), true)
+  finishLaunch(); await tick()
+  assert.equal(releaseCalls, 1); assert.equal(fixture.manager.isBusy(), true)
+  let returned = false
+  const status = fixture.manager.status(job.id, 1).then(value => { returned = true; return value })
+  await tick(); assert.equal(returned, false)
+  finishRelease()
+  assert.equal((await status).state, 'removed'); assert.equal(fixture.manager.isBusy(), false)
+})
+
 test('process exit, cancellation and actual registration removal produce distinct results', async () => {
   for (const [exitCode, expected, remove] of [[0, 'unconfirmed', false], [1602, 'cancelled', false], [1, 'failed', false], [3010, 'unconfirmed', false], [0, 'removed', true]]) {
     const fixture = managerFixture(async (_plan, removeRecord) => { if (remove) removeRecord(); return { exitCode } })

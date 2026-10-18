@@ -3,6 +3,7 @@ import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import TrashVoidMascot from '../components/HomeMascot.vue'
 import FileInspector from '../components/FileInspector.vue'
+import ScanProgress from '../components/ScanProgress.vue'
 import { summarizeCleanup } from '../utils/space-summary.mjs'
 import { createCleanupAnimationCounter } from '../utils/cleanup-animation.mjs'
 
@@ -15,6 +16,7 @@ const props = defineProps({
   partial: { type: Boolean, default: false },
   ruleError: { type: String, default: null },
   scanToken: { type: String, default: null },
+  indexedCleanup: { type: Object, default: null },
   inspectionPath: { type: String, default: '' },
   quickCacheRequest: { type: Object, default: null }
 })
@@ -41,6 +43,9 @@ const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
 const cleanupOutcome = ref(null)
 const swallowedCount = ref(0)
 const mascotVariant = ref('pearl')
+const mascotStage = ref(null)
+const mascotSize = ref(270)
+let mascotResizeObserver
 const animationCounter = createCleanupAnimationCounter()
 let previewTimer = null
 let stopScanProgress = null
@@ -62,7 +67,7 @@ function statsFor(key) {
   const items = group?.items || []
   return {
     count: Number(group?.totalItems ?? items.length),
-    bytes: items.reduce((sum, item) => sum + (Number(item.bytes) || Number(item.sizeGb || 0) * 1024 ** 3), 0)
+    bytes: group?.totalBytes ?? items.reduce((sum, item) => sum + (Number(item.bytes) || Number(item.sizeGb || 0) * 1024 ** 3), 0)
   }
 }
 
@@ -75,7 +80,7 @@ const cleanupPercent = computed(() => {
   return Math.min(100, Math.round((cleanupProgress.value.completed / cleanupProgress.value.total) * 100))
 })
 const busy = computed(() => scanning.value || cleaning.value)
-watch(busy, value => emit('busy-change', value), { immediate: true })
+watch(() => cleaning.value || (!window.trashVoidAPI?.unifiedScan && scanning.value), value => emit('busy-change', value), { immediate: true })
 const activePercent = computed(() => cleaning.value ? cleanupPercent.value : progress.value)
 const cleanupHighlights = computed(() => summarizeCleanup(props.groups).filter(group => group.risk === 'safe').slice(0, 3))
 const mascotState = computed(() => {
@@ -89,7 +94,7 @@ const mascotState = computed(() => {
 
 const heroTitle = computed(() => {
   if (cleaning.value) return `正在清理 ${cleanupPercent.value}%`
-  if (scanning.value) return phase.value || phases[0]
+  if (scanning.value) return `${phase.value || phases[0]} ${Math.round(progress.value)}%`
   if (cleanupOutcome.value) {
     return cleanupOutcome.value.count > 0
       ? `已放入回收站 ${formatBytes(cleanupOutcome.value.bytes)}`
@@ -112,7 +117,7 @@ const heroDescription = computed(() => {
   if (cleanupOutcome.value) {
     if (cleanupOutcome.value.count > 0) {
       const skipped = cleanupOutcome.value.failed > 0 ? `，另有 ${cleanupOutcome.value.failed} 项已安全跳过` : ''
-      return `${cleanupOutcome.value.count} 个项目已处理${skipped}，需要时仍可从回收站恢复。`
+      return `${cleanupOutcome.value.count} 个项目已处理${skipped}。文件仍占用回收站空间，确认不再需要后可到侧栏“回收站”处理。`
     }
     return cleanupOutcome.value.failed > 0
       ? `${cleanupOutcome.value.failed} 项正在使用或未通过安全复核，原文件均已保留。`
@@ -127,11 +132,11 @@ const heroDescription = computed(() => {
 })
 
 const primaryLabel = computed(() => {
-  if (cleaning.value) return `正在清理 ${cleanupPercent.value}%`
-  if (scanning.value) return `扫描中 ${Math.round(progress.value)}%`
+  if (cleaning.value) return '正在清理…'
+  if (scanning.value) return '扫描中…'
   if (cleanupOutcome.value) return '再次扫描'
   if (!currentScanReady.value) return props.stale ? '重新扫描' : '开始扫描'
-  if (safeStats.value.count > 0) return `一键清理 ${formatBytes(safeStats.value.bytes)}`
+  if (safeStats.value.count > 0) return '一键清理'
   return '再次扫描'
 })
 
@@ -212,6 +217,7 @@ function primaryAction() {
 }
 
 async function startQuickCleanup() {
+  if (props.indexedCleanup) { emit('cleanup', 'details'); return }
   errorMessage.value = ''
   cleanupOutcome.value = null
   const items = safeItems.value
@@ -222,7 +228,7 @@ async function startQuickCleanup() {
     return
   }
   if (isElectronRuntime && (!window.trashVoidAPI?.cleanup || !props.scanToken)) {
-    errorMessage.value = '清理凭证已经失效，请重新扫描后再试。'
+    errorMessage.value = '上次扫描结果已失效，请重新扫描后再清理。'
     emit('scan-invalid')
     return
   }
@@ -286,7 +292,9 @@ async function startQuickCleanup() {
   }
 }
 
-function startScan() {
+function startScan({ reuseIndex = false } = {}) {
+  if (scanning.value) return
+  const scannedDrive = props.drive
   errorMessage.value = ''
   cleanupOutcome.value = null
   swallowedCount.value = animationCounter.reset()
@@ -306,9 +314,9 @@ function startScan() {
 
   if (window.trashVoidAPI?.scanDrive) {
     activeScanId.value = globalThis.crypto?.randomUUID?.() || `scan-${Date.now()}`
-    window.trashVoidAPI.scanDrive(props.drive, activeScanId.value)
+    window.trashVoidAPI.scanDrive(props.drive, activeScanId.value, !reuseIndex)
       .then((result) => {
-        if (cancelling.value) return
+        if (cancelling.value || scannedDrive !== props.drive) return
         progress.value = 100
         phase.value = phases[phases.length - 1]
         setTimeout(() => emit('scan-done', result), 260)
@@ -335,6 +343,7 @@ function startScan() {
   }, 70)
 }
 
+defineExpose({ startScan })
 function cancelScan() {
   if (previewTimer) clearInterval(previewTimer)
   previewTimer = null
@@ -347,6 +356,10 @@ function cancelScan() {
 }
 
 onMounted(() => {
+  mascotResizeObserver = new ResizeObserver(entries => {
+    mascotSize.value = Math.round(entries[0].contentRect.width)
+  })
+  mascotResizeObserver.observe(mascotStage.value)
   try {
     if (localStorage.getItem('trashvoid-mascot-v1') === 'frog') mascotVariant.value = 'frog'
   } catch {}
@@ -367,6 +380,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  mascotResizeObserver?.disconnect()
   if (previewTimer) clearInterval(previewTimer)
   stopScanProgress?.()
   stopCleanupProgress?.()
@@ -379,13 +393,13 @@ watch(() => props.drive, () => {
 </script>
 
 <template>
-  <main class="dashboard-page">
-    <header class="dashboard-heading"><div><h1>日常清理</h1><p>清理缓存，也可以先弄清不认识的文件。</p></div><span>{{ drive }} 本地磁盘</span></header>
+  <main class="dashboard-page workspace-page">
+    <header class="dashboard-heading workspace-heading"><h1>日常清理</h1></header>
     <section class="dashboard-content">
       <article class="clean-stage" :aria-busy="busy">
-        <div class="mascot-stage">
-          <TrashVoidMascot :size="160" :state="mascotState" :swallow-count="swallowedCount" :variant="mascotVariant" />
-          <div v-if="scanning" class="scan-ring" :style="{ '--scan-progress': `${progress * 3.6}deg` }"></div>
+        <div class="clean-overview">
+        <div ref="mascotStage" class="mascot-stage">
+          <TrashVoidMascot :size="mascotSize" :state="mascotState" :swallow-count="swallowedCount" :variant="mascotVariant" />
           <button class="mascot-swap" type="button" :disabled="busy" @click="toggleMascot">
             {{ mascotVariant === 'frog' ? '换回原小人' : '换成青蛙' }}
           </button>
@@ -396,10 +410,10 @@ watch(() => props.drive, () => {
           <p>{{ heroDescription }}</p>
         </div>
 
-        <div v-if="busy" class="compact-progress">
-          <span :style="{ width: `${activePercent}%` }"></span>
+        <ScanProgress v-if="busy" class="compact-progress" :percentage="activePercent" />
         </div>
 
+        <div class="clean-actions">
         <button data-guide="scan" class="primary-clean" type="button" :disabled="busy" @click="primaryAction">
           {{ primaryLabel }}
         </button>
@@ -426,7 +440,8 @@ watch(() => props.drive, () => {
         </div>
 
         <p v-if="errorMessage" class="hero-error">{{ errorMessage }}</p>
-        <p v-else-if="partial" class="hero-note">部分受保护目录未完整统计，本次只处理已核对的内容。</p>
+        <p v-else-if="partial" class="hero-note">部分受保护文件夹没能统计完成，这次只处理已确认的内容。</p>
+        </div>
       </article>
 
       <div class="home-workbench">
@@ -438,44 +453,70 @@ watch(() => props.drive, () => {
 
 <style scoped>
 .dashboard-page {
-  min-height: 100vh;
-  padding: 28px var(--page-gutter);
-  color: var(--text);
   background: var(--bg);
   container-type: inline-size;
 }
-.dashboard-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}.dashboard-heading h1{margin:0;font-size:22px;font-weight:650;line-height:1.5}.dashboard-heading p{margin:4px 0 0;color:var(--muted);font-size:12px}.dashboard-heading>span{padding:5px 10px;border:1px solid var(--line);border-radius:4px;font-size:11px;color:var(--muted);white-space:nowrap}
 
 .dashboard-content {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  flex: 1;
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 28px;
-  align-items: start;
-  margin: 0 auto 18px;
+  align-items: stretch;
+  margin: 0 auto;
+}
+
+.dashboard-content::before {
+  content: '';
+  position: absolute;
+  top: 16px;
+  bottom: 16px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+  pointer-events: none;
 }
 
 .clean-stage {
   position: relative;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  overflow: hidden;
-  padding: 10px 0 20px;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 28px;
   border: 0;
-  border-radius: 0;
   background: transparent;
   box-shadow: none;
-  text-align: left;
+  text-align: center;
+}
+
+.clean-overview {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.clean-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding-top: 20px;
 }
 
 .mascot-stage {
   position: relative;
   display: grid;
   place-items: center;
-  width: 176px;
+  width: clamp(200px, 30dvh, 300px);
   max-width: 100%;
-  height: 184px;
+  padding-bottom: 28px;
   margin-top: 0;
 }
 
@@ -503,23 +544,14 @@ watch(() => props.drive, () => {
   opacity: 0.55;
 }
 
-.scan-ring {
-  position: absolute;
-  inset: 25px 30px;
-  border-radius: 50%;
-  background: conic-gradient(var(--accent) var(--scan-progress), var(--panel-2) 0);
-  mask: radial-gradient(circle, transparent 69%, #000 70%);
-  opacity: 0.9;
-}
-
 .clean-copy {
   display: flex;
   width: 100%;
-  margin-top: 12px;
+  margin-top: 16px;
   min-width: 0;
   flex: 0 0 auto;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
 }
 
 .clean-copy h2 {
@@ -527,28 +559,25 @@ watch(() => props.drive, () => {
   margin: 0 0 8px;
   overflow: hidden;
   color: var(--text);
-  font-size: 20px;
+  font-size: 22px;
   line-height: 1.5;
   letter-spacing: 0;
   overflow-wrap: anywhere;
 }
 
 .clean-copy p {
-  display: -webkit-box;
   max-width: 520px;
   margin: 0;
-  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.65;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .compact-progress {
   width: min(390px, 86%);
   height: 5px;
   margin-top: 15px;
+  margin-bottom: 0;
   overflow: hidden;
   border-radius: 999px;
   background: #e7eef6;
@@ -564,8 +593,8 @@ watch(() => props.drive, () => {
 
 .primary-clean {
   min-width: 180px;
-  min-height: 36px;
-  margin-top: 16px;
+  min-height: 42px;
+  margin-top: 0;
   padding: 0 28px;
   border: 0;
   border-radius: 5px;
@@ -624,8 +653,12 @@ watch(() => props.drive, () => {
 .hero-note { color: #a97620; }
 
 .home-workbench{display:flex;min-width:0}
-.home-workbench :deep(.file-inspector){flex:1;display:flex;flex-direction:column;justify-content:flex-start}
-.cleanup-preview{width:100%;text-align:left;margin-top:18px}.preview-title{font-size:12px;font-weight:600;color:var(--muted)}.cleanup-preview>div{padding:11px 0;border-top:1px solid var(--line)}.cleanup-preview strong{display:flex;justify-content:space-between;gap:10px;font-size:12px}.cleanup-preview span{white-space:nowrap;color:var(--text)}.cleanup-preview p:not(.preview-title){font-size:11px;line-height:1.6;margin:5px 0;color:var(--muted)}
+.home-workbench :deep(.file-inspector){flex:1;display:flex;flex-direction:column;padding:28px;border:0;border-radius:0;background:transparent}
+.home-workbench :deep(.inspector-entry){margin-top:clamp(48px,calc(24dvh - 90px),180px);transition:margin-top .18s ease}
+.home-workbench :deep(.is-active .inspector-entry){margin-top:0}
+.home-workbench :deep(.inspector-heading h2){font-size:22px;line-height:1.5}
+.home-workbench :deep(.inspector-hint){margin:18px 0 0;padding:0;border:0}
+.cleanup-preview{width:100%;text-align:left;margin-top:18px}.preview-title{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--muted)}.cleanup-preview>div{padding:11px 0;border-top:1px solid var(--line)}.cleanup-preview strong{display:flex;justify-content:space-between;gap:10px;font-size:12px}.cleanup-preview span{white-space:nowrap;color:var(--text)}.cleanup-preview p:not(.preview-title){font-size:11px;line-height:1.6;margin:5px 0;color:var(--muted)}
 
 button:focus-visible,
 select:focus-visible {
@@ -639,7 +672,7 @@ select:focus-visible {
   }
 
   .clean-stage {
-    padding-inline: 0;
+    padding-inline: 18px;
   }
 
   .primary-clean { width: min(180px, 100%); min-width: 0; }
@@ -647,11 +680,21 @@ select:focus-visible {
 
 }
 
-@container (max-width:560px){.dashboard-content{grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:12px}.clean-copy h2{font-size:18px}.mascot-stage{width:160px}.home-workbench :deep(.file-inspector){padding:14px}.dashboard-heading>span{padding:4px 6px}.primary-clean{padding-inline:10px}}
+@container (max-width:560px){.dashboard-content{gap:12px}.clean-stage{padding-inline:14px}.clean-copy h2{font-size:18px}.home-workbench :deep(.file-inspector){padding:14px}.primary-clean{padding-inline:10px}}
+
+@media (max-height: 800px) {
+  .clean-stage { padding-inline: 16px; }
+  .clean-copy { margin-top: 8px; }
+  .clean-actions { padding-top: 14px; }
+  .quiet-action { margin-top: 4px; }
+  .cleanup-preview { margin-top: 6px; }
+  .cleanup-preview > div { padding-block: 4px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .compact-progress span {
     transition: none;
   }
+  .home-workbench :deep(.inspector-entry) { transition: none; }
 }
 </style>

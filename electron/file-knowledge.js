@@ -78,7 +78,7 @@ const formats = [
   ['design-project', '开发项目或交互式笔记本', 'sln csproj vcxproj fsproj ipynb uproject godot'],
   ['software-config', '设置或结构化数据文件', 'ini cfg conf toml yaml yml json xml plist reg'],
   ['database', '数据库文件', 'db sqlite sqlite3 mdb accdb db3 duckdb mdf ldf'],
-  ['virtual-disk', '虚拟机或子系统磁盘', 'vmdk vdi qcow qcow2 vhd vhdx avhdx hdd'],
+  ['virtual-disk', '虚拟机的硬盘文件，以一个文件保存虚拟机的系统或数据', 'vmdk vdi qcow qcow2 vhd vhdx avhdx hdd'],
   ['virtual-disk', '虚拟机配置或快照', 'vmx vbox vbox-prev vmsn vmss nvram ova ovf'],
   ['ai-model', 'AI 模型权重或检查点', 'gguf ggml safetensors onnx pt pth ckpt tflite'],
   ['security-data', '密钥、证书或密码库', 'pem key pfx p12 jks keystore kdbx asc gpg'],

@@ -1,0 +1,223 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const { DatabaseSync } = require('node:sqlite')
+
+const MB = 1024 ** 2
+const DAY = 86400000
+const normalized = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
+const inside = (target, root) => normalized(target) === normalized(root) || normalized(target).startsWith(normalized(root) + path.sep)
+function coverageChecker(prefixes) {
+  const blocked = new Set(prefixes.map(normalized))
+  return target => {
+    let cursor = normalized(target)
+    while (cursor) {
+      if (blocked.has(cursor)) return true
+      const parent = path.dirname(cursor)
+      if (parent === cursor) break
+      cursor = parent
+    }
+    return false
+  }
+}
+
+function openMonitorDatabase(filename, { readOnly = false } = {}) {
+  const existed = fs.existsSync(filename)
+  if (!existed && readOnly) return null
+  for (const target of [filename, filename + '-wal', filename + '-shm']) {
+    if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) throw Error('磁盘记录路径包含链接，已停止读取。')
+  }
+  const db = new DatabaseSync(filename, { readOnly, timeout: 3000 })
+  try {
+    if (!existed) {
+      db.exec(`PRAGMA journal_mode=WAL;
+        CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        CREATE TABLE folders(id INTEGER PRIMARY KEY,path TEXT NOT NULL UNIQUE);
+        CREATE TABLE files(key TEXT PRIMARY KEY,folder INTEGER NOT NULL,name TEXT NOT NULL,bytes INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE INDEX file_path ON files(folder,name);
+        CREATE TABLE checks(id INTEGER PRIMARY KEY,from_at INTEGER,at INTEGER NOT NULL,used_before INTEGER,used_after INTEGER,unreadable INTEGER NOT NULL);
+        CREATE TABLE events(id INTEGER PRIMARY KEY,check_id INTEGER NOT NULL,at INTEGER NOT NULL,group_path TEXT NOT NULL,is_file INTEGER NOT NULL,path TEXT NOT NULL,before_bytes INTEGER NOT NULL,after_bytes INTEGER NOT NULL,added INTEGER NOT NULL,removed INTEGER NOT NULL,present_after INTEGER NOT NULL,file_key TEXT);
+        CREATE INDEX event_time ON events(at);
+        CREATE INDEX event_check ON events(check_id);
+        PRAGMA user_version=2;`)
+    } else if (db.prepare('PRAGMA user_version').get().user_version !== 2) throw Error('磁盘记录版本无法识别，原记录已保留。')
+    // Additive and nullable so the previous version can still open these records.
+    // Never guess an old event's identity from a newer same-name file.
+    if (!readOnly && !hasEventIdentity(db)) db.exec('ALTER TABLE events ADD COLUMN file_key TEXT;')
+    if (!readOnly) db.exec('PRAGMA temp_store=FILE; PRAGMA cache_size=-8192;')
+    db.function('full_path', (folder, name) => path.join(folder, name))
+    return db
+  } catch (error) { db.close(); throw error }
+}
+function hasEventIdentity(db) { return db.prepare('PRAGMA table_info(events)').all().some(row => row.name === 'file_key') }
+
+function stateOf(db) {
+  const row = db?.prepare("SELECT value FROM meta WHERE key='state'").get()
+  if (!row) return null
+  const value = JSON.parse(row.value)
+  if (typeof value.root !== 'string' || !path.isAbsolute(value.root) || typeof value.rootIdentity !== 'string' ||
+      !Number.isFinite(value.at) || !Array.isArray(value.uncertain) || value.uncertain.length > 2000 ||
+      !value.uncertain.every(target => typeof target === 'string' && path.isAbsolute(target) && inside(target, value.root))) throw Error('磁盘记录损坏，原文件已保留。')
+  return value
+}
+
+function beginSnapshot(db) {
+  db.exec(`CREATE TEMP TABLE next_files(key TEXT PRIMARY KEY,folder INTEGER NOT NULL,name TEXT NOT NULL,bytes INTEGER NOT NULL) WITHOUT ROWID;
+    CREATE INDEX next_path ON next_files(folder,name);
+    BEGIN IMMEDIATE;`)
+  const folderIds = new Map()
+  const addFolder = db.prepare('INSERT OR IGNORE INTO folders(path) VALUES(?)')
+  const getFolder = db.prepare('SELECT id FROM folders WHERE path=?')
+  const insert = db.prepare('INSERT OR IGNORE INTO next_files VALUES(?,?,?,?)')
+  return (target, bytes, identity) => {
+    const folder = path.dirname(target)
+    let id = folderIds.get(folder)
+    if (id == null) { addFolder.run(folder); id = getFolder.get(folder).id; folderIds.set(folder, id) }
+    insert.run(identity, id, path.basename(target), bytes)
+  }
+}
+
+function finishSnapshot(db, { root, rootIdentity, at = Date.now(), usedBytes = null, uncertain = [], signal, isCancelled = () => false }) {
+  const previous = stateOf(db)
+  const baseline = !previous || previous.rootIdentity !== rootIdentity
+  const currentUnknown = coverageChecker(uncertain)
+  const unknown = coverageChecker([...uncertain, ...(previous?.uncertain || [])])
+  db.function('currently_unknown', target => currentUnknown(target) ? 1 : 0)
+  db.function('known_change', target => unknown(target) ? 0 : 1)
+  // An unreadable subtree is not an empty subtree. Preserve its previous observations.
+  if (!baseline && uncertain.length) db.exec(`INSERT OR IGNORE INTO next_files
+    SELECT old.* FROM files old JOIN folders f ON f.id=old.folder WHERE currently_unknown(full_path(f.path,old.name))=1;`)
+  if (baseline) db.exec('DELETE FROM events; DELETE FROM checks;')
+  const check = db.prepare('INSERT INTO checks(from_at,at,used_before,used_after,unreadable) VALUES(?,?,?,?,?)')
+    .run(baseline ? null : previous.at, at, baseline ? null : previous.usedBytes, usedBytes, uncertain.length)
+  if (!baseline) {
+    // Match stable identities first, then replacement files at the same path. Renaming
+    // a file cannot manufacture an equally large "download" and "deletion".
+    db.exec(`CREATE TEMP TABLE matches(old_key TEXT PRIMARY KEY,new_key TEXT NOT NULL UNIQUE);
+      INSERT INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.key=old.key;
+      INSERT INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.folder=old.folder AND n.name=old.name
+        WHERE NOT EXISTS(SELECT 1 FROM matches m WHERE m.old_key=old.key)
+          AND NOT EXISTS(SELECT 1 FROM matches m WHERE m.new_key=n.key);`)
+    const known = (uncertain.length || previous.uncertain?.length) ? ' AND known_change(full_path(f.path,n.name))=1' : ''
+    db.prepare(`INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
+      SELECT ?,?,CASE WHEN f.path=? THEN full_path(f.path,n.name) ELSE f.path END,f.path=?,full_path(f.path,n.name),
+        COALESCE(old.bytes,0),n.bytes,MAX(0,n.bytes-COALESCE(old.bytes,0)),MAX(0,COALESCE(old.bytes,0)-n.bytes),1,n.key
+      FROM next_files n JOIN folders f ON f.id=n.folder LEFT JOIN matches m ON m.new_key=n.key LEFT JOIN files old ON old.key=m.old_key
+      WHERE n.bytes!=COALESCE(old.bytes,0)${known}`)
+      .run(check.lastInsertRowid, at, root, root)
+    const deletedKnown = (uncertain.length || previous.uncertain?.length) ? ' AND known_change(full_path(f.path,old.name))=1' : ''
+    db.prepare(`INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
+      SELECT ?,?,CASE WHEN f.path=? THEN full_path(f.path,old.name) ELSE f.path END,f.path=?,full_path(f.path,old.name),old.bytes,0,0,old.bytes,0,old.key
+      FROM files old JOIN folders f ON f.id=old.folder LEFT JOIN matches m ON m.old_key=old.key WHERE m.old_key IS NULL AND old.bytes>0${deletedKnown}`)
+      .run(check.lastInsertRowid, at, root, root)
+  }
+  if (signal?.aborted || isCancelled()) throw Error('磁盘检查已停止，原记录未改变。')
+  db.exec('DELETE FROM files; INSERT INTO files SELECT * FROM next_files;')
+  db.prepare('DELETE FROM events WHERE at<?').run(at - 30 * DAY)
+  const limited = db.prepare('SELECT COUNT(*) count FROM events').get().count > 200000
+  db.prepare('DELETE FROM events WHERE id IN(SELECT id FROM events ORDER BY id DESC LIMIT -1 OFFSET 200000)').run()
+  db.prepare('DELETE FROM checks WHERE at<? AND id!=(SELECT MAX(id) FROM checks)').run(at - 30 * DAY)
+  db.prepare("INSERT OR REPLACE INTO meta VALUES('state',?)").run(JSON.stringify({ root, rootIdentity, at, usedBytes, uncertain,
+    limitedUntil: limited ? at + 30 * DAY : baseline ? 0 : previous.limitedUntil || 0 }))
+  if (signal?.aborted || isCancelled()) throw Error('磁盘检查已停止，原记录未改变。')
+  db.exec('COMMIT;')
+  return { baseline, at, unreadable: uncertain.length }
+}
+
+function rangeStart(period, now) {
+  return period === 1 ? new Date(new Date(now).setHours(0, 0, 0, 0)).getTime() : now - period * DAY
+}
+function selection(db, period, now) {
+  const latest = db.prepare('SELECT * FROM checks ORDER BY id DESC LIMIT 1').get()
+  if (!latest) return null
+  const since = rangeStart(period, now)
+  return { latest, where: period === 0 ? 'check_id=?' : 'events.at>=? AND events.at<=?', args: period === 0 ? [latest.id] : [since, now], since }
+}
+function queryOptions(input = {}) {
+  const period = Number(input.period ?? 0), minimumMb = Number(input.minimumMb ?? 100), offset = Number(input.offset ?? 0), dateCategory = input.dateCategory
+  if (![0, 1, 7, 30].includes(period) || !Number.isFinite(minimumMb) || minimumMb < 0 || minimumMb > 1048576 ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000 || (dateCategory != null && !['known', 'uncertain'].includes(dateCategory))) throw Error('磁盘查看条件无效。')
+  return { period, threshold: minimumMb * MB, offset, dateCategory }
+}
+function fileTotals(db, where, since) {
+  const state = stateOf(db), blocked = coverageChecker(state.uncertain), dates = new Map()
+  db.function('current_known', target => blocked(target) ? 0 : 1)
+  db.function('date_unknown', (from, to) => {
+    const key = `${from}:${to}`
+    if (!dates.has(key)) dates.set(key, from == null || !Number.isFinite(from) || from > to || (since != null && from < since) ||
+      new Date(from).setHours(0, 0, 0, 0) !== new Date(to).setHours(0, 0, 0, 0) ? 1 : 0)
+    return dates.get(key)
+  })
+  const separator = path.sep
+  return `WITH changes AS(SELECT events.path,group_path,is_file,events.file_key fileKey,MAX(current.bytes) currentBytes,
+    SUM(added) added,SUM(removed) removed,MIN(events.id) first_id,MAX(events.id) last_id,
+    MIN(CASE WHEN added>0 THEN events.id END) first_growth_id,MAX(CASE WHEN added>0 THEN events.id END) last_growth_id,
+    MIN(CASE WHEN added>0 THEN checks.from_at END) fromAt,MAX(CASE WHEN added>0 THEN events.at END) toAt,
+    CASE WHEN MAX(CASE WHEN added>0 THEN date_unknown(checks.from_at,events.at) ELSE 0 END)=1 THEN 'uncertain' ELSE 'known' END dateCategory
+    FROM events JOIN checks ON checks.id=events.check_id JOIN files current ON current.key=events.file_key
+    JOIN folders location ON location.id=current.folder
+    WHERE ${where} AND current.bytes>0 AND events.file_key NOT LIKE 'path:%' AND events.path=rtrim(location.path,'\\/')||'${separator}'||current.name
+    ${state.uncertain.length ? 'AND current_known(events.path)=1' : ''}
+    GROUP BY events.path,group_path,is_file,events.file_key)`
+}
+function monitorReport(db, input = {}, now = Date.now()) {
+  const { period, threshold, offset } = queryOptions(input)
+  const state = stateOf(db), choice = db && selection(db, period, now)
+  if (!choice) return { recorded: false, groups: [], totalGroups: 0, added: 0, removed: 0, period,
+    filterFromAt: period === 0 ? null : rangeStart(period, now), filterToAt: now }
+  const { latest, where, args } = choice
+  const first = period === 0 ? latest : db.prepare('SELECT * FROM checks WHERE at>=? AND at<=? ORDER BY id LIMIT 1').get(choice.since, now) || latest
+  const metadata = { recorded: true, at: state.at, fromAt: first.from_at ?? (period > 0 ? first.at : null), baseline: latest.from_at == null,
+    unreadable: latest.unreadable, limitedHistory: now < (state.limitedUntil || 0), period, minimumMb: threshold / MB, offset,
+    filterFromAt: period === 0 ? first.from_at ?? first.at : choice.since, filterToAt: period === 0 ? latest.at : now }
+  if (!hasEventIdentity(db)) return { ...metadata, groups: [], totalGroups: 0, added: 0, removed: 0, knownAdded: 0, uncertainAdded: 0, legacyUnverified: true, nextOffset: offset }
+  const aggregate = fileTotals(db, where, period === 0 ? null : choice.since)
+  const grouped = `${aggregate} SELECT c.group_path path,c.is_file,c.dateCategory,SUM(c.added) added,SUM(c.removed) removed,COUNT(*) count,1 present,
+    MIN(c.fromAt) fromAt,MAX(c.toAt) toAt,
+    SUM(CASE WHEN c.added<? THEN c.added ELSE 0 END) smallAdded,
+    SUM(CASE WHEN c.added<? THEN c.removed ELSE 0 END) smallRemoved,
+    SUM(CASE WHEN c.added<? THEN 1 ELSE 0 END) smallCount,
+    MIN(CASE WHEN c.added<? THEN c.fromAt END) smallFromAt,MAX(CASE WHEN c.added<? THEN c.toAt END) smallToAt
+    FROM changes c JOIN events last ON last.id=c.last_id WHERE c.added>0
+    GROUP BY c.group_path,c.is_file,c.dateCategory HAVING SUM(c.added)>=?`
+  const binds = [...args, threshold, threshold, threshold, threshold, threshold, threshold]
+  const page = db.prepare(`SELECT g.*,COUNT(*) OVER() total FROM(${grouped}) g ORDER BY added DESC,path LIMIT 50 OFFSET ?`).all(...binds, offset)
+  const totalGroups = page[0]?.total ?? (offset ? db.prepare(`SELECT COUNT(*) total FROM(${grouped})`).get(...binds).total : 0)
+  const groups = page.map(({ total, ...row }) => ({
+    ...row, kind: row.is_file ? 'file' : 'folder', name: path.basename(row.path) || row.path,
+    locationPath: row.present ? row.path : path.dirname(row.path)
+  }))
+  const totals = db.prepare(`${aggregate} SELECT COALESCE(SUM(added),0) added,
+    COALESCE(SUM(CASE WHEN dateCategory='known' THEN added ELSE 0 END),0) knownAdded,
+    COALESCE(SUM(CASE WHEN dateCategory='uncertain' THEN added ELSE 0 END),0) uncertainAdded FROM changes`).get(...args)
+  const diagnostic = db.prepare(`SELECT COALESCE(SUM(removed),0) removed,COALESCE(SUM(CASE WHEN (file_key IS NULL OR file_key LIKE 'path:%') AND added>0 THEN 1 ELSE 0 END),0) legacy FROM events WHERE ${where}`).get(...args)
+  const usedBefore = first.used_before ?? (period > 0 ? first.used_after : null)
+  return { ...metadata, ...totals, removed: diagnostic.removed, legacyUnverified: diagnostic.legacy > 0,
+    usedDelta: usedBefore == null || latest.used_after == null ? null : latest.used_after - usedBefore,
+    groups, totalGroups, nextOffset: offset + page.length }
+}
+function monitorDetails(db, input, now = Date.now()) {
+  const { period, threshold, offset, dateCategory } = queryOptions(input)
+  if (typeof input.groupPath !== 'string' || input.groupPath.length > 32768) throw Error('文件夹记录无效。')
+  const choice = db && selection(db, period, now)
+  if (!choice) return { items: [], total: 0 }
+  if (!hasEventIdentity(db)) return { at: stateOf(db).at, items: [], total: 0, nextOffset: offset, legacyUnverified: true }
+  const sql = `${fileTotals(db, choice.where, period === 0 ? null : choice.since)} SELECT c.path,c.fileKey,c.dateCategory,c.currentBytes,c.added,c.removed,first.before_bytes beforeBytes,growth.after_bytes afterBytes,1 present,c.fromAt,c.toAt
+    FROM changes c JOIN events first ON first.id=c.first_growth_id JOIN events growth ON growth.id=c.last_growth_id JOIN events last ON last.id=c.last_id
+    WHERE c.group_path=? AND c.added>0 AND c.added>=? ${dateCategory ? 'AND c.dateCategory=?' : ''}`
+  const args = [...choice.args, input.groupPath, threshold, ...(dateCategory ? [dateCategory] : [])]
+  const page = db.prepare(`SELECT d.*,COUNT(*) OVER() total FROM(${sql}) d ORDER BY added DESC,path LIMIT 30 OFFSET ?`).all(...args, offset)
+  const total = page[0]?.total ?? (offset ? db.prepare(`SELECT COUNT(*) total FROM(${sql})`).get(...args).total : 0)
+  return { at: stateOf(db).at, items: page.map(({ total, ...row }) => ({ ...row, name: path.basename(row.path) })), total, nextOffset: offset + page.length }
+}
+
+function monitorEvidence(db, input, groups, now = Date.now()) {
+  if (!groups.length || !hasEventIdentity(db)) return []
+  const { period } = queryOptions(input), choice = selection(db, period, now)
+  const pairs = groups.flatMap(group => [group.path, group.dateCategory])
+  const where = groups.map(() => '(c.group_path=? AND c.dateCategory=?)').join(' OR ')
+  return db.prepare(`${fileTotals(db, choice.where, period === 0 ? null : choice.since)}, ranked AS(
+    SELECT c.path,c.fileKey,c.group_path groupPath,c.dateCategory,ROW_NUMBER() OVER(PARTITION BY c.group_path,c.dateCategory ORDER BY c.added DESC,c.path) rank
+    FROM changes c WHERE c.added>0 AND (${where})) SELECT * FROM ranked WHERE rank<=8`).all(...choice.args, ...pairs)
+}
+
+module.exports = { MB, inside, openMonitorDatabase, beginSnapshot, finishSnapshot, stateOf, monitorReport, monitorDetails, monitorEvidence, queryOptions }
