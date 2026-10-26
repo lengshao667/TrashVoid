@@ -21,7 +21,7 @@ test('Worker keeps the tree off the main thread and pages results without losing
   assert.equal(result.rootCount, 65); assert.equal(result.roots.length, 30)
   assert.equal(result.largeCandidates.length, 50)
   assert.ok(result.largeCandidates.every(item => Number.isFinite(item.mtimeMs) && item.fileIdentity))
-  assert.ok(result.roots.every(row => row.children.length === 0 && row.summary))
+  assert.ok(result.roots.every(row => row.children.length === 0 && row.summary === undefined))
   const next = await session.getPage(root, 30, 1000)
   assert.equal(next.children.length, 35)
   assert.equal(new Set([...result.roots, ...next.children].map(row => row.path)).size, 65)

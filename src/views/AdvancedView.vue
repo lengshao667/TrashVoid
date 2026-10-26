@@ -2,13 +2,14 @@
 import { locatePath, confirmFileTrash, notifyTrashed } from '../utils/file-actions.mjs'
 import { FILE_TRASH_LABEL } from '../utils/file-action-copy.mjs'
 import { plainLanguage } from '../utils/plain-language.mjs'
-import { purposeText, handlingText, cleaningConclusion } from '../utils/core-explanation.mjs'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AiSettings from '../components/AiSettings.vue'
 import LocalExplainButton from '../components/LocalExplainButton.vue'
 import ApplicationManager from '../components/ApplicationManager.vue'
 import ScanProgress from '../components/ScanProgress.vue'
+import { scanRoot } from '../utils/scan-root.mjs'
+import { escapeCsv } from '../utils/report-export.mjs'
 import DiskSpaceChange from '../components/DiskSpaceChange.vue'
 import WaitingGameSettings from '../components/WaitingGameSettings.vue'
 import ScanRecordSettings from '../components/ScanRecordSettings.vue'
@@ -127,6 +128,7 @@ const duplicateAnalysis = ref({ scannedFiles: 0, partial: false })
 const largeFiles = ref([])
 const largeToken = ref(null)
 const largeAnalysis = ref({ scannedFiles: 0, partial: false })
+const analysisScope = ref(scanRoot(props.drive)), scannedScope = ref(''), stoppingAnalysis = ref(false)
 const apps = ref([])
 const appsEnriching = ref(false)
 const appWarnings = ref([])
@@ -151,10 +153,22 @@ const duplicateKeepPaths = ref({})
 let analysisRequestId = 0
 let pendingScanFeature = null
 let stopRecycleProgress = null
+const stopFileChanges = window.trashVoidAPI?.onFilesChanged?.(() => {
+  if (['large', 'duplicates'].includes(active.value)) {
+    largeFiles.value = []; duplicates.value = []; largeToken.value = null; duplicateToken.value = null
+    largeTotal.value = 0; duplicateTotal.value = 0; scannedScope.value = ''
+  }
+})
 watch(() => Boolean(deletingDuplicate.value || deletingLarge.value || emptyingRecycleBin.value), value => emit('busy-change', value), { immediate: true })
 function cancelPendingAnalysis() {
   if (pendingScanFeature) Promise.resolve(window.trashVoidAPI?.cancelAdvancedScan?.(pendingScanFeature)).catch(() => {})
   pendingScanFeature = null
+}
+async function stopAnalysis() {
+  if (!pendingScanFeature || stoppingAnalysis.value) return
+  stoppingAnalysis.value = true
+  try { await window.trashVoidAPI?.cancelAdvancedScan?.(pendingScanFeature) }
+  catch (error) { stoppingAnalysis.value = false; analysisError.value = error.message || '停止请求没有成功，请重试。' }
 }
 
 const scheduleEnabled = ref(false)
@@ -210,11 +224,6 @@ function escapeHtml(value) {
   }[character]))
 }
 
-function escapeCsv(value) {
-  const text = String(value ?? '')
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-}
-
 async function loadAnalysis(refreshApps = false) {
   if (pendingScanFeature && pendingScanFeature !== active.value) cancelPendingAnalysis()
   const requestId = ++analysisRequestId
@@ -238,10 +247,12 @@ async function loadAnalysis(refreshApps = false) {
     appWarnings.value = []
   }
   loading.value = true
+  stoppingAnalysis.value = false
   try {
     if (active.value === 'duplicates' && window.trashVoidAPI?.findDuplicates) {
-      const result = await window.trashVoidAPI.findDuplicates(props.drive, refreshApps === true)
+      const result = await window.trashVoidAPI.findDuplicates(props.drive, { root: analysisScope.value.trim(), refresh: refreshApps === true })
       if (requestId !== analysisRequestId) return
+      scannedScope.value = analysisScope.value.trim()
       duplicates.value = result.groups || result
       duplicatePaged.value = result.paged === true; duplicateTotal.value = result.total || duplicates.value.length
       duplicatePage.value = 1
@@ -256,8 +267,9 @@ async function loadAnalysis(refreshApps = false) {
         group.copies?.[0]?.path || group.files?.[0] || ''
       ]))
     } else if (active.value === 'large' && window.trashVoidAPI?.findLargeFiles) {
-      const result = await window.trashVoidAPI.findLargeFiles(props.drive, { refresh: refreshApps === true })
+      const result = await window.trashVoidAPI.findLargeFiles(props.drive, { root: analysisScope.value.trim(), refresh: refreshApps === true })
       if (requestId !== analysisRequestId) return
+      scannedScope.value = analysisScope.value.trim()
       largeFiles.value = result.items || result
       largePaged.value = result.paged === true; largeTotal.value = result.total || largeFiles.value.length
       largePage.value = 1
@@ -314,7 +326,7 @@ async function loadAnalysis(refreshApps = false) {
       ElMessage.error(analysisError.value)
     }
   } finally {
-    if (requestId === analysisRequestId) { loading.value = false; pendingScanFeature = null }
+    if (requestId === analysisRequestId) { loading.value = false; pendingScanFeature = null; stoppingAnalysis.value = false }
   }
 }
 
@@ -542,9 +554,20 @@ function applyScheduleStatus(schedule) {
   return schedule.enabled ? '定期清理计划已写入 Windows 任务计划程序。' : '已关闭定期清理计划。'
 }
 watch([active, () => props.drive], () => {
+  if (['duplicates', 'large'].includes(active.value)) {
+    analysisRequestId++
+    cancelPendingAnalysis(); loading.value = false; analysisError.value = ''; scannedScope.value = ''
+    duplicates.value = []; largeFiles.value = []; duplicateTotal.value = 0; largeTotal.value = 0
+    return
+  }
   loadAnalysis()
   if (active.value === 'schedule') loadScheduleHistory()
 }, { immediate: true })
+watch(() => props.drive, () => { analysisScope.value = scanRoot(props.drive); scannedScope.value = '' })
+watch(analysisScope, () => {
+  scannedScope.value = ''; largeToken.value = null; duplicateToken.value = null
+  duplicates.value = []; largeFiles.value = []; duplicateTotal.value = 0; largeTotal.value = 0
+})
 watch(recycleRetentionDays, () => {
   if (active.value === 'recycle') loadAnalysis()
 })
@@ -578,8 +601,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('trashvoid-applications-changed', applicationChanged)
   analysisRequestId += 1
   cancelPendingAnalysis()
+  window.trashVoidAPI?.cancelAdvancedScan?.('report')
   emit('busy-change', false)
   stopRecycleProgress?.()
+  stopFileChanges?.()
 })
 
 async function saveSchedule() {
@@ -606,9 +631,10 @@ async function saveSchedule() {
   } finally { scheduleSaving.value = false }
 }
 
+function stopReport() { window.trashVoidAPI?.cancelAdvancedScan?.('report') }
 async function exportReport(format) {
   reportLoading.value = true
-  reportMessage.value = '正在重新扫描大文件和重复文件，请稍候…'
+  reportMessage.value = '正在读取已完成的分析结果，不会重新扫描…'
   try {
     let report = {
       drive: props.drive,
@@ -619,10 +645,13 @@ async function exportReport(format) {
     if (window.trashVoidAPI?.getReportData) report = await window.trashVoidAPI.getReportData(props.drive)
     else if (isElectronRuntime) throw new Error('Desktop report API unavailable')
 
-    reportMessage.value = '扫描完成，正在生成报告文件…'
+    const scopeText = value => !value?.available ? '尚未检查' : `${(value.scopes || []).join('、')}；${value.scannedAt || '检查时间未记录'}；${value.partial ? '部分结果' : '范围内检查完成'}`
+    reportMessage.value = '正在生成报告文件…'
     const content = format === 'CSV'
       ? [
           '类型,名称,路径,大小GB,数量,解释',
+          ['检查状态', '大文件', '', '', '', scopeText(report.analysis?.largeFiles)].map(escapeCsv).join(','),
+          ['检查状态', '重复文件', '', '', '', scopeText(report.analysis?.duplicates)].map(escapeCsv).join(','),
           ...report.largeFiles.map((item) => [
             '大文件', item.name, item.path, item.sizeGb, 1, item.plainSummary || ''
           ].map(escapeCsv).join(',')),
@@ -630,7 +659,7 @@ async function exportReport(format) {
             '重复文件', item.name, (item.files || []).join(' | '), item.sizeGb, item.count, item.plainSummary || ''
           ].map(escapeCsv).join(','))
         ].join('\n')
-      : `<html><meta charset="utf-8"><title>TrashVoid 报告</title><body><h1>TrashVoid 报告</h1><p>盘符：${escapeHtml(report.drive)}</p><p>生成时间：${escapeHtml(report.generatedAt)}</p><h2>大文件</h2><pre>${escapeHtml(JSON.stringify(report.largeFiles, null, 2))}</pre><h2>重复文件</h2><pre>${escapeHtml(JSON.stringify(report.duplicates, null, 2))}</pre></body></html>`
+      : `<html><meta charset="utf-8"><title>TrashVoid 报告</title><body><h1>TrashVoid 报告</h1><p>盘符：${escapeHtml(report.drive)}</p><p>生成时间：${escapeHtml(report.generatedAt)}</p><p>仅导出已完成的分析，没有重新扫描。</p><h2>大文件</h2><p>${escapeHtml(scopeText(report.analysis?.largeFiles))}</p><pre>${escapeHtml(JSON.stringify(report.largeFiles, null, 2))}</pre><h2>重复文件</h2><p>${escapeHtml(scopeText(report.analysis?.duplicates))}</p><pre>${escapeHtml(JSON.stringify(report.duplicates, null, 2))}</pre></body></html>`
     const blob = new Blob([content], { type: format === 'CSV' ? 'text/csv;charset=utf-8' : 'text/html;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -639,8 +668,8 @@ async function exportReport(format) {
     a.click()
     URL.revokeObjectURL(url)
     reportMessage.value = '报告已生成并下载。'
-  } catch {
-    reportMessage.value = '报告生成失败，请稍后重试。'
+  } catch (error) {
+    reportMessage.value = String(error.message || '报告生成失败，请稍后重试。').replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
   } finally {
     reportLoading.value = false
   }
@@ -653,7 +682,8 @@ async function exportReport(format) {
       <header v-if="activeGroupKey !== 'apps'" class="advanced-heading workspace-heading">
         <h1>{{ pageTitle }}</h1>
         <span v-if="activeGroupKey === 'schedule'" class="app-version" aria-label="软件版本" title="更新后可用这个标记确认版本。">版本 {{ appVersion }} · 更新标记 {{ buildId }}</span>
-        <el-button v-if="active === 'duplicates' || active === 'large'" size="small" :disabled="!!deletingDuplicate || !!deletingLarge" :loading="loading" @click="loadAnalysis(true)">{{ active === 'duplicates' ? '重新查找' : '重新扫描' }}</el-button>
+        <el-button v-if="active === 'duplicates' || active === 'large'" size="small" :disabled="!!deletingDuplicate || !!deletingLarge" :loading="loading" @click="loadAnalysis(true)">{{ scannedScope ? '重新扫描此范围' : '开始扫描' }}</el-button>
+        <el-button v-if="loading && (active === 'duplicates' || active === 'large')" size="small" :disabled="stoppingAnalysis" @click="stopAnalysis">{{ stoppingAnalysis ? '正在停止…' : '停止扫描' }}</el-button>
       </header>
       <div v-if="showFeatureGrid" class="feature-grid">
         <button
@@ -683,19 +713,20 @@ async function exportReport(format) {
         />
 
         <template v-else-if="active === 'duplicates'">
-          <p v-if="!loading" class="panel-note">
-            已检查 {{ duplicateAnalysis.scannedFiles }} 个文件；{{ duplicateAnalysis.partial ? '只完成部分扫描，可能有文件未读到或已达到扫描上限。' : '扫描完成。' }}
+          <p v-if="!loading && scannedScope" class="panel-note">
+            已检查 {{ duplicateAnalysis.scannedFiles }} 个文件；{{ duplicateAnalysis.partial ? '所选范围内有未读到或已排除的位置，只显示已确认的内容。' : '所选范围扫描完成。' }}
             {{ duplicateAnalysis.sourceNote }}
             {{ duplicateAnalysis.resultLimited && !duplicateAnalysis.sourceNote ? '只显示可整理副本总大小最大的 50 组。' : '' }}
           </p>
           <ScanProgress v-if="loading" playable label="正在查找并核对重复文件…" />
+          <div v-else-if="!scannedScope" class="workspace-empty">选择范围后点击“开始扫描”，进入页面不会自动检查磁盘。</div>
           <div v-else-if="duplicates.length === 0" class="workspace-empty">当前检查范围内没有找到重复文件。</div>
           <template v-else>
             <div class="duplicate-list data-table readable-table">
               <div class="data-head"><span>文件名与作用</span><span>副本 / 每份大小</span><span>可整理大小</span><span>操作</span></div>
               <div v-for="d in visibleDuplicates" :key="d.id" class="duplicate-group">
                 <div class="duplicate-summary data-row">
-                  <div class="duplicate-name data-cell"><div class="advanced-item-main"><strong class="data-title">{{ d.name }}</strong><span class="data-subtitle" :title="plainLanguage(d.plainSummary)">{{ plainLanguage(d.plainSummary) }}</span></div></div>
+                  <div class="duplicate-name data-cell"><div class="advanced-item-main"><LocalExplainButton class="data-title" :path="d.files?.[0] || d.path" :label="d.name" as-title /></div></div>
                   <div class="data-cell"><span>{{ d.count }} 份副本</span><span class="data-subtitle">每份 {{ formatBytes(d.bytes) }}</span></div>
                   <strong class="data-size">{{ formatBytes(d.reclaimableBytes) }}</strong>
                   <div class="data-actions"><FileActionMenu :context="d.name"><el-button size="small" @click="toggleDuplicate(d)">{{ expandedDuplicateIds.includes(d.id) ? '收起副本' : '查看副本' }}</el-button><LocalExplainButton :path="d.files?.[0] || d.path" label="识别" /><el-button size="small" type="danger" :disabled="!!deletingDuplicate || !!duplicateDeleteReason(d)" :loading="deletingDuplicate === d.id" @click="removeDuplicateGroup(d)">删除其余副本</el-button><span v-if="duplicateDeleteReason(d)" class="data-action-note">{{ duplicateDeleteReason(d) }}</span></FileActionMenu></div>
@@ -703,7 +734,7 @@ async function exportReport(format) {
                 <el-radio-group v-if="expandedDuplicateIds.includes(d.id)" v-model="duplicateKeepPaths[d.id]" class="duplicate-copies data-table readable-table">
                   <div class="data-head"><span>副本位置与作用</span><span>大小</span><span>保留</span><span>操作</span></div>
                   <div v-for="copy in d.copies" :key="copy.id" class="duplicate-copy data-row">
-                    <div class="data-cell"><span class="data-title data-ellipsis" :title="copy.path">{{ copy.path }}</span><span class="data-subtitle" :title="purposeText(copy)">{{ purposeText(copy) }}</span><span class="data-subtitle">清理结论：{{ cleaningConclusion(copy, handlingText(copy)) }}</span></div>
+                    <div class="data-cell"><LocalExplainButton class="data-title" :path="copy.path" :label="copy.path" as-title /></div>
                     <strong class="data-size">{{ formatBytes(copy.bytes) }}</strong>
                     <el-radio :value="copy.path">保留这份</el-radio>
                     <div class="data-actions"><FileActionMenu :context="copy.path"><el-button size="small" @click="showItemLocation(copy.path)">位置</el-button><el-button size="small" type="danger" :disabled="!!deletingDuplicate || !!duplicateDeleteReason(d)" :loading="deletingDuplicate === d.id" @click="removeDuplicateGroup(d)">删除其余副本</el-button><span v-if="duplicateDeleteReason(d)" class="data-action-note">{{ duplicateDeleteReason(d) }}</span></FileActionMenu></div>
@@ -729,20 +760,21 @@ async function exportReport(format) {
         </template>
 
         <template v-else-if="active === 'large'">
-          <p v-if="!loading" class="panel-note">
-            已检查 {{ largeAnalysis.scannedFiles }} 个文件；{{ largeAnalysis.partial ? '只完成部分扫描，可能有文件未读到或已达到扫描上限。' : '扫描完成。' }}
+          <p v-if="!loading && scannedScope" class="panel-note">
+            已检查 {{ largeAnalysis.scannedFiles }} 个文件；{{ largeAnalysis.partial ? '所选范围内有未读到或已排除的位置，只显示已确认的内容。' : '所选范围扫描完成。' }}
             {{ largeAnalysis.sourceNote }}
             {{ largeAnalysis.resultLimited && !largeAnalysis.sourceNote ? '只展示容量最大的 50 项，不是全部文件。' : '' }}
             <span v-if="largeAnalysis.scannedAt">统计于 {{ new Date(largeAnalysis.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。</span>
           </p>
           <ScanProgress v-if="loading" playable label="正在扫描大文件…" />
-          <div v-else-if="largeFiles.length === 0" class="workspace-empty">没有找到可显示的大文件。</div>
+          <div v-else-if="!scannedScope" class="workspace-empty">选择范围后点击“开始扫描”，进入页面不会自动检查磁盘。</div>
+          <div v-else-if="largeFiles.length === 0" class="workspace-empty">所选范围没有可显示的文件。</div>
           <template v-else>
             <p v-if="largeAnalysis.warning" class="panel-note">{{ largeAnalysis.warning }}</p>
             <div class="large-file-list data-table readable-table">
-              <div class="data-head"><span>文件名、用途与位置</span><span>类型</span><span>占用空间</span><span>操作</span></div>
+              <div class="data-head"><span>文件名与位置</span><span>类型</span><span>占用空间</span><span>操作</span></div>
               <div v-for="f in visibleLargeFiles" :key="f.id" class="large-file-entry data-row">
-                <div class="duplicate-name data-cell"><div class="advanced-item-main"><strong class="data-title">{{ f.name }}</strong><span class="data-subtitle" :title="purposeText(f)">{{ purposeText(f) }}</span><span class="data-subtitle">清理结论：{{ cleaningConclusion(f, handlingText(f)) }}</span><span class="data-path" :title="f.path">{{ f.path }}</span></div></div>
+                <div class="duplicate-name data-cell"><div class="advanced-item-main"><LocalExplainButton class="data-title" :path="f.path" :label="f.name" as-title /><span class="data-path" :title="f.path">{{ f.path }}</span></div></div>
                 <span>{{ f.contentLabel || '文件' }}</span>
                 <strong class="data-size">{{ formatBytes(f.bytes) }}</strong>
                 <div class="data-actions"><FileActionMenu :context="f.name"><el-button size="small" @click="showItemLocation(f.path)">位置</el-button><LocalExplainButton :path="f.path" label="识别" /><el-button v-if="f.canDelete" size="small" type="danger" plain :disabled="!largeToken || !!deletingLarge" :loading="deletingLarge === f.id" @click="removeLargeFile(f)">{{ FILE_TRASH_LABEL }}</el-button><el-button v-else-if="f.managementAction === 'daily-cleanup'" size="small" @click="emit('daily-cleanup')">日常清理</el-button><template v-else><el-button size="small" type="danger" plain disabled :title="plainLanguage(f.reason) || '先确认用途'">{{ FILE_TRASH_LABEL }}</el-button><span class="data-action-note" :title="plainLanguage(f.reason)">{{ f.actionLabel || '先确认用途' }}</span></template></FileActionMenu></div>
@@ -830,6 +862,7 @@ async function exportReport(format) {
           <div class="row-item">
             <el-button size="small" :loading="reportLoading" @click="exportReport('HTML')">导出 HTML</el-button>
             <el-button size="small" :loading="reportLoading" @click="exportReport('CSV')">导出 CSV</el-button>
+            <el-button v-if="reportLoading" size="small" @click="stopReport">停止导出</el-button>
           </div>
           <ScanProgress v-if="reportLoading" class="report-progress" />
           <p v-if="reportMessage" class="muted">{{ reportMessage }}</p>

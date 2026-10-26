@@ -14,6 +14,7 @@ async function run() {
   try {
     const page = await browser.newPage({ viewport: { width: 1180, height: 800 } }), errors = []
     page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message))
+    page.setDefaultNavigationTimeout(45000)
     await page.addInitScript(() => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
       const state = window.residueFixture = { inspected: [], scanned: 0, cleanCalls: 0, legacyCalls: 0, opened: [] }
@@ -80,7 +81,8 @@ async function run() {
     assert.ok(await (await fileMenu(page, settingsRow)).getByRole('button', { name: '删除 settings.json', exact: true }).isDisabled())
     assert.ok(await (await fileMenu(page, panel.locator('.residue-actions'))).getByRole('button', { name: '清理所选（0）' }).isDisabled())
     await page.keyboard.press('Escape')
-    await workspace.getByRole('button', { name: '检查以前的残留', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.residueFixture.scanned), 0, 'entering the workspace must not start scanning old folders')
+    await workspace.getByRole('button', { name: '检查旧目录', exact: true }).click()
     await workspace.locator('.old-residue-group').waitFor()
     assert.equal(await workspace.locator('.old-residue-group').count(), 1, 'same application data folders are grouped together')
     await workspace.locator('.old-residue-group>summary').click()
@@ -115,7 +117,7 @@ async function run() {
     await single.getByRole('button', { name: '移入回收站', exact: true }).click()
     await panel.getByRole('status').waitFor()
     assert.ok(await page.getByRole('button', { name: '日常清理', exact: true }).isDisabled())
-    assert.ok(await workspace.getByRole('button', { name: '检查以前的残留' }).isDisabled())
+    assert.ok(await workspace.getByRole('button', { name: '检查旧目录', exact: true }).isDisabled())
     await page.evaluate(() => window.residueFixture.finish())
     await page.waitForFunction(() => window.residueFixture.inspected.length >= 2)
     await panel.getByText('helper.dll', { exact: true }).waitFor()

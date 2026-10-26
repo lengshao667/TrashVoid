@@ -9,11 +9,14 @@ import LocalExplainButton from '../components/LocalExplainButton.vue'
 import ApplicationUninstallButton from '../components/ApplicationUninstallButton.vue'
 import FileActionMenu from '../components/FileActionMenu.vue'
 import ScanProgress from '../components/ScanProgress.vue'
+import { scanRoot } from '../utils/scan-root.mjs'
 import SystemCleanupEntry from '../components/SystemCleanupEntry.vue'
 import { formatBytes } from '../utils/space-summary.mjs'
 import { mergeRestoredAdvice } from '../utils/space-advice-restore.mjs'
 const props = defineProps({ drive: String, capacitySnapshot: { type: Object, default: null } })
-const emit = defineEmits(['feature', 'capacity-done', 'busy-change'])
+const emit = defineEmits(['feature', 'capacity-done', 'busy-change', 'scope-change'])
+const scanScope = ref(scanAnchor(props.capacitySnapshot?.root))
+function scanAnchor(saved) { return saved || scanRoot(props.drive) }
 const busy = ref(false)
 const stopping = ref(false)
 const progress = ref({})
@@ -26,7 +29,9 @@ const restoreMessage = ref('')
 const keptItems = ref(props.capacitySnapshot?.advice?.keptItems || [])
 const preferenceError = ref('')
 const loadingKeeps = ref(false)
-watch(() => busy.value || Boolean(deletingAdvice.value) || Boolean(savingKeep.value), value => emit('busy-change', value), { immediate: true })
+watch(() => Boolean(deletingAdvice.value) || Boolean(savingKeep.value), value => emit('busy-change', value), { immediate: true })
+watch(() => props.drive, () => { scanScope.value = scanRoot(props.drive) })
+watch(scanScope, () => { selectedDirectory.value = null; loadedRoots.value = null; emit('scope-change', props.drive) })
 const removedAdviceIds = ref([])
 const api = window.trashVoidAPI
 onMounted(async () => {
@@ -49,7 +54,7 @@ async function startCapacity() {
   scanId.value = crypto.randomUUID()
   selectedDirectory.value = null; loadedRoots.value = null; limit.value = 30
   try {
-    const result = await api.scanCapacity(drive, scanId.value, Boolean(props.capacitySnapshot))
+    const result = await api.scanCapacity(drive, scanId.value, { root: scanScope.value.trim() })
     if (revision !== requestRevision || drive !== props.drive) return
     emit('capacity-done', result); mode.value = 'advice'
   } catch (error) { if (revision === requestRevision) ElMessage.error(error.message || '统计未完成，请重试。') }
@@ -207,29 +212,36 @@ async function trashAdvice(item) {
     <section class="workspace-panel">
     <header class="workspace-heading"><h1>{{ drive }} 空间去哪了？</h1>
       <div class="space-toolbar">
-        <el-button type="primary" :disabled="busy" @click="startCapacity">{{ capacitySnapshot ? '重新完整统计' : '开始完整统计' }}</el-button>
+        <el-button type="primary" :disabled="busy" @click="startCapacity">{{ capacitySnapshot ? '重新统计' : '开始统计' }}</el-button>
         <el-button text :disabled="busy" @click="$emit('feature', 'reports')">导出分析报告</el-button>
       </div>
     </header>
     <SystemCleanupEntry :disabled="busy || Boolean(deletingAdvice) || Boolean(savingKeep)" />
-    <section class="capacity-panel" aria-label="完整磁盘容量统计">
+    <section class="capacity-panel" aria-label="所选范围容量统计">
       <div v-if="busy">
         <ScanProgress playable :label="progress.phase || '正在读取文件信息'" :detail="progress.files != null ? `已检查 ${Number(progress.files || 0).toLocaleString()} 个文件、${Number(progress.directories || 0).toLocaleString()} 个目录 · 已统计 ${formatBytes(progress.bytes)}${progress.unreadable ? ` · ${progress.unreadable} 个位置无法读取` : ''}` : ''" />
-        <el-button v-if="scanId" size="small" :disabled="stopping" @click="stopCapacity">{{ stopping ? '正在停止…' : '停止并保留已统计结果' }}</el-button>
+        <ol v-if="progress.topDirectories && progress.topDirectories.length" class="live-top" aria-label="正在统计的主要目录">
+          <li v-for="row in progress.topDirectories" :key="row.path">
+            <span class="live-name">{{ row.name }}</span>
+            <span class="live-bytes">{{ formatBytes(row.bytes) }}</span>
+          </li>
+        </ol>
+        <el-button v-if="scanId" size="small" :disabled="stopping" @click="stopCapacity">{{ stopping ? '正在停止…' : '停止统计' }}</el-button>
       </div>
       <template v-else-if="capacitySnapshot">
         <p v-if="capacitySnapshot.stopReason" class="space-note">{{ capacitySnapshot.stopReason }}</p>
-        <div class="capacity-overview"><span>已用 <strong>{{ formatBytes(capacitySnapshot.drive.usedBytes) }}</strong></span><span>剩余 <strong>{{ formatBytes(capacitySnapshot.drive.freeBytes) }}</strong></span><span>文件大小合计 <strong>{{ formatBytes(capacitySnapshot.bytes) }}</strong></span></div>
+        <p class="space-note">本次范围：{{ capacitySnapshot.root }}</p>
+        <div class="capacity-overview"><span v-if="Number.isFinite(capacitySnapshot.drive.usedBytes)">整盘已用 <strong>{{ formatBytes(capacitySnapshot.drive.usedBytes) }}</strong></span><span v-if="Number.isFinite(capacitySnapshot.drive.freeBytes)">整盘剩余 <strong>{{ formatBytes(capacitySnapshot.drive.freeBytes) }}</strong></span><span>所选范围文件大小合计 <strong>{{ formatBytes(capacitySnapshot.bytes) }}</strong></span></div>
         <div class="capacity-status"><span :class="{ 'advice-partial': capacitySnapshot.cancelled || capacitySnapshot.partial }">{{ capacitySnapshot.cancelled ? '已停止，只显示部分结果' : capacitySnapshot.partial ? '统计不完整，只显示已读到的内容' : '统计完成' }}</span><span>已检查 {{ Number(capacitySnapshot.files).toLocaleString() }} 个文件</span></div>
         <p class="space-note">目录按文件大小统计，不等于实际占用。压缩或未写满的文件可能实际占用更少。</p>
         <details class="capacity-details"><summary>统计详情</summary>
           <p>{{ capacitySnapshot.unreadable }} 个位置无法读取，跳过 {{ capacitySnapshot.linksSkipped }} 个指向其他位置的入口，去除 {{ capacitySnapshot.duplicateLinks }} 个指向同一文件的重复路径。</p>
           <p>统计时间：{{ new Date(capacitySnapshot.scannedAt).toLocaleString('zh-CN', { hour12: false }) }}。文件发生变化后可重新统计。</p>
-          <p>文件大小和 Windows 已用空间可能不同：同一份文件的多个路径只算一次，Windows 自身记录信息也占空间；权限、压缩、未写满的文件和扫描时的变化也会影响结果。当前差额：{{ capacitySnapshot.usedSpaceDifference < 0 ? '−' : '' }}{{ formatBytes(Math.abs(capacitySnapshot.usedSpaceDifference)) }}。</p>
+          <p v-if="capacitySnapshot.wholeDrive">文件大小和 Windows 已用空间可能不同：同一份文件的多个路径只算一次，Windows 自身记录信息也占空间；权限、压缩、未写满的文件和扫描时的变化也会影响结果。当前差额：{{ capacitySnapshot.usedSpaceDifference < 0 ? '−' : '' }}{{ formatBytes(Math.abs(capacitySnapshot.usedSpaceDifference)) }}。</p>
           <p v-for="issue in capacitySnapshot.issues" :key="issue.path" class="capacity-issue">{{ issue.path }} · {{ issue.reason }}</p>
         </details>
       </template>
-      <p v-else-if="!busy" class="space-note">遍历本盘可读文件，只读取文件属性，不会删除文件。</p>
+      <p v-else-if="!busy" class="space-note">选好范围后点击“开始统计”。进入页面不会自动扫描，只读取文件属性，不会删除文件。</p>
     </section>
     <nav v-if="capacitySnapshot" class="space-modes" aria-label="空间整理功能">
       <button type="button" :class="{ active: mode === 'advice' }" :aria-pressed="mode === 'advice'" :disabled="busy || !capacitySnapshot.advice" @click="mode = 'advice'; selectedDirectory = null">清理建议</button>
@@ -250,8 +262,8 @@ async function trashAdvice(item) {
           <div class="data-head"><span>名称与用途</span><span>占用参考</span><span>为什么先看它</span><span>操作</span></div>
           <article v-for="item in section.items" :key="item.id" class="space-row data-row">
             <div class="space-description data-cell" :title="item.path">
-              <div class="data-heading"><strong class="data-title">{{ item.name }}</strong><span class="data-kind">{{ item.contentLabel || (item.subtype === 'installer' ? '安装包' : item.subtype === 'installer-review' ? '安装包待确认' : item.itemType === 'app' ? '应用' : item.subtype === 'system' ? '系统内容' : '大文件') }}</span></div>
-              <span class="data-subtitle" :title="purposeText(item)">{{ purposeText(item) }}</span>
+              <div class="data-heading"><strong v-if="item.itemType === 'app'" class="data-title">{{ item.name }}</strong><LocalExplainButton v-else class="data-title" :path="item.path" :label="item.name" as-title /><span class="data-kind">{{ item.contentLabel || (item.subtype === 'installer' ? '安装包' : item.subtype === 'installer-review' ? '安装包待确认' : item.itemType === 'app' ? '应用' : item.subtype === 'system' ? '系统内容' : '大文件') }}</span></div>
+              <span v-if="item.itemType === 'app'" class="data-subtitle" :title="purposeText(item)">{{ purposeText(item) }}</span>
             </div>
             <div class="data-cell"><strong class="data-size">{{ item.bytes == null ? '大小未知' : (item.sizePartial ? '至少 ' : item.itemType === 'app' && item.sizeScope === 'registry-estimate' ? '约 ' : '') + formatBytes(item.bytes) }}</strong><span v-if="item.itemType === 'app'" class="data-subtitle">使用情况未知</span></div>
             <div class="data-cell advice-evidence">
@@ -278,12 +290,12 @@ async function trashAdvice(item) {
       <p v-if="restoreMessage" class="space-notice" role="status">{{ restoreMessage }}</p>
     </template>
     <template v-else-if="capacitySnapshot && mode === 'disk'">
-      <el-button v-if="selectedDirectory" size="small" @click="selectedDirectory = null; limit = 30">返回磁盘根目录</el-button>
+      <el-button v-if="selectedDirectory" size="small" @click="selectedDirectory = null; limit = 30">返回统计根目录</el-button>
       <h2 v-if="selectedDirectory">{{ selectedDirectory.name }}</h2>
       <div class="directory-list data-table readable-table">
-        <div class="data-head"><span>名称、用途与位置</span><span>内容统计</span><span>文件大小</span><span>操作</span></div>
+        <div class="data-head"><span>名称与位置</span><span>内容统计</span><span>文件大小</span><span>操作</span></div>
         <article v-for="item in capacityRows.slice(0, limit)" :key="item.path" class="space-row data-row">
-          <div class="space-description data-cell"><strong class="data-title">{{ item.name }}</strong><span class="data-subtitle" :title="purposeText(item)">{{ purposeText(item) }}</span><span class="data-path">{{ item.path }}</span></div>
+          <div class="space-description data-cell"><LocalExplainButton class="data-title" :path="item.path" :label="item.name" as-title /><span class="data-path">{{ item.path }}</span></div>
           <div class="data-cell"><span>{{ item.children?.length || item.hasChildren ? '文件夹' : '文件' }}</span><span class="data-subtitle">{{ item.files == null ? '文件数未知' : Number(item.files).toLocaleString() + ' 个文件' }}</span><span v-if="item.unreadable" class="data-subtitle">{{ item.unreadable }} 处未读到</span></div>
           <strong class="data-cell data-size">{{ item.unreadable && !item.files ? '无法读取' : `${item.unreadable ? '至少 ' : ''}${formatBytes(item.bytes)}` }}</strong>
           <div class="space-actions data-actions"><FileActionMenu :context="item.name"><el-button v-if="item.children?.length || item.hasChildren" :disabled="busy" size="small" @click="openCapacityDirectory(item)">下一级</el-button><LocalExplainButton :path="item.path" :disabled="busy" /><el-button size="small" @click="locate(item)">位置</el-button></FileActionMenu></div>
@@ -292,7 +304,7 @@ async function trashAdvice(item) {
       </div>
       <el-button v-if="capacityTotal > limit" :disabled="busy" @click="loadMoreCapacity">显示更多</el-button>
     </template>
-    <div v-else-if="!busy" class="space-empty workspace-empty"><h2>还没有容量统计</h2><p>点击“开始完整统计”查看本盘目录占用。</p></div>
+    <div v-else-if="!busy" class="space-empty workspace-empty"><h2>还没有容量统计</h2><p>选择文件夹或磁盘范围，再点击“开始统计”。</p></div>
     </section>
   </main>
 </template>
@@ -304,6 +316,10 @@ async function trashAdvice(item) {
 .capacity-status{margin-top:6px;font-size:12px;line-height:1.6;color:var(--muted)}
 .capacity-details{margin-top:6px;font-size:12px}.capacity-details summary{width:fit-content;color:var(--muted);cursor:pointer}.capacity-details p{margin:8px 0 0;max-width:900px;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
 .capacity-panel>div[role="status"] p{margin:6px 0;font-size:12px}.capacity-panel>p{margin:0;font-size:12px;line-height:1.7}
+.live-top{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:4px;max-width:520px}
+.live-top li{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding-bottom:4px;border-bottom:1px dotted var(--line);font-size:12px;line-height:1.6;color:var(--muted)}
+.live-top .live-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-top .live-bytes{color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
 .space-modes{display:flex;gap:24px;margin:14px 0 0;border-bottom:1px solid var(--line)}
 .space-modes button{padding:8px 0 10px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
 .space-modes button.active{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}

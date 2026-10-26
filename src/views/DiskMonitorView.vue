@@ -5,15 +5,17 @@ import { ElMessage } from 'element-plus'
 import FileActionMenu from '../components/FileActionMenu.vue'
 import LocalExplainButton from '../components/LocalExplainButton.vue'
 import ScanProgress from '../components/ScanProgress.vue'
+import { scanRoot } from '../utils/scan-root.mjs'
 
 const props = defineProps({ drive: { type: String, default: 'C:' } })
 const result = ref(null), loading = ref(false), saving = ref(false), checking = ref(false), error = ref('')
 const enabled = ref(false), minimumMb = ref(100), period = ref(1), expanded = ref([]), details = ref({})
 const intervalMinutes = ref(30), runInBackground = ref(true)
+const scanScope = ref(scanRoot(props.drive))
 let revision = 0, disposed = false, unsubscribe
 const api = () => window.trashVoidAPI
 const running = computed(() => checking.value || result.value?.phase === 'checking' || result.value?.phase === 'stopping')
-const options = (offset = 0) => ({ drive: props.drive, minimumMb: minimumMb.value, period: Number(period.value), offset })
+const options = (offset = 0) => ({ drive: props.drive, scopeRoot: scanScope.value, minimumMb: minimumMb.value, period: Number(period.value), offset })
 function bytes(value) {
   const size = Math.abs(Number(value) || 0)
   if (size >= 1024 ** 3) return (size / 1024 ** 3).toFixed(2) + ' GB'
@@ -23,7 +25,7 @@ function bytes(value) {
 }
 const time = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : ''
 const timeRange = (from, to) => from && to ? `${time(from)}\n至 ${time(to)}` : '时间段未记录'
-const emptyTitle = computed(() => result.value?.added > 0 ? '增加的内容未达到显示下限' : '这段时间没有记录到文件增加')
+const emptyTitle = computed(() => result.value?.added > 0 ? '增加的内容未达到显示下限' : '这段时间没有净增加的文件')
 const groupKey = group => JSON.stringify([group.path, group.dateCategory || 'known'])
 const sections = computed(() => [
   { key: 'known', title: '日期已明确', note: '这些增加有明确的检查日期。' },
@@ -37,7 +39,7 @@ async function load(append = false, initial = false, pageOffset = null) {
   if (result.value) result.value = { ...result.value, groups: [] }
   expanded.value = []; details.value = {}
   try {
-    const input = initial ? { drive, period: Number(period.value) } : options(pageOffset ?? (append ? result.value?.nextOffset ?? 0 : 0))
+    const input = initial ? { drive, scopeRoot: scanScope.value, period: Number(period.value) } : options(pageOffset ?? (append ? result.value?.nextOffset ?? 0 : 0))
     const next = await api().diskMonitorReport(input)
     if (disposed || request !== revision || drive !== props.drive) return
     if (append && result.value?.at !== next.at) { await load(); return }
@@ -73,7 +75,7 @@ async function check() {
   if (!api()?.diskMonitorCheck || running.value) return
   const drive = props.drive
   checking.value = true; error.value = ''
-  try { await api().diskMonitorCheck(drive); if (!disposed && props.drive === drive) await load() }
+  try { await api().diskMonitorCheck(drive, { root: scanScope.value.trim() }); if (!disposed && props.drive === drive) await load() }
   catch (failure) { if (!disposed && props.drive === drive) error.value = failure.message || '检查失败，请重试。' }
   finally { if (!disposed && props.drive === drive) checking.value = false }
 }
@@ -100,6 +102,8 @@ async function expand(group, append = false, pageOffset = null) {
 function location(target) { return locatePath(target) }
 function refreshVisible() { if (!disposed && !loading.value && !saving.value && document.visibilityState !== 'hidden') load() }
 watch(period, () => load())
+watch(() => props.drive, () => { scanScope.value = scanRoot(props.drive) })
+watch(scanScope, () => { result.value = null; load() })
 onMounted(() => {
   load(false, true)
   window.addEventListener('focus', refreshVisible)
@@ -118,8 +122,9 @@ onBeforeUnmount(() => { disposed = true; revision++; unsubscribe?.(); window.rem
     <section class="workspace-panel monitor-panel">
       <header class="workspace-heading">
         <h1>磁盘监管</h1>
-        <div class="monitor-controls"><span class="monitor-auto">自动记录 <el-switch v-model="enabled" :loading="saving" :disabled="loading || saving || !api()?.diskMonitorConfigure" aria-label="自动记录磁盘变化" @change="configure" /></span><el-button v-if="running" @click="stop">停止检查</el-button><el-button type="primary" :loading="running" :disabled="saving || !api()?.diskMonitorCheck" @click="check">立即检查</el-button></div>
+        <div class="monitor-controls"><el-button v-if="running" @click="stop">停止检查</el-button><el-button type="primary" :loading="running" :disabled="saving || !api()?.diskMonitorCheck" @click="check">检查整个磁盘</el-button></div>
       </header>
+      <p class="monitor-status">比较前后检查，看看哪些文件多占了空间。打开页面先看已有记录，点击“检查整个磁盘”更新。</p>
       <div class="monitor-toolbar">
         <el-select v-model="period" aria-label="查看时间" class="monitor-period"><el-option :value="1" label="今天" /><el-option :value="7" label="近 7 天" /><el-option :value="30" label="近 30 天" /></el-select>
         <label class="monitor-minimum">增加至少 <el-input-number v-model="minimumMb" :min="0" :max="1048576" :step="50" :precision="0" controls-position="right" :disabled="loading || saving" aria-label="增加下限 MB" @change="configure" /> MB</label>
@@ -128,7 +133,7 @@ onBeforeUnmount(() => { disposed = true; revision++; unsubscribe?.(); window.rem
         <span v-if="result?.filterFromAt">筛选范围：{{ time(result.filterFromAt) }} 至 {{ time(result.filterToAt) }}</span>
         <span v-if="result?.fromAt && !result?.baseline">实际检查：{{ time(result.fromAt) }} 至 {{ time(result.at) }}</span><span v-else-if="result?.at">记录于 {{ time(result.at) }}</span>
       </div>
-      <details class="monitor-settings">
+      <details v-if="result?.automaticScanningAvailable === true" class="monitor-settings">
         <summary>后台设置</summary>
         <div class="monitor-settings-controls">
           <label class="monitor-interval">自动检查间隔 <el-input-number v-model="intervalMinutes" :min="5" :max="1440" :step="5" :precision="0" controls-position="right" :disabled="loading || saving || !api()?.diskMonitorConfigure" aria-label="自动检查间隔（分钟）" @change="configure" /> 分钟</label>
@@ -137,20 +142,21 @@ onBeforeUnmount(() => { disposed = true; revision++; unsubscribe?.(); window.rem
         <p>修改后自动保存。打开页面先显示已有记录；没有记录或间隔到期才自动检查，“立即检查”不受间隔限制。关闭窗口的选择对整个 TV 生效，彻底退出后不会继续记录；不会设置开机自启。</p>
       </details>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <p v-if="result?.paused" class="monitor-status">自动检查已暂停，可在托盘菜单继续。</p>
-      <ScanProgress v-if="running" :playable="result?.phase !== 'stopping'" :label="result?.phase === 'stopping' ? '正在停止检查…' : '正在检查磁盘…'" :detail="['checking', 'stopping'].includes(result?.phase) ? `已查看 ${Number(result?.files || 0).toLocaleString()} 个文件` : ''" />
+      <p v-if="result?.automaticScanningAvailable && result?.paused" class="monitor-status">自动检查已暂停，可在托盘菜单继续。</p>
+      <ScanProgress v-if="running" :playable="result?.phase !== 'stopping'" :label="result?.phase === 'stopping' ? '正在停止检查…' : result?.scanPhase || '正在检查磁盘…'" :detail="['checking', 'stopping'].includes(result?.phase) ? `已查看 ${Number(result?.files || 0).toLocaleString()} 个文件` : ''" />
       <p v-else-if="result?.message" class="monitor-status">{{ result.message }}</p>
       <p v-if="result?.unreadable" class="monitor-status">{{ result.unreadable }} 个位置无法读取，未计入增加量。</p>
       <p v-if="result?.limitedHistory" class="monitor-status">历史记录不完整，仅显示已保存的增加记录。</p>
       <p v-if="result?.legacyUnverified" class="monitor-status">旧版记录不能确认是否仍是同一文件，原记录已保留，不在当前列表中显示。</p>
       <p v-if="result?.verificationMessage" class="monitor-status">{{ result.verificationMessage }}</p>
       <p v-if="result?.liveHiddenGroups" class="monitor-status">已隐藏 {{ result.liveHiddenGroups }} 组已删除或无法核实的内容，可重新检查更新记录。</p>
+      <p v-if="result?.livePendingGroups" class="monitor-status">有 {{ result.livePendingGroups }} 组的部分文件待重新检查，数量先按上次记录展示。</p>
       <p v-if="loading && result?.recorded && !running" class="monitor-status">正在核对当前文件…</p>
       <div v-if="result?.recorded && !result.baseline" class="monitor-totals"><span>日期已明确 <strong class="monitor-added">+{{ bytes(result.knownAdded ?? result.added) }}</strong></span><span v-if="result?.uncertainAdded">日期待确认 <strong class="monitor-added">+{{ bytes(result.uncertainAdded) }}</strong></span></div>
-      <p v-if="result?.recorded && !result.baseline" class="monitor-status">增加时间段是前后两次检查之间，不是精确下载时间。</p>
-      <p v-if="result?.groups?.length" class="monitor-status">增量按上次保存的检查计算，已删除或无法确认仍是同一文件的内容不会列出。</p>
+      <p v-if="result?.recorded && !result.baseline" class="monitor-status">显示上次检查记录的净增加，同一文件后来缩小的部分会扣除。时间段来自前后检查，不是精确下载时间。</p>
+      <p v-if="result?.groups?.length" class="monitor-status">数量和大小按保存的记录计算。展开明细时再次核对，已删除或无法确认仍是同一文件的内容会隐藏。</p>
       <ScanProgress v-if="loading && !result?.recorded && !running" playable label="正在读取磁盘记录…" />
-      <div v-else-if="!running && (!result?.recorded || result.baseline)" class="workspace-empty"><h2>{{ result?.baseline ? '首次记录已完成' : '尚无磁盘记录' }}</h2><p>{{ result?.baseline ? '下次检查才能知道哪些内容增加了。' : '点“立即检查”开始记录。' }}</p></div>
+      <div v-else-if="!running && (!result?.recorded || result.baseline)" class="workspace-empty"><h2>{{ result?.baseline ? '首次记录已完成' : '尚无磁盘记录' }}</h2><p>{{ result?.baseline ? '这次记下现状，下次检查才能知道哪些内容多占了空间。' : '点“检查整个磁盘”开始记录。' }}</p></div>
       <div v-else-if="!running && !result?.groups?.length" class="workspace-empty"><h2>{{ result?.legacyUnverified || result?.liveHiddenGroups || result?.verificationMessage ? '没有已核实的当前文件' : emptyTitle }}</h2><p>{{ result?.unreadable ? '部分位置无法读取，不代表这些位置没有增加。' : '可以重新检查、调整查看时间或增加下限。' }}</p></div>
       <template v-else-if="result?.groups?.length" v-for="section in sections" :key="section.key">
       <div class="monitor-section-heading"><h2>{{ section.title }}</h2><p>{{ section.note }}</p></div>
@@ -159,8 +165,9 @@ onBeforeUnmount(() => { disposed = true; revision++; unsubscribe?.(); window.rem
         <div v-for="group in section.groups" :key="groupKey(group)" class="monitor-group">
           <div class="data-row monitor-row"><div class="data-cell monitor-ident"><button v-if="group.kind === 'folder'" type="button" class="monitor-folder" :aria-expanded="expanded.includes(groupKey(group))" @click="expand(group)"><span aria-hidden="true">{{ expanded.includes(groupKey(group)) ? '▾' : '▸' }}</span>{{ group.name }}</button><strong v-else class="data-title">{{ group.name }}</strong><span class="data-path">{{ group.path }}</span><span v-if="group.kind === 'folder'" class="data-subtitle">{{ group.count }} 个文件增加</span></div><strong class="data-size monitor-added">+{{ bytes(group.added) }}</strong><span class="monitor-range">{{ timeRange(group.fromAt, group.toAt) }}</span><div class="data-actions"><FileActionMenu :context="group.name"><el-button v-if="group.kind === 'folder'" size="small" @click="expand(group)">{{ expanded.includes(groupKey(group)) ? '收起明细' : '查看明细' }}</el-button><el-button size="small" @click="location(group.locationPath || group.path)">位置</el-button><LocalExplainButton v-if="group.present" :path="group.path" label="识别" /></FileActionMenu></div></div>
           <div v-if="expanded.includes(groupKey(group))" class="monitor-details">
+            <p v-if="group.verificationPending" class="monitor-status">这组仍有文件待核对，以下只列出当前已确认的文件。</p>
             <p v-if="details[groupKey(group)]?.error" class="monitor-error">{{ details[groupKey(group)].error }}</p>
-            <p v-if="details[groupKey(group)]?.liveHiddenItems" class="monitor-status">部分文件已删除或无法核实，已隐藏。</p>
+            <p v-if="details[groupKey(group)]?.liveHiddenItems" class="monitor-status">本页有 {{ details[groupKey(group)].liveHiddenItems }} 项已不在原位置或无法核实，已隐藏。重新检查可更新数量。</p>
             <div v-for="item in (details[groupKey(group)]?.items || []).filter(item => item.present !== 0 && item.present !== false)" :key="item.path" class="monitor-detail-row"><div class="monitor-ident"><strong>{{ item.name }}</strong><span class="data-path">{{ item.path }}</span><span class="data-subtitle">记录时大小 {{ bytes(item.afterBytes) }}</span></div><strong class="monitor-added">+{{ bytes(item.added) }}</strong><span class="monitor-range">{{ timeRange(item.fromAt, item.toAt) }}</span><FileActionMenu :context="item.name"><el-button size="small" @click="location(item.path)">位置</el-button><LocalExplainButton :path="item.path" label="识别" /></FileActionMenu></div>
             <div v-if="group.smallCount" class="monitor-detail-row monitor-small"><span>其他小文件合计 <span class="data-subtitle">{{ group.smallCount }} 个文件</span></span><strong class="monitor-added">+{{ bytes(group.smallAdded) }}</strong><span class="monitor-range">{{ timeRange(group.smallFromAt, group.smallToAt) }}</span></div>
             <p v-if="details[groupKey(group)]?.loading" class="monitor-status">正在核对明细…</p>

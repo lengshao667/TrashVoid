@@ -12,6 +12,7 @@ async function run() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
     const page = await browser.newPage({ viewport: { width: 1180, height: 900 } }); page.setDefaultTimeout(12000)
+    page.setDefaultNavigationTimeout(45000)
     const errors = []; page.on('pageerror', error => { errors.push(error.message); console.error('Page error: '+error.message) })
     page.on('console', message => { if(message.type()==='error') console.error(message.text()) })
     await page.addInitScript(() => {
@@ -32,27 +33,37 @@ async function run() {
         { id: 'unknown-app', kind: 'software', name: '便携开发工具_尚未完成空间统计', path: 'D:\\Portable\\DeveloperUtilities\\Application.exe', bytes: null, purposeSummary: '这是一个便携开发工具，当前尚未取得完整的占用容量。' }]
       const removableLarge = { id: 'personal-video', name: '个人旅途录像_已备份_2026.mp4', path: 'D:\\Downloads\\个人旅途录像_已备份_2026.mp4', bytes: 2.3 * GB, plainSummary: '这是保存到下载目录中的个人视频，确认已有备份且不再需要时可以处理。', canDelete: true }
       window.layoutFixture = { copyPaths, file, directory, removableLarge, searchCalls: [], deletedSearchIds: [], deletedLarge: [] }
+      removableLarge.path = removableLarge.path.replace(/^D:/, 'C:')
+      searchItems.find(item => item.id === 'unknown-app').path = searchItems.find(item => item.id === 'unknown-app').path.replace(/^D:/, 'C:')
+      window.layoutFixture.calls = []
+      const changed = new Set()
+      window.layoutFixture.emitChanges = () => changed.forEach(callback => callback())
+      const scopeRequest = (feature, options) => {
+        if (options?.root !== 'C:\\') throw Error('fixture requires an explicit C drive scope')
+        window.layoutFixture.calls.push(feature)
+      }
       apps.forEach((item,index) => {
         const purpose = [['office','办公软件'],['games','游戏平台'],['hardware','硬件与驱动']][index]
         Object.assign(item,{purposeCategory:purpose[0],purposeLabel:purpose[1]})
       })
       window.trashVoidAPI = {
         listDrives: async () => [drive], loadScanCache: async () => ({ drive:location.search.includes('stale=1') ? {...drive,usedGb:188} : drive, categories, cleanupGroups, scanToken: 'layout-scan', cached:true, partial:location.search.includes('stale=1') }),
-        scanDrive: async () => ({ drive, categories, cleanupGroups, scanToken: 'layout-rescan' }),
+        scanDrive: async () => { window.layoutFixture.calls.push('daily'); return { drive, categories, cleanupGroups, scanToken: 'layout-rescan' } },
+        onFilesChanged: callback => { changed.add(callback); return () => changed.delete(callback) },
         onScanProgress: callback => {window.layoutFixture.scanProgress=callback; return ()=>{}},
         onCleanupProgress: callback => {window.layoutFixture.cleanupProgress=callback; return ()=>{}},
-        inspectFile: async target => ({ id: 'inspected-fixture', name: target.split(/[\\/]/).pop(), path: target, bytes: 1024, canDelete: false, what: '个人项目备份文件，用于恢复工作资料。', impact: '删除后可能无法恢复归档内容。' }),
+        inspectFile: async target => { window.layoutFixture.inspectionCalls = (window.layoutFixture.inspectionCalls || 0) + 1; return { id: 'inspected-fixture', name: target.split(/[\\/]/).pop(), path: target, bytes: 1024, canDelete: false, what: '个人项目备份文件，用于恢复工作资料。', impact: '删除后可能无法恢复归档内容。' } },
         getApplicationInventory: async () => ({ items: apps, phase: 'complete', warnings: [] }),
         getApplicationDetails: async () => ({ items: apps, phase: 'complete', warnings: [] }),
         getSchedule: async () => ({ enabled: false, registered: false }), getScheduleHistory: async () => ({ runs: [], totalCount: 0, totalBytes: 0 }), aiSettings: async () => ({ enabled: false }),
         getRecycleBinInfo: async () => ({ count: 12, bytes: GB, eligibleCount: 0, eligibleBytes: 0 }),
         listMemoryProcesses: async () => ({ usedGb: 8, totalGb: 16, freeGb: 8, processes: [{ pid: 1234, name: 'LongApplicationProcessName2026.exe', executablePath: file.path, memoryMb: 512, plainSummary: '这是开发工具运行的进程，先确认正在进行的任务，再决定是否退出。' }] }),
         findLeftovers: async () => ({ items: [], token: 'leftovers' }),
-        findDuplicates: async () => ({ groups: [duplicate], token: 'duplicates', scannedFiles: 123456, partial: true, resultLimited:true, sourceNote:'最多核对 4000 个文件；展示最多 50 组。这里不是完整磁盘查重。' }),
-        findLargeFiles: async () => ({ token: 'large-fixture', items: [{ ...file, canDelete: false }, { ...file, id: 'large2', name: 'ProductionDatabaseBackup20260927WithLongUnbrokenVersionIdentifier9876543210123456789.bak', path: 'C:\\Backups\\ProductionDatabaseBackup20260927WithLongUnbrokenVersionIdentifier9876543210123456789.bak', plainSummary: '这是数据库备份文件，可用于恢复数据。删除前请确认已有可用的其他备份。', canDelete: false }, removableLarge], scannedFiles: 123456, partial: true, resultLimited:true, sourceNote:'独立扫描所选磁盘，最多检查 120000 个文件、遍历 60 秒，展示容量最大的 50 项。' }),
+        findDuplicates: async (_drive, options) => { scopeRequest('duplicates', options); return { groups: [duplicate], token: 'duplicates', scannedFiles: 123456, partial: true, resultLimited: false, sourceNote:'只展示全文核对一致的副本，全部结果可分页查看。' } },
+        findLargeFiles: async (_drive, options) => { scopeRequest('large', options); return { token: 'large-fixture', items: [{ ...file, canDelete: false }, { ...file, id: 'large2', name: 'ProductionDatabaseBackup20260927WithLongUnbrokenVersionIdentifier9876543210123456789.bak', path: 'C:\\Backups\\ProductionDatabaseBackup20260927WithLongUnbrokenVersionIdentifier9876543210123456789.bak', plainSummary: '这是数据库备份文件，可用于恢复数据。删除前请确认已有可用的其他备份。', canDelete: false }, removableLarge], scannedFiles: 123456, partial: true, resultLimited: false, sourceNote:'明确检查所选范围，全部结果可分页查看。' } },
         trashLargeFile: async (token, itemId) => { if (token !== 'large-fixture' || itemId !== removableLarge.id) throw Error('invalid large-file selection'); window.layoutFixture.deletedLarge.push(itemId); return { success: true } },
-        scanCapacity: async () => capacity, onCapacityProgress: () => () => {}, cancelCapacity: () => {},
-        searchLocal: async (query, scope, options) => { window.layoutFixture.searchCalls.push({ query, scope, options }); return { items: query === '无结果' ? [] : searchItems, checked: 123456, searchedRoots: ['C:\\', 'D:\\'] } },
+        scanCapacity: async (_drive, _id, options) => { scopeRequest('capacity', options); return { ...capacity, root: options.root } }, onCapacityProgress: () => () => {}, cancelCapacity: () => {},
+        searchLocal: async (query, scope, options) => { scopeRequest('search', options); window.layoutFixture.searchCalls.push({ query, scope, options }); return { items: query === '无结果' ? [] : searchItems, checked: 123456, searchedRoots: [options.root] } },
         onSearchProgress: () => () => {}, cancelSearch: () => {},
         trashSearch: async id => { window.layoutFixture.deletedSearchIds.push(id); return true },
         showItemInFolder: async target => { window.layoutFixture.lastLocation = target },
@@ -114,7 +125,10 @@ async function run() {
         .filter(animation=>animation.effect.getTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{}))))
     }
     await page.locator('.dashboard-content .file-inspector').waitFor()
-    assert.equal(await page.locator('.primary-clean').innerText(),'一键清理','capacity is displayed in the heading, not duplicated in the button')
+    assert.equal(await page.locator('.primary-clean').innerText(),'开始扫描')
+    assert.deepEqual(await page.evaluate(() => window.layoutFixture.calls), [], 'startup does not scan')
+    await page.locator('.primary-clean').click()
+    await page.getByRole('button', { name: '一键清理', exact: true }).waitFor()
     assert.equal(await page.locator('.workspace-panel').count(), 0, 'daily cleaning keeps its own layout')
     assert.equal(await page.locator('.space-preview,.risk-strip').count(), 0)
     assert.equal(await page.locator('.workspace-subnav [data-guide="space"]').count(), 1)
@@ -169,8 +183,8 @@ async function run() {
       await page.screenshot({path:path.join(output,`dashboard-${viewport.width}x${viewport.height}.png`),fullPage:true})
     }
     await page.setViewportSize({width:1180,height:900})
-    await page.goto(page.url()+'?stale=1')
-    await page.getByRole('heading',{name:'磁盘内容已经变化',exact:true}).waitFor()
+    await page.evaluate(() => window.layoutFixture.emitChanges())
+    await page.getByRole('button', { name: '开始扫描', exact: true }).waitFor()
     assert.equal(await page.locator('.cleanup-preview').count(),0,'stale scan cannot show a current cleaning list')
     for (const viewport of [{width:1180,height:900},{width:960,height:600}]) {
       await page.setViewportSize(viewport)
@@ -183,7 +197,7 @@ async function run() {
       await page.screenshot({path:path.join(output,`dashboard-stale-${viewport.width}x${viewport.height}.png`),fullPage:true})
     }
     await page.setViewportSize({width:1180,height:900})
-    await page.getByRole('button',{name:'重新扫描',exact:true}).click()
+    await page.getByRole('button',{name:'开始扫描',exact:true}).click()
     await page.getByRole('heading',{name:'可放心清理 1.0 KB',exact:true}).waitFor()
     await settleDaily()
     const idleHeadingY=(await page.locator('.inspector-heading').boundingBox()).y
@@ -410,13 +424,16 @@ async function run() {
     await checkToolFrame('leftovers')
     await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.getByRole('button', { name: '重复文件', exact: true }).click()
+    // No scope picker: the drive root is already the scope, so the button starts ready.
+    assert.equal(await page.getByRole('button', { name: '开始扫描', exact: true }).isDisabled(), false, '整盘范围默认就绪')
+    await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     assert.equal(await page.getByRole('heading',{name:'重复文件',exact:true}).count(),1)
     assert.equal(await page.locator('.advanced-panel .panel-title').count(),0)
-    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新查找',exact:true}).isVisible())
+    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描此范围',exact:true}).isVisible())
     await checkLayout('duplicates', '.duplicate-list')
     const duplicateNote=await page.locator('.advanced-panel > .panel-note').innerText()
-    assert.equal((duplicateNote.match(/50/g)||[]).length,1,'duplicate display limit appears once')
-    assert.match(duplicateNote,/只完成部分扫描/); assert.match(duplicateNote,/不是完整磁盘查重/)
+    assert.match(duplicateNote,/未读到或已排除的位置.*已确认的内容/s)
+    assert.match(duplicateNote,/全部结果可分页/); assert.doesNotMatch(duplicateNote,/4000|最多.*50|扫描上限/)
     assert.equal(await page.locator('.analysis-risk-dot').count(), 0)
     await fileAction(page, page.locator('.duplicate-group .data-actions').first(), '查看副本')
     await checkLayout('duplicate-copies', '.duplicate-copies')
@@ -425,20 +442,28 @@ async function run() {
     await fileAction(page, page.locator('.duplicate-copy').nth(1), '位置')
     assert.equal(await page.evaluate(() => window.layoutFixture.lastLocation === window.layoutFixture.copyPaths[1]), true)
     await page.getByRole('button', { name: '大文件', exact: true }).click()
+    await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     assert.equal(await page.getByText('全局大文件',{exact:true}).count(),0)
-    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描',exact:true}).isVisible())
+    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描此范围',exact:true}).isVisible())
     await checkLayout('large-files', '.large-file-list')
+    const inspectionsBefore = await page.evaluate(() => window.layoutFixture.inspectionCalls || 0)
+    assert.equal(await page.locator('.large-file-entry .advanced-item-main .data-subtitle').count(), 0, 'large files do not render automatic explanations')
+    await page.locator('.large-file-entry .local-file-title').first().click()
+    const localDetails = page.getByRole('dialog', { name: '用途与处理影响', exact: true })
+    await localDetails.locator('.local-purpose').waitFor()
+    assert.equal(await page.evaluate(() => window.layoutFixture.inspectionCalls), inspectionsBefore + 1, 'clicking a filename starts one local inspection')
+    await localDetails.getByRole('button', { name: '知道了', exact: true }).click()
     let largeNote=await page.locator('.advanced-panel > .panel-note').innerText()
-    assert.equal((largeNote.match(/50/g)||[]).length,1,'large-file display limit appears once')
-    assert.match(largeNote,/120000.*60 秒/s); assert.match(largeNote,/只完成部分扫描/)
+    assert.match(largeNote,/全部结果可分页/)
+    assert.match(largeNote,/未读到或已排除的位置/); assert.doesNotMatch(largeNote,/120000|60 秒|最多.*50/)
     await page.evaluate(()=>{
       window.layoutFixture.originalLarge=window.trashVoidAPI.findLargeFiles
-      window.trashVoidAPI.findLargeFiles=async()=>({...await window.layoutFixture.originalLarge(),sourceNote:''})
+      window.trashVoidAPI.findLargeFiles=async(...args)=>({...await window.layoutFixture.originalLarge(...args),sourceNote:''})
     })
-    await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描',exact:true}).click()
-    await page.getByText('只展示容量最大的 50 项，不是全部文件。',{exact:false}).waitFor()
+    await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描此范围',exact:true}).click()
+    await page.getByText('所选范围内有未读到或已排除的位置，只显示已确认的内容。',{exact:false}).waitFor()
     largeNote=await page.locator('.advanced-panel > .panel-note').innerText()
-    assert.equal((largeNote.match(/50/g)||[]).length,1,'limit warning remains when source note is unavailable')
+    assert.match(largeNote,/已检查 123456 个文件/); assert.doesNotMatch(largeNote,/50 项|扫描上限/,'no obsolete cap appears when the source note is unavailable')
     await page.evaluate(()=>{window.trashVoidAPI.findLargeFiles=window.layoutFixture.originalLarge})
     await page.evaluate(()=>{
       window.layoutFixture.originalAiSettings=window.trashVoidAPI.aiSettings
@@ -471,13 +496,14 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => window.layoutFixture.deletedLarge), ['personal-video'])
     await page.getByRole('button', { name: '空间', exact: true }).click()
     await checkEmptyScreen('space-empty')
-    await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
+    await page.getByRole('button', { name: '开始统计', exact: true }).click()
     await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await checkLayout('space-directories', '.directory-list')
+    assert.equal(await page.locator('.space-description .data-subtitle').count(), 0, 'directory lists do not render automatic explanations')
     await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')
     await page.getByRole('heading', { name: '用户资料与长期项目备份_2026_完整目录', exact: true }).waitFor()
     assert.match(await page.locator('.directory-list').textContent(), /项目归档/)
-    await page.getByRole('button', { name: '返回磁盘根目录', exact: true }).click()
+    await page.getByRole('button', { name: '返回统计根目录', exact: true }).click()
     await page.getByRole('button', { name: '清理建议', exact: true }).click()
     await checkLayout('space-advice', '.advice-confirm .advice-list')
     await page.locator('.advice-heading').filter({ hasText: '应用' }).click()
@@ -498,6 +524,7 @@ async function run() {
     assert.equal(await page.locator('.cleanup-item .item-check').count(), 0)
     assert.match(await page.locator('.cleanup-bar').innerText(), /将处理 1 个文件/)
     assert.equal(await page.locator('.cleanup-summary').count(),0,'no empty or duplicate summary above the plan')
+    assert.equal(await page.locator('.cleanup-scan-details').count(),0,'scan explanation block was removed')
     await page.getByRole('button', { name: '调整项目', exact: true }).click()
     await page.getByRole('dialog', { name: '调整本次清理', exact: true }).locator('summary').first().click()
     assert.equal(await page.getByRole('dialog', { name: '调整本次清理', exact: true }).getByRole('checkbox', { name: '选择 cache.tmp', exact: true }).isChecked(), true)
@@ -517,7 +544,8 @@ async function run() {
     }
     await expandSearchGroups()
     assert.equal(await page.locator('.search-result').count(), 6)
-    assert.deepEqual(await page.evaluate(() => window.layoutFixture.searchCalls[0]), { query: '项目', scope: '', options: { minFileMB: 0, minSoftwareMB: 0, kind: 'all' } })
+    assert.ok(await page.locator('.search-result .local-file-title').count() > 0, 'file search names open on-demand explanations')
+    assert.deepEqual(await page.evaluate(() => window.layoutFixture.searchCalls[0]), { query: '项目', scope: 'C:', options: { root: 'C:\\', minFileMB: 0, minSoftwareMB: 0, kind: 'all' } })
     const protectedRow = page.locator('.search-result').filter({ hasText: 'Android_API_36' })
     const protectedMenu = await fileMenu(page, protectedRow)
     assert.ok(await protectedMenu.getByRole('button', { name: '删除（移入回收站）', exact: true }).isDisabled())
@@ -554,13 +582,17 @@ async function run() {
       window.trashVoidAPI.findDuplicates=async()=>({groups:[],token:'empty-duplicates',scannedFiles:0,partial:false})
     })
     for(const [tab,name] of [['大文件','large-empty'],['重复文件','duplicates-empty']]) {
-      await page.getByRole('button',{name:tab,exact:true}).click(); await checkEmptyScreen(name)
+      await page.getByRole('button',{name:tab,exact:true}).click()
+      await page.getByRole('button', { name: '开始扫描', exact: true }).click()
+      await page.locator('.advanced-panel > .panel-note').waitFor()
+      await checkEmptyScreen(name)
     }
     await page.getByRole('button',{name:'应用',exact:true}).click()
     await page.getByRole('textbox',{name:'搜索应用',exact:true}).fill('不存在的应用')
     await checkEmptyScreen('applications-empty')
     // Exercise busy wording through mocked IPC only; no user files are touched.
     await page.goto(page.url().split('?')[0])
+    await page.getByRole('button',{name:'开始扫描',exact:true}).click()
     await page.getByRole('button',{name:'一键清理',exact:true}).waitFor()
     await page.evaluate(()=>{
       window.trashVoidAPI.cleanup=(token,ids,allowCaution)=>new Promise(resolve=>{

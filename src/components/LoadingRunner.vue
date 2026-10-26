@@ -5,6 +5,7 @@ import RunnerCharacter from './RunnerCharacter.vue'
 import RunnerObstacleIcon from './RunnerObstacleIcon.vue'
 import { absorbRunner, advanceRunner, createRunner, jumpRunner, runnerMouth, runnerPose, runnerX, startRunner, suctionArea, RUNNER_WIDTH, RUNNER_HEIGHT, RUNNER_TRACK_HEIGHT, RUNNER_GROUND_OFFSET, SUCTION_DURATION } from '../utils/loading-runner.mjs'
 
+defineProps({ compact: Boolean })
 const root = ref(null), track = ref(null)
 let game = createRunner(), animation = 0, lastTime = 0, resize, visibility, mounted = false, inView = true
 const frame = shallowRef({ ...game })
@@ -87,7 +88,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="root" class="loading-runner" :style="{ '--runner-track-height': RUNNER_TRACK_HEIGHT + 'px', '--runner-ground-offset': RUNNER_GROUND_OFFSET + 'px' }" aria-label="等待时的跳障碍小游戏" @focusout="focusOut">
+  <section ref="root" class="loading-runner" :class="{ 'is-compact': compact }" :style="{ '--runner-track-height': RUNNER_TRACK_HEIGHT + 'px', '--runner-ground-offset': RUNNER_GROUND_OFFSET + 'px' }" aria-label="等待时的跳障碍小游戏" @focusout="focusOut">
     <div class="runner-toolbar">
       <span class="runner-hint">{{ hint }}</span>
       <span class="runner-score">{{ frame.score }} 分</span>
@@ -141,5 +142,9 @@ onBeforeUnmount(() => {
 .runner-ground{position:absolute;left:0;right:0;bottom:13px;height:6px;border-top:1px solid #bac7db;background:repeating-linear-gradient(90deg,transparent 0 22px,#d9e1ed 22px 25px,transparent 25px 43px);pointer-events:none}
 .runner-feedback{position:absolute;left:50%;top:50%;translate:-50% -50%;padding:4px 10px;border-radius:4px;background:var(--panel-2);color:var(--muted);pointer-events:none;white-space:nowrap;font-size:12px}.runner-feedback.is-point{left:110px;top:auto;bottom:108px;padding:0;background:none;color:var(--accent);font-size:17px;font-weight:700}
 .runner-prompt{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 16px 42px 108px;pointer-events:none;font-size:12px}
+.loading-runner.is-compact{zoom:.8;margin:10px 0 0;font-size:15px}
+.is-compact .runner-toolbar{font-size:15px;gap:10px;min-height:32px}.is-compact .runner-control{padding:4px 10px;min-height:30px}.is-compact .runner-prompt,.is-compact .runner-feedback{font-size:15px}.is-compact .runner-entity-label{font-size:14px}.is-compact .runner-feedback.is-point{font-size:21px}
+@media(max-height:680px){.loading-runner.is-compact{zoom:.75}.is-compact .runner-toolbar,.is-compact .runner-prompt,.is-compact .runner-feedback{font-size:16px}.is-compact .runner-entity-label{font-size:15px}}
+@media(max-height:480px){.loading-runner.is-compact{zoom:.7}.is-compact .runner-toolbar,.is-compact .runner-prompt,.is-compact .runner-feedback{font-size:18px}.is-compact .runner-entity-label{font-size:16px}}
 @media(max-width:420px){.runner-toolbar{gap:6px;font-size:11px}.runner-control{padding:3px 6px}.runner-hint{line-height:1.5}.runner-prompt{padding-left:95px;font-size:11px}.runner-feedback{font-size:11px}}
 </style>

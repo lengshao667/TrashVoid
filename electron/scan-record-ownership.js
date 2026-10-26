@@ -6,6 +6,9 @@ const identity = stat => `${stat.dev}:${stat.ino}:${stat.birthtimeNs || 0n}`
 function createRecordFile(filename) {
   const fd = fs.openSync(filename, 'wx', 0o600)
   fs.closeSync(fd)
+  claimCopiedRecord(filename)
+}
+function claimCopiedRecord(filename) {
   const marker = filename + '.pending.json'
   if (!fs.existsSync(marker)) return
   if (fs.lstatSync(marker).isSymbolicLink()) throw Error('扫描记录标记包含链接。')
@@ -26,4 +29,4 @@ function recordOwnership(filename) {
     return stat.isFile() && !stat.isSymbolicLink() && identity(stat) === value.identity
   } catch { return false }
 }
-module.exports = { createRecordFile, recordOwnership, identity }
+module.exports = { createRecordFile, claimCopiedRecord, recordOwnership, identity }

@@ -18,7 +18,10 @@ test('current workspace headings have no descriptive subtitle or old-description
 })
 
 test('heading simplification keeps actionable errors, privacy tutorials and deletion protections', async () => {
-  assert.match(await source('views/SpaceView.vue'), /扫描未完成|未统计|停止并保留/u)
+  const space = await source('views/SpaceView.vue')
+  assert.match(space, /已停止，只显示部分结果/u)
+  assert.match(space, /统计不完整，只显示已读到的内容/u)
+  assert.match(space, /停止统计/u)
   assert.match(await source('views/AdvancedView.vue'), /永久删除后不能从回收站恢复/u)
   assert.match(await source('views/LeftoversView.vue'), /存档、聊天记录和个人设置默认保留/u)
   assert.match(await source('components/AiSettings.vue'), /GLM_RECOMMENDATION.steps|所选.*收费/u)

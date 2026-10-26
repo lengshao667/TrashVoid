@@ -1,7 +1,6 @@
 const { parentPort, workerData } = require('node:worker_threads')
 const path = require('node:path')
 const { scanCapacity } = require('./capacity-scanner')
-const { explainFile } = require('./file-explainer')
 const { setInstalledSoftwareLocations } = require('./installed-software-index')
 const { setStorageRoots } = require('./cloud-storage')
 // A worker thread keeps its own module state, so the parent passes the installed-software
@@ -26,8 +25,7 @@ function page(target, offset = 0, limit = 30) {
   offset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
   limit = Number.isSafeInteger(limit) ? Math.max(1, Math.min(100, limit)) : 30
   return { total: rows.length, offset, children: rows.slice(offset, offset + limit).map(({ children, ...row }) => ({
-    ...row, children: [], hasChildren: Boolean(children.length),
-    summary: row.summary || explainFile({ path: row.path, name: row.name, type: row.kind === 'file' ? 'file' : 'folder' }).what
+    ...row, children: [], hasChildren: Boolean(children.length)
   })) }
 }
 parentPort.on('message', message => {
@@ -38,17 +36,12 @@ parentPort.on('message', message => {
 })
 async function run() {
   const reader = workerData.indexFilename ? require('./unified-index-store').indexReader(workerData.indexFilename) : null
-  const filesystem = reader ? {
-    lstat: async target => reader.stat(target),
-    opendir: async target => ({ async *[Symbol.asyncIterator]() {
-      for (const row of reader.children(target)) yield { name: row.name, isDirectory: () => row.kind === 'directory', isSymbolicLink: () => false }
-    } })
-  } : undefined
   try {
-  result = await scanCapacity(workerData.root, { signal: controller.signal, describeRows: false, filesystem,
+  const options = { signal: controller.signal, describeRows: false,
     adviceContext: workerData.adviceContext, keptKeys: workerData.keptKeys,
-    onProgress: progress => parentPort.postMessage({ type: 'progress', progress }) })
-  if (reader) { result.scannedAt = reader.state.scannedAt; result.source = 'unified'; result.unreadable = Math.max(result.unreadable, reader.state.unreadable); result.partial ||= reader.state.partial }
+    onProgress: progress => parentPort.postMessage({ type: 'progress', progress }) }
+  result = reader ? await require('./indexed-capacity').scanIndexedCapacity(reader, workerData.root, options) : await scanCapacity(workerData.root, options)
+  if (reader) { result.scannedAt = reader.state.scannedAt; result.source = 'unified'; result.unreadable = Math.max(result.unreadable, reader.state.unreadable); result.partial ||= reader.state.partial; result.excludedRoots = reader.state.excludedRoots || [] }
   const { roots, ...summary } = result
   parentPort.postMessage({ type: 'done', result: { ...summary, roots: page(result.root).children, rootCount: roots.length, treeCompacted: true } })
   } finally { reader?.close() }

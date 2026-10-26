@@ -5,8 +5,8 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
-const { inspectStoragePath, stateDecision, readWindowsPathStates } = require('./file-storage-state')
-const { fileIdentity, sameIdentity, validateFileSnapshot, hashFileSnapshot, statTimeMs } = require('./file-operation-guard')
+const { inspectStoragePath, stateDecision, readWindowsPathStates, readWindowsSiblingStates } = require('./file-storage-state')
+const { fileIdentity, sameIdentity, validateFileSnapshot, hashFileSnapshot, sampleFileSnapshot, statTimeMs } = require('./file-operation-guard')
 const { readFileSignature } = require('./file-signature')
 const { readIdentityMetadata } = require('./identity-metadata')
 const { readFolderOverview } = require('./folder-overview')
@@ -139,6 +139,19 @@ test('The Windows probe is read-only, accepts Unicode literal paths and does not
   assert.deepEqual([after.size, after.mtimeMs, after.ctimeMs], [before.size, before.mtimeMs, before.ctimeMs])
 })
 
+test('Scan-only sibling batches recheck parent storage flags and reject mixed parents', { skip: !windows }, async t => {
+  const root = await fixture(t), directory = path.join(root, 'siblings')
+  await fs.mkdir(directory)
+  const target = path.join(directory, 'sample.tmp'), missing = path.join(directory, 'missing.tmp')
+  await fs.writeFile(target, 'fixture')
+  assert.equal((await readWindowsSiblingStates([target]))[0].state, 'local')
+  await assert.rejects(readWindowsSiblingStates([target, path.join(root, 'other.tmp')]), /同一文件夹/)
+  try {
+    await setFixtureAttributes(directory, true)
+    assert.deepEqual((await readWindowsSiblingStates([target, missing])).map(row => row.state), ['offline', 'offline'], 'an offline parent must block even the child existence lookup')
+  } finally { await setFixtureAttributes(directory, false) }
+})
+
 test('Online-only file attributes skip signature and sibling identity reads and disable deletion', { skip: !windows }, async t => {
   let target
   t.after(() => target && setFixtureAttributes(target, false))
@@ -192,13 +205,14 @@ test('Mutation rechecks an offline flag even after a warm ordinary-file probe', 
   await setFixtureAttributes(target, true)
   await assert.rejects(validateFileSnapshot(item), /不会下载或删除/)
   await assert.rejects(hashFileSnapshot(item), /不会下载或删除/)
+  await assert.rejects(sampleFileSnapshot(item), /不会下载或删除/)
   let trashed = false
   const result = await trashSafeItems([{ ...item, id: 'offline', type: 'cache', risk: 'safe', itemKind: 'file' }], () => { trashed = true })
   assert.equal(trashed, false); assert.equal(result.count, 0); assert.equal(result.bytes, 0)
   assert.match(result.results[0].reason, /不会下载或删除/)
 })
 
-test('A virtual directory is not enumerated by overview, folder measurement or the full scanner', { skip: !windows }, async t => {
+test('A virtual directory is never measured, and only an opt-in scan refuses to walk into it', { skip: !windows }, async t => {
   let directory
   t.after(() => directory && setFixtureAttributes(directory, false))
   const root = await fixture(t); directory = path.join(root, 'virtual')
@@ -208,9 +222,19 @@ test('A virtual directory is not enumerated by overview, folder measurement or t
   assert.equal((await readFolderOverview(directory)).status, 'skipped')
   await assert.rejects(measureFolderSize(directory), /不会下载或删除/)
   await assert.rejects(measureSoftwareDirectory(directory), /不会下载或删除/)
-  const result = await scanCapacity(root)
-  assert.equal(result.files, 0); assert.equal(result.bytes, 0); assert.equal(result.partial, true)
-  assert.equal(result.unreadable, 1)
+
+  // The default capacity scan only measures sizes. It no longer asks Windows for every
+  // directory's attributes (that cost one helper round trip per folder and dominated the
+  // whole scan), so a directory marked offline only by its attribute word is still walked.
+  // Nothing is downloaded and nothing is removed here; every destructive path keeps its own
+  // full storage check, which the assertions above and below still guard.
+  const fast = await scanCapacity(root)
+  assert.equal(fast.files, 1); assert.equal(fast.bytes, 7); assert.equal(fast.partial, false)
+
+  // Opting back into per-directory probing restores the strict walk.
+  const strict = await scanCapacity(root, { directoryProbe: inspectStoragePath })
+  assert.equal(strict.files, 0); assert.equal(strict.bytes, 0); assert.equal(strict.partial, true)
+  assert.equal(strict.unreadable, 1)
 })
 
 test('Daily cleanup preserves scan identity through grouping and rejects a same-name replacement', async t => {
@@ -275,13 +299,19 @@ test('Container cleanup does not move a child replaced during the cancellation c
 test('A changed or disconnected scan root marks capacity results as partial', async t => {
   const root = await fixture(t)
   await fs.writeFile(path.join(root, 'cache.tmp'), 'payload')
-  let visits = 0
-  const result = await scanCapacity(root, { storageProbe: async () => {
-    if (++visits === 2) {
-      await fs.rename(root, root + '-moved')
-      t.after(() => fs.rm(root + '-moved', { recursive: true, force: true }))
+  let moved = false
+  // The scan no longer probes every directory, so the side effect must come from the
+  // filesystem itself: the root disappears the moment it is opened for enumeration.
+  const result = await scanCapacity(root, { filesystem: {
+    lstat: target => fs.lstat(target),
+    opendir: async target => {
+      if (!moved && path.resolve(target) === path.resolve(root)) {
+        moved = true
+        await fs.rename(root, root + '-moved')
+        t.after(() => fs.rm(root + '-moved', { recursive: true, force: true }))
+      }
+      return fs.opendir(target)
     }
-    return { allowed: true }
   } })
   assert.equal(result.rootChanged, true); assert.equal(result.partial, true)
   assert.equal(result.files, 0)
@@ -296,4 +326,52 @@ test('Cold protection-helper initialization does not consume the residue travers
     storageProbe: async () => { if (++calls === 1) clock += 2000; return { allowed: true } } })
   assert.equal(result.partial, false); assert.equal(result.files.length, 1)
   assert.equal(result.files[0].bytes, 7)
+})
+
+test('Concurrent native probes do not mix successful and missing path results', { skip: !windows }, async t => {
+  const root = await fixture(t), file = path.join(root, '中文_😀.tmp')
+  await fs.writeFile(file, 'fixture')
+  const [normal, missing, folder] = await Promise.all([
+    readWindowsPathStates([file]), readWindowsPathStates([path.join(root, 'missing.tmp')]), readWindowsPathStates([root])
+  ])
+  assert.equal(normal[0].state, 'local'); assert.equal(folder[0].state, 'local')
+  assert.equal(stateDecision(missing[0]).allowed, false)
+})
+
+test('Sibling probes retain each parent protection boundary and reject mixed-parent calls', { skip: !windows }, async t => {
+  const root = await fixture(t), other = path.join(root, 'other'), link = path.join(root, 'linked')
+  await fs.mkdir(other); await fs.writeFile(path.join(other, 'cache.tmp'), 'fixture')
+  await fs.symlink(other, link, 'junction')
+  const [normal, blocked] = await Promise.all([
+    readWindowsSiblingStates([path.join(other, 'cache.tmp')]), readWindowsSiblingStates([path.join(link, 'cache.tmp')])
+  ])
+  assert.equal(normal[0].state, 'local'); assert.equal(blocked[0].state, 'reparse')
+  await assert.rejects(readWindowsSiblingStates([path.join(root, 'one.tmp'), path.join(other, 'cache.tmp')]), /同一文件夹/)
+})
+
+test('Native probes retain all rows in bounded requests and snapshot caller-owned arrays', { skip: !windows }, async t => {
+  const root = await fixture(t), file = path.join(root, 'cache.tmp'); await fs.writeFile(file, 'fixture')
+  const results = await Promise.all(Array.from({ length: 3 }, () => readWindowsSiblingStates(Array(64).fill(file))))
+  for (const result of results) { assert.equal(result.length, 64); assert.ok(result.every(row => row.state === 'local')) }
+  const paths = [file], pending = readWindowsPathStates(paths); paths[0] = path.join(root, 'missing.tmp')
+  assert.equal((await pending)[0].state, 'local')
+})
+
+test('Native probes never reuse an older allowed verdict after attributes change', { skip: !windows }, async t => {
+  const root = await fixture(t), file = path.join(root, 'cache.tmp'); await fs.writeFile(file, 'fixture')
+  assert.equal((await inspectStoragePath(file)).allowed, true)
+  try {
+    await setFixtureAttributes(file, true)
+    const [direct, sibling] = await Promise.all([inspectStoragePath(file), readWindowsSiblingStates([file])])
+    assert.equal(direct.allowed, false); assert.equal(sibling[0].state, 'offline')
+  } finally { await setFixtureAttributes(file, false) }
+  assert.equal((await inspectStoragePath(file)).allowed, true)
+})
+
+test('A native helper startup failure rejects all probes instead of granting access', { skip: !windows }, async t => {
+  const root = await fixture(t), modulePath = path.join(__dirname, 'file-storage-state.js')
+  const code = `const cp=require('node:child_process'),spawn=cp.spawn;cp.spawn=(_exe,args,options)=>spawn(${JSON.stringify(path.join(root, 'missing-helper.exe'))},args,options);const {inspectStoragePath}=require(${JSON.stringify(modulePath)});Promise.all([inspectStoragePath(${JSON.stringify(root)}),inspectStoragePath(${JSON.stringify(root)})]).then(rows=>{if(rows.some(row=>row.allowed))process.exitCode=1;console.log(JSON.stringify(rows.map(row=>({allowed:row.allowed,code:row.code}))))}).catch(()=>{process.exitCode=1})`
+  const { stdout } = await execFileAsync(process.execPath, ['-e', code], { windowsHide: true, timeout: 15000 })
+  const results = JSON.parse(stdout)
+  assert.equal(results.length, 2); assert.ok(results.every(row => row.allowed === false && row.code === 'ESTORAGE'))
 })

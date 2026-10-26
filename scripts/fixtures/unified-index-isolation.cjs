@@ -27,18 +27,32 @@ function isolateUnifiedIndex(source, roots, excluded = [], beforeFinish = async 
     }
   }
   const module = require(path.join(source, 'electron/unified-index.js')), create = module.createUnifiedIndex
-  const trace = { scans: [] }
-  module.createUnifiedIndex = options => create({ ...options, scan: async (root, filename, config) => {
+  const trace = { scans: [], requests: [], enumerations: [], scopeViolations: [] }
+  const scan = async (root, filename, config) => {
     assertAllowed(root)
     trace.scans.push(root)
-    const state = await require(path.join(source, 'electron/unified-index-scan.js')).buildIndex(root, filename, {
-      io, probe: async target => ({ allowed: allowed(target) }),
+    trace.requests.push({ root, scopes: config.scopes || null })
+    const build = config.scopes == null ? require(path.join(source, 'electron/unified-index-scan.js')).buildIndex : require(path.join(source, 'electron/scoped-index-scan.js')).buildScopedIndex
+    const state = await build(root, filename, {
+      scopes: config.scopes,
+      io: { ...io, async opendir(target) {
+        if (config.scopes && !config.scopes.some(scope => inside(target, scope))) {
+          trace.scopeViolations.push(target)
+          throw Error('Enumeration escaped explicitly selected scopes')
+        }
+        trace.enumerations.push(target)
+        return io.opendir(target)
+      } }, probe: async target => ({ allowed: allowed(target), code: 'EACCES' }),
       signal: { get aborted() { return Boolean(Atomics.load(new Int32Array(config.cancellation), 0)) } },
       onProgress: config.onProgress
     })
     await beforeFinish(config)
     return state
-  } })
+  }
+  // Preserve the production scoped wrapper, which supplies its approved scopes;
+  // replace its physical reader, not the wrapper with an unscoped test scanner.
+  module.workerScan = scan
+  module.createUnifiedIndex = options => create({ ...options, changeJournal: null, syncInterval: 0, scan: options.scan || scan })
   return trace
 }
 module.exports = { isolateUnifiedIndex }

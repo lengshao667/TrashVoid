@@ -45,7 +45,11 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
   async function fixture(mode) {
     const page = await browser.newPage({ viewport: { width: 1180, height: 800 } }), errors = []
     page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message))
+    page.setDefaultNavigationTimeout(45000)
     await page.goto(url + mode); await page.waitForFunction(() => window.scanFixtureMounted)
+    if (['large', 'duplicates', 'search', 'space', 'monitor', 'leftovers'].includes(mode)) {
+      if (['large', 'duplicates'].includes(mode)) await page.getByRole('button', { name: '开始扫描', exact: true }).click()
+    }
     return { page, errors }
   }
   async function pending(page, key) { await page.waitForFunction(key => Boolean(window.scanFixture.pending[key]), key) }
@@ -115,7 +119,7 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
     }
     {
       const { page, errors } = await fixture('monitor')
-      await page.getByRole('button', { name: '立即检查', exact: true }).click(); await pending(page, 'monitor'); await unknown(page)
+      await page.getByRole('button', { name: '检查整个磁盘', exact: true }).click(); await pending(page, 'monitor'); await unknown(page)
       await waitingGame(page)
       assert.match(await page.locator('.scan-progress').innerText(), /293 个文件/)
       assert.equal(await page.getByRole('heading', { name: '尚无磁盘记录', exact: true }).count(), 0)
@@ -124,13 +128,13 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
     }
     for (const key of ['old', 'residue']) {
       const { page, errors } = await fixture('leftovers')
-      await page.getByRole('button', { name: key === 'old' ? '检查以前的残留' : '查看残留', exact: true }).click()
+      await page.getByRole('button', { name: key === 'old' ? '检查旧目录' : '查看残留', exact: true }).click()
       await pending(page, key); await unknown(page); await finish(page, key)
       await clean(page, errors, key + ' residue check')
     }
     for (const mode of ['space', 'directory']) {
       const { page, errors } = await fixture(mode), key = mode === 'space' ? 'capacity' : 'directory'
-      if (mode === 'space') await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
+      if (mode === 'space') await page.getByRole('button', { name: '开始统计', exact: true }).click()
       else {
         await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
         await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')

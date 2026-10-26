@@ -17,6 +17,7 @@ async function run() {
       apps: [{ id: 'editor', name: '恢复推荐测试应用', location: 'C:\\Apps\\Editor', bytes: 500 * MB, uninstallAvailable: true }] }))
     const page = await browser.newPage({ viewport: { width: 1180, height: 800 } }), errors = []
     page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message))
+    page.setDefaultNavigationTimeout(45000)
     await page.addInitScript(advice => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
       const state = window.restoreFixture = { scans: 0, missing: false, expired: false, mutations: 0, restores: [], positions: [] }
@@ -26,7 +27,8 @@ async function run() {
       window.trashVoidAPI = {
         listDrives: async () => [drive], loadScanCache: async () => null, getApplicationInventory: async () => ({ items: [], phase: 'complete' }),
         listSpaceAdviceKept: async () => load(), onCapacityProgress: () => () => {},
-        scanCapacity: async () => {
+        scanCapacity: async (_drive, _id, options) => {
+          if (options?.root !== 'C:\\') throw Error('explicit scope required')
           const keptItems = load(), keys = new Set(keptItems.map(item => item.key)), token = 'scan-' + (++state.scans)
           return { drive, root: 'C:\\', bytes: 600 * 1024 ** 2, files: 1, roots: [], issues: [], scannedAt: new Date().toISOString(), capacityToken: token, adviceToken: token,
             advice: { ...advice, keptItems, groups: advice.groups.map(group => ({ ...group, items: group.items.filter(item => !keys.has(item.preferenceKey)) })) } }
@@ -59,11 +61,11 @@ async function run() {
     const keptApp = page.locator('.advice-kept-row').filter({ hasText: '恢复推荐测试应用' })
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
     await page.getByRole('button', { name: '空间', exact: true }).click()
-    await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
+    await page.getByRole('button', { name: '开始统计', exact: true }).click()
     await file.waitFor(); await action(file, '保留，不再推荐')
     await page.locator('.advice-heading').filter({ hasText: '应用' }).click()
     await action(app, '还在用，不再推荐')
-    await page.getByRole('button', { name: '重新完整统计', exact: true }).click()
+    await page.getByRole('button', { name: '重新统计', exact: true }).click()
     await page.waitForFunction(() => window.restoreFixture.scans === 2)
     assert.equal(await file.count(), 0); assert.equal(await app.count(), 0)
     await page.locator('.advice-kept>summary').click()

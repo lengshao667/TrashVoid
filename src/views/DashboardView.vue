@@ -1,6 +1,5 @@
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TrashVoidMascot from '../components/HomeMascot.vue'
 import FileInspector from '../components/FileInspector.vue'
 import ScanProgress from '../components/ScanProgress.vue'
@@ -12,13 +11,14 @@ const props = defineProps({
   drive: { type: String, default: 'C:' },
   groups: { type: Array, default: () => [] },
   scanReady: { type: Boolean, default: false },
+  recordsManaged: Boolean,
+  recordSyncing: Boolean,
   stale: { type: Boolean, default: false },
   partial: { type: Boolean, default: false },
   ruleError: { type: String, default: null },
   scanToken: { type: String, default: null },
   indexedCleanup: { type: Object, default: null },
   inspectionPath: { type: String, default: '' },
-  quickCacheRequest: { type: Object, default: null }
 })
 
 const emit = defineEmits([
@@ -108,6 +108,7 @@ const heroTitle = computed(() => {
 })
 
 const heroDescription = computed(() => {
+  if (props.recordSyncing && !currentScanReady.value) return '文件记录准备好后，会自动列出可清理内容。其他功能仍可使用。'
   if (cleaning.value) {
     return cleanupProgress.value.name
       ? `正在处理：${cleanupProgress.value.name}`
@@ -128,16 +129,17 @@ const heroDescription = computed(() => {
   if (currentScanReady.value) {
     return '一键清理只处理低风险缓存、日志和临时文件，个人文件和需确认项不会动。'
   }
-  return '先扫描缓存和空间占用；有不认识的文件，可以直接在旁边查看用途。'
+  return props.recordsManaged ? '自动整理可清理内容。有不认识的文件，可以直接在旁边查看用途。' : '先扫描缓存和空间占用；有不认识的文件，可以直接在旁边查看用途。'
 })
 
 const primaryLabel = computed(() => {
   if (cleaning.value) return '正在清理…'
-  if (scanning.value) return '扫描中…'
-  if (cleanupOutcome.value) return '再次扫描'
-  if (!currentScanReady.value) return props.stale ? '重新扫描' : '开始扫描'
+  if (props.recordSyncing && !currentScanReady.value) return '正在准备清理内容'
+  if (scanning.value) return props.recordsManaged ? '正在整理清单…' : '扫描中…'
+  if (cleanupOutcome.value) return props.recordsManaged ? '更新清理清单' : '再次扫描'
+  if (!currentScanReady.value) return props.recordsManaged ? '查看可清理内容' : props.stale ? '重新扫描' : '开始扫描'
   if (safeStats.value.count > 0) return '一键清理'
-  return '再次扫描'
+  return props.recordsManaged ? '更新清理清单' : '再次扫描'
 })
 
 function formatBytes(bytes) {
@@ -153,56 +155,6 @@ function toggleMascot() {
   try { localStorage.setItem('trashvoid-mascot-v1', mascotVariant.value) } catch {}
 }
 
-const cacheGuides = {
-  微信: {
-    title: '微信清理指引',
-    text: '请点击微信左下角的“三横线”菜单，打开“设置”，找到“文件管理”或“存储空间”里的缓存清理入口。',
-    caution: '这里只建议清理明确标记的缓存和临时文件，不要删除聊天记录、未备份的图片视频或 WeChat Files 文件。'
-  },
-  QQ: {
-    title: 'QQ 清理指引',
-    text: '请点击 QQ 左下角的主菜单（三横线），打开“设置”，找到“文件管理”或“存储空间”里的缓存清理入口。',
-    caution: '只清理缓存、临时文件和日志；不要勾选聊天记录，也不要删除自定义保存路径中的重要文件。'
-  }
-}
-
-async function openQuickCacheApp(name) {
-  try {
-    const result = await window.trashVoidAPI?.openApplicationByName?.(name, { open: false })
-    if (result?.status === 'ready') {
-      const guide = cacheGuides[name] || cacheGuides.微信
-      await ElMessageBox.alert(
-        h('div', { style: 'line-height: 1.7;' }, [
-          h('p', { style: 'margin: 0 0 12px;' }, `点击“知道了”后将打开${result.name || name}。`),
-          h('p', { style: 'margin: 0 0 12px;' }, guide.text),
-          h('p', { style: 'margin: 0; color: #d93025; font-weight: 600;' }, [
-            h('span', '注意：'),
-            h('span', { style: 'font-weight: 400;' }, guide.caution)
-          ])
-        ]),
-        guide.title,
-        {
-          type: 'success',
-          confirmButtonText: '知道了',
-          closeOnClickModal: false,
-          closeOnPressEscape: false,
-          showClose: false
-        }
-      )
-      const opened = await window.trashVoidAPI?.openApplicationByName?.(name, { open: true })
-      if (opened?.status !== 'opened') ElMessage.error(`无法打开${name}，请手动启动应用。`)
-    } else {
-      ElMessage.warning(`没有找到${name}，请先确认应用已经安装。`)
-    }
-  } catch {
-    ElMessage.error(`无法打开${name}，请手动启动应用。`)
-  }
-}
-
-watch(() => props.quickCacheRequest?.id, async id => {
-  if (id && props.quickCacheRequest?.name) await openQuickCacheApp(props.quickCacheRequest.name)
-}, { immediate: true, flush: 'post' })
-
 function primaryAction() {
   if (busy.value) return
   if (cleanupOutcome.value) {
@@ -217,7 +169,7 @@ function primaryAction() {
 }
 
 async function startQuickCleanup() {
-  if (props.indexedCleanup) { emit('cleanup', 'details'); return }
+  if (props.indexedCleanup) { await startIndexedCleanup(); return }
   errorMessage.value = ''
   cleanupOutcome.value = null
   const items = safeItems.value
@@ -287,6 +239,45 @@ async function startQuickCleanup() {
     emit('quick-cleanup-done', cleanupOutcome.value)
   } catch {
     errorMessage.value = '清理没有完成，请检查回收站权限后再试。'
+  } finally {
+    cleaning.value = false
+  }
+}
+
+// One click now cleans the low-risk groups directly. The manual route ("查看与选择清理内容")
+// still opens the cleanup list, so nothing is lost for people who want to adjust first.
+async function startIndexedCleanup() {
+  const indexed = props.indexedCleanup
+  const safeGroups = (indexed?.summary?.groups || []).filter(group => group.risk === 'safe' && Number(group.count) > 0)
+  if (!indexed?.token || !safeGroups.length) { emit('cleanup', 'details'); return }
+  if (isElectronRuntime && !window.trashVoidAPI?.cleanupIndexed) {
+    errorMessage.value = '上次扫描结果已失效，请重新扫描后再清理。'
+    emit('scan-invalid')
+    return
+  }
+  errorMessage.value = ''
+  cleanupOutcome.value = null
+  cleaning.value = true
+  swallowedCount.value = animationCounter.reset()
+  const total = safeGroups.reduce((sum, group) => sum + (Number(group.selectedCount) || Number(group.count) || 0), 0)
+  cleanupProgress.value = { completed: 0, total, name: '' }
+  try {
+    const result = await window.trashVoidAPI.cleanupIndexed(indexed.token, { groups: safeGroups.map(group => group.key), included: [], excluded: [] }, false)
+    for (const item of result.results || []) animationCounter.record(item)
+    swallowedCount.value = animationCounter.reconcile(result.count)
+    cleanupProgress.value = { completed: total, total, name: '' }
+    // Stay on the cleaning page: the hero copy and the "查看清理结果" link take over.
+    cleanupOutcome.value = {
+      bytes: Number(result.bytes) || 0,
+      count: Number(result.count) || 0,
+      failed: Number(result.failed) || 0,
+      results: Array.isArray(result.results) ? result.results : [],
+      restoreToken: result.restoreToken || null,
+      restoreCount: Number(result.restoreCount) || 0
+    }
+    emit('quick-cleanup-done', cleanupOutcome.value)
+  } catch (failure) {
+    errorMessage.value = failure?.message || '清理没有完成，请稍后重试。'
   } finally {
     cleaning.value = false
   }
@@ -414,7 +405,7 @@ watch(() => props.drive, () => {
         </div>
 
         <div class="clean-actions">
-        <button data-guide="scan" class="primary-clean" type="button" :disabled="busy" @click="primaryAction">
+        <button data-guide="scan" class="primary-clean" type="button" :disabled="busy || recordSyncing && !currentScanReady" @click="primaryAction">
           {{ primaryLabel }}
         </button>
         <button v-if="scanning" class="quiet-action" type="button" @click="cancelScan">取消扫描</button>

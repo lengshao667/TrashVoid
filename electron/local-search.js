@@ -1,12 +1,12 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { explainAdvancedFile, listInstalledApps } = require('./advanced-tools')
+const { listInstalledApps } = require('./advanced-tools')
 const { measureSoftwareDirectory } = require('./software-catalog')
 const { validateFileSnapshot, fileIdentity } = require('./file-operation-guard')
 const { assertLocalStoragePath } = require('./file-storage-state')
 const { fileActionPolicy } = require('./file-action-policy')
-const { enrichRecognitionRows } = require('./recognition-engine')
+const { fileListRow } = require('./file-list-row')
 const MAX_SEARCH_MS = 30000
 const MAX_RESULTS = 1000
 const SKIPPED_DIRECTORIES = new Set(['$recycle.bin', 'system volume information'])
@@ -84,10 +84,9 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     const key = normalizedPath(target)
     if (!key.includes(needle) || seen.has(key)) return
     if (stat.size < filters.minFileMB * 1024 ** 2) { filteredBySize++; return }
-    const explanation = explainAdvancedFile(target)
     const item = { id: randomUUID(), name: path.basename(target), path: target, bytes: stat.size,
-      mtimeMs: stat.mtimeMs, fileIdentity: fileIdentity(stat), kind: 'file', ...explanation }
-    items.push({ ...item, ...fileActionPolicy(item, actionContext) })
+      mtimeMs: stat.mtimeMs, fileIdentity: fileIdentity(stat), kind: 'file' }
+    items.push(fileListRow(item, actionContext))
     seen.add(key)
   }
   publish('正在准备搜索', true)
@@ -185,14 +184,6 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     publish('正在搜索文件')
   }
   items.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1))
-  if (!signal?.aborted) {
-    const enriched = await enrichRecognitionRows(items, { signal })
-    for (let index = 0; index < items.length; index++) {
-      const before = items[index], after = enriched[index]
-      const decision = fileActionPolicy(after, actionContext)
-      if (after.kind !== 'software') items[index] = { ...after, ...decision, canDelete: before.canDelete === true && decision.canDelete }
-    }
-  }
   publish(stopReason === 'cancelled' ? '已停止，保留找到的结果' : '搜索完成', true)
   return { items, checked, unreadable, skippedDirectories, filteredBySize, unknownSoftwareSizes, incompleteSoftwareSizes,
     softwareError, stopReason, partial: Boolean(stopReason || unreadable || softwareError || unknownSoftwareSizes || incompleteSoftwareSizes),
@@ -206,10 +197,12 @@ async function validateSearchDeletion(item, exclusions, apps) {
     if (!decision.canDelete) throw new Error(decision.reason)
   }
   const context = await require('./file-action-context').canonicalActionContext({ apps, exclusions })
-  const { target } = await validateFileSnapshot(item, context.exclusions)
+  const { target, stat } = await validateFileSnapshot(item, context.exclusions)
   if (apps !== undefined) {
     const decision = fileActionPolicy({ ...item, path: target }, context)
     if (!decision.canDelete) throw new Error(decision.reason)
+    await require('./file-list-row').assertDeletionRecognition({ ...item, path: target }, context, stat)
+    await validateFileSnapshot({ ...item, path: target }, context.exclusions)
   }
   return target
 }

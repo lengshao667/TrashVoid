@@ -25,7 +25,7 @@ const {
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
-  assert.equal(rules.length, 62)
+  assert.equal(rules.length, 69)
   for (const rule of rules) {
     assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
     assert.ok(['safe', 'caution'].includes(rule.risk))
@@ -46,7 +46,14 @@ test('Built-in cleanup rules are verified, attributable and beginner-safe', () =
   const werArchive = rules.find((rule) => rule.id === 'windows.wer-report-archive')
   assert.equal(werArchive.risk, 'caution')
   assert.equal(werArchive.minAgeHours, 720)
-  assert.ok(werArchive.samples.negative.every((sample) => sample.includes('ReportQueue')))
+  assert.ok(werArchive.samples.negative.some((sample) => sample.includes('ReportQueue')))
+  assert.equal(werArchive.target.operation, 'delete-matches')
+  assert.equal(werArchive.requiresServicesStopped, true)
+  assert.equal(werArchive.requiresSoftwareClosed, true)
+  const cbs = rules.find(rule => rule.id === 'windows.cbs-history')
+  assert.equal(cbs.risk, 'caution')
+  assert.equal(cbs.minAgeHours, 168)
+  assert.ok(cbs.requiresServicesStopped && cbs.requiresSoftwareClosed)
   const codexRules = rules.filter((rule) => rule.id.startsWith('codex.'))
   assert.equal(codexRules.length, 3)
   assert.ok(codexRules.every((rule) => rule.risk === 'caution' && rule.minAgeHours === 24))
@@ -170,7 +177,7 @@ test('Firefox startup and shader rules resolve only their exact profile cache di
   assert.equal(shaderCandidate.ruleRisk, 'safe')
 })
 
-test('The WER archive rule resolves only the uploaded machine-report archive', async (t) => {
+test('The WER archive rule resolves only the archived machine-report directory', async (t) => {
   const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-wer-archive-'))
   const programData = path.join(tempRoot, 'ProgramData')
   const archive = path.join(programData, 'Microsoft', 'Windows', 'WER', 'ReportArchive')

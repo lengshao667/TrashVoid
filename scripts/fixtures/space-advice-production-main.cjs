@@ -15,12 +15,13 @@ advanced.listWindowsAppxApps = async () => []
 const residue = require(path.join(root, 'electron/windows-residue.js'))
 const originalAdapter = residue.createWindowsResidueAdapter
 residue.createWindowsResidueAdapter = (...args) => ({ ...originalAdapter(...args), registeredApps: async () => [] })
-require(path.join(root, 'electron/capacity-session.js')).createCapacitySession = () => {
+require(path.join(root, 'electron/capacity-session.js')).createCapacitySession = selectedRoot => {
   const target = process.env.TV_ADVICE_TEST_FILE, stat = fs.statSync(target)
   const preferencesFile = path.join(process.env.TV_ADVICE_TEST_DATA, 'space-advice-kept.json')
   const kept = fs.existsSync(preferencesFile) ? JSON.parse(fs.readFileSync(preferencesFile, 'utf8')).items : []
   const hidden = kept.some(item => item.itemType === 'file' && item.path.toLowerCase() === target.toLowerCase())
-  return { result: Promise.resolve({ root: 'C:\\', files: 1, bytes: stat.size, directories: 1, unreadable: 0,
+  if (path.resolve(selectedRoot) !== path.dirname(process.env.TV_ADVICE_TEST_FILE)) throw Error('Unexpected advice fixture scope')
+  return { result: Promise.resolve({ root: selectedRoot, files: 1, bytes: stat.size, directories: 1, unreadable: 0,
     roots: [], issues: [], cancelled: false, partial: false, scannedAt: new Date().toISOString(),
     adviceCandidates: hidden ? [] : [{ id: 'test-file', name: path.basename(target), path: target, bytes: stat.size, mtimeMs: stat.mtimeMs }] }),
     getPage: async () => ({ children: [] }), dispose: () => {}, cancel: () => {} }

@@ -40,6 +40,52 @@ test('Deleted files never reappear in any historical range or contribute to the 
   }
 })
 
+test('Growth is the remaining increase, so shrink/regrow cycles cannot multiply occupied space', async t => {
+  const f = await fixture(t), key = 'same-file'
+  f.snapshot(f.now - 60000, [['Downloads/cache.bin', 100 * MB, key]])
+  f.snapshot(f.now - 50000, [['Downloads/cache.bin', 300 * MB, key]])
+  f.snapshot(f.now - 40000, [['Downloads/cache.bin', 150 * MB, key]])
+  assert.equal(f.read({ period: 30, minimumMb: 0 }).added, 50 * MB)
+  const detail = f.read({ period: 30, minimumMb: 0, groupPath: path.join(f.root, 'Downloads') }, true).items[0]
+  assert.equal(detail.beforeBytes, 100 * MB); assert.equal(detail.afterBytes, 150 * MB)
+  f.snapshot(f.now - 30000, [['Downloads/cache.bin', 200 * MB, key]])
+  assert.equal(f.read({ period: 30, minimumMb: 0 }).added, 100 * MB)
+  f.snapshot(f.now - 20000, [['Downloads/cache.bin', 100 * MB, key]])
+  assert.equal(f.read({ period: 30, minimumMb: 0 }).added, 0)
+  assert.deepEqual(f.read({ period: 30, minimumMb: 0 }).groups, [])
+})
+
+test('A decrease before the first growth still belongs to the period opening baseline', async t => {
+  const f = await fixture(t)
+  f.snapshot(f.now - 60000, [['Downloads/cache.bin', 1000 * MB, 'same-file']])
+  f.snapshot(f.now - 50000, [['Downloads/cache.bin', 900 * MB, 'same-file']])
+  f.snapshot(f.now - 40000, [['Downloads/cache.bin', 950 * MB, 'same-file']])
+  assert.equal(f.read({ period: 30, minimumMb: 0 }).added, 0)
+  assert.deepEqual(f.read({ period: 30, minimumMb: 0 }).groups, [])
+})
+
+test('A later clock-dated snapshot cannot inflate the selected period increase for the same file', async t => {
+  const f = await fixture(t)
+  f.snapshot(f.now - 60000, [['Downloads/item.bin', 100 * MB, 'same-file']])
+  f.snapshot(f.now - 40000, [['Downloads/item.bin', 150 * MB, 'same-file']])
+  f.snapshot(f.now + 10000, [['Downloads/item.bin', 200 * MB, 'same-file']])
+  assert.equal(f.read({ period: 1, minimumMb: 0 }).added, 50 * MB)
+  const detail = f.read({ period: 1, minimumMb: 0, groupPath: path.join(f.root, 'Downloads') }, true).items[0]
+  assert.equal(detail.afterBytes, 150 * MB)
+})
+
+test('Moving a grown file retains its increase under its current folder without reviving the old path', async t => {
+  const f = await fixture(t)
+  f.snapshot(f.now - 60000, [['Downloads/before.zip', 100 * MB, 'same-file']])
+  f.snapshot(f.now - 50000, [['Downloads/before.zip', 300 * MB, 'same-file']])
+  f.snapshot(f.now - 40000, [['Archive/renamed.zip', 300 * MB, 'same-file']])
+  const report = f.read({ period: 30, minimumMb: 0 })
+  assert.equal(report.added, 200 * MB)
+  assert.deepEqual(report.groups.map(row => row.path), [path.join(f.root, 'Archive')])
+  const detail = f.read({ period: 30, minimumMb: 0, groupPath: path.join(f.root, 'Archive') }, true)
+  assert.deepEqual(detail.items.map(row => row.name), ['renamed.zip']); assert.equal(detail.items[0].added, 200 * MB)
+})
+
 test('A same-name replacement cannot inherit an old file growth record even without a deletion checkpoint', async t => {
   const f = await fixture(t)
   f.snapshot(f.now - 60000, [])
@@ -111,4 +157,24 @@ test('Reading and expanding recheck actual files without a full scan; deletion a
   assert.deepEqual((await readLive(false)).groups, [])
   assert.deepEqual((await readLive(true)).items, [])
   assert.equal(await fs.readFile(target, 'utf8'), 'a different new file')
+})
+
+test('Missing sampled files do not falsely erase a larger folder, and unverified individual files stay hidden', async t => {
+  const f = await fixture(t), folder = path.join(f.root, 'many')
+  await fs.mkdir(folder)
+  for (let index = 0; index < 10; index++) await fs.writeFile(path.join(folder, index + '.bin'), 'a')
+  await scanMonitor({ root: f.root, database: f.database })
+  for (let index = 0; index < 10; index++) await fs.appendFile(path.join(folder, index + '.bin'), 'growth')
+  await scanMonitor({ root: f.root, database: f.database })
+  for (let index = 0; index < 8; index++) await fs.unlink(path.join(folder, index + '.bin'))
+  const db = openMonitorDatabase(f.database, { readOnly: true })
+  try {
+    const input = { period: 30, minimumMb: 0, groupPath: folder }
+    const report = await verifyMonitorView(db, input, monitorReport(db, input))
+    assert.equal(report.groups.length, 1); assert.equal(report.groups[0].verificationPending, true); assert.equal(report.livePendingGroups, 1)
+    const detail = await verifyMonitorView(db, input, monitorDetails(db, input), { details: true })
+    assert.deepEqual(detail.items.map(row => row.name), ['8.bin', '9.bin']); assert.equal(detail.liveHiddenItems, 8)
+    await fs.rm(folder, { recursive: true })
+    assert.deepEqual((await verifyMonitorView(db, input, monitorReport(db, input))).groups, [])
+  } finally { db.close() }
 })

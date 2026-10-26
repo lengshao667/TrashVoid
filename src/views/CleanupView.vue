@@ -8,13 +8,14 @@ import GuideCallout from '../components/GuideCallout.vue'
 import { cleanupCandidates } from '../utils/cleanup-selection.mjs'
 import { summarizeCleanup, formatBytes, itemBytes } from '../utils/space-summary.mjs'
 import { handlingText } from '../utils/core-explanation.mjs'
-import { cleanupScanNotes } from '../utils/cleanup-scan-summary.mjs'
 
 const props = defineProps({
   groups: { type: Array, required: true },
   scanTruncations: { type: Array, default: () => [] },
   ruleAudit: { type: Object, default: null },
   scanStats: { type: Array, default: () => [] },
+  readStatus: { type: Object, default: null },
+  partial: Boolean,
   ruleError: { type: String, default: null },
   scanToken: { type: String, default: null },
   quickMode: { type: Boolean, default: false },
@@ -63,6 +64,36 @@ const cleanupPercent = computed(() => cleanupProgress.value.total > 0
 
 function selectSafe() { if (!locked.value) selected.value = safeItems.value.map(item => item.id) }
 function clearSelection() { if (!locked.value) selected.value = [] }
+async function selectCaution() {
+  if (locked.value) return
+  const caution = candidates.value.filter(item => item.risk === 'caution')
+  if (!caution.length) return
+  try {
+    await ElMessageBox.confirm(
+      `这 ${caution.length} 个文件属于需确认项目。清理后相关软件或游戏下次打开时可能需要重新缓存，正在使用或正在写入的文件会自动跳过。`,
+      '把需确认的也勾上',
+      { confirmButtonText: '勾上这些', cancelButtonText: '再看看', type: 'warning' }
+    )
+  } catch { return }
+  selected.value = [...new Set([...selected.value, ...caution.map(item => item.id)])]
+}
+// Groups the scan deliberately held back, so the review dialog can show the reason next to the
+// rule's own "what happens after deleting" wording instead of only a count in the scan details.
+const deferredGroups = computed(() => props.scanStats.map(row => {
+  const num = value => Number.isSafeInteger(value) && value > 0 ? value : 0
+  const reasons = []
+  const extraPreserved = num(row.preservedFiles) - num(row.ignoredFiles)
+  if (extraPreserved > 0) reasons.push(`${extraPreserved} 个用途需要保留或仍未确认`)
+  if (num(row.tooNewFiles)) reasons.push(`${num(row.tooNewFiles)} 个还没到保留期限`)
+  if (num(row.excludedByPattern)) reasons.push(`${num(row.excludedByPattern)} 个名称或目录结构不符合规则`)
+  if (num(row.unreadableCount)) reasons.push(`${num(row.unreadableCount)} 个位置读不到（可能需要管理员权限）`)
+  if (num(row.matchedFiles) > 0 || num(row.eligibleFiles) > 0) {
+    if (row.softwareRunning) reasons.push('相关软件正在运行，关掉再扫一次就能清理')
+    if (row.servicesRunning) reasons.push('相关服务还没确认停止')
+    if (['unknown', 'out-of-range'].includes(row.ruleCompatibilityStatus)) reasons.push('软件版本没通过核对')
+  }
+  return { key: row.ruleId || row.root, label: row.ruleLabel || row.ruleId || row.root, reasons, result: row.ruleResult || null }
+}).filter(row => row.reasons.length))
 function keepItems(items) {
   if (locked.value) return
   const ids = new Set(items.map(item => item.id))
@@ -84,13 +115,6 @@ function toggleDetails(key) {
   expandedBuckets.value = expanded
 }
 function selectSafeFromGuide() { selectSafe(); emit('guide-next', 'finish') }
-function truncationReason(item) {
-  if (item.reason === 'unreadable') return '有 ' + (item.unreadableCount || 1) + ' 个位置无法读取，其他可读位置已继续扫描'
-  if (item.reason === 'result-limit') return '已统计 ' + item.matched + ' 个匹配文件，清单列出 ' + item.collected + ' 个；其余 ' + item.omitted + ' 个不会在本次清理' + (item.unreadableCount ? '。另有 ' + item.unreadableCount + ' 个位置无法读取' : '')
-  return item.reason === 'file-limit'
-    ? '已扫描 ' + item.collected + ' 项，达到本条规则的数量上限'
-    : '已扫描 ' + item.collected + ' 项，达到本条规则的时间上限'
-}
 function openItemLocation(item) { return locatePath(item.path) }
 
 onMounted(() => {
@@ -172,15 +196,6 @@ async function submit() {
         <el-button :disabled="locked" @click="selectionDialogOpen = true">调整项目</el-button>
       </div>
     </header>
-    <div v-if="scanTruncations.length || ruleAudit?.duplicateTargetCount || cleanupScanNotes(scanStats).length" class="cleanup-summary">
-      <details>
-        <summary>{{ scanTruncations.length ? scanTruncations.length + ' 条清理规则有补充说明' : '扫描说明' }}</summary>
-        <p>只处理已选且列在本次清单中的文件。</p>
-        <p v-for="note in cleanupScanNotes(scanStats)" :key="note">{{ note }}</p>
-        <p v-for="item in scanTruncations" :key="item.id + item.ruleRoot">{{ item.ruleLabel }}：{{ truncationReason(item) }}</p>
-        <p v-if="ruleAudit?.duplicateTargetCount">已合并重复规则，同一文件不会重复清理。</p>
-      </details>
-    </div>
     <p v-if="ruleError" class="cleanup-error" role="alert">清理规则未能正常加载，请返回重新扫描。{{ ruleError }}</p>
     <GuideCallout v-if="!quickMode && guideActive && guideStep === 'cleanup'" :step="4"
       title="核对本次清理清单" description="已选好低风险缓存。可展开查看文件和位置，或用“调整项目”更改本次选择。"
@@ -201,7 +216,7 @@ async function submit() {
         <div v-if="expandedBuckets.has(bucket.key)" class="plan-files data-table readable-table">
           <div class="data-head"><span>文件名及位置</span><span>大小</span><span>操作</span></div>
           <div v-for="item in visibleFiles(bucket)" :key="item.id" class="cleanup-item data-row">
-            <div class="data-cell"><strong class="data-title">{{ item.name }}</strong><span class="data-path">{{ item.path }}</span></div>
+            <div class="data-cell"><LocalExplainButton class="data-title" :path="item.path" :label="item.name" as-title /><span class="data-path">{{ item.path }}</span></div>
             <strong class="data-size">{{ formatBytes(itemBytes(item)) }}</strong>
             <div class="data-actions"><FileActionMenu :context="item.name"><el-button size="small" @click="openItemLocation(item)">位置</el-button><el-button size="small" text :disabled="locked" @click="keepItems([item])">本次保留</el-button></FileActionMenu></div>
           </div>
@@ -224,7 +239,7 @@ async function submit() {
 
     <el-dialog v-model="selectionDialogOpen" title="调整本次清理" width="min(840px, 94vw)" destroy-on-close :close-on-click-modal="!locked" :close-on-press-escape="!locked">
       <p class="choice-note">勾选的文件会进入本次清单，点击“确认清理”后才会处理。</p>
-      <div class="choice-tools"><el-button size="small" :disabled="locked" @click="selectSafe">只选低风险</el-button><el-button size="small" :disabled="locked" @click="clearSelection">清空选择</el-button><el-button v-if="desktopExclusionsAvailable" size="small" :disabled="locked" @click="openExclusionManager">管理忽略项</el-button></div>
+      <div class="choice-tools"><el-button size="small" :disabled="locked" @click="selectSafe">只选低风险</el-button><el-button size="small" :disabled="locked || !candidates.some(item => item.risk === 'caution')" @click="selectCaution">连需确认的也勾上</el-button><el-button size="small" :disabled="locked" @click="clearSelection">清空选择</el-button><el-button v-if="desktopExclusionsAvailable" size="small" :disabled="locked" @click="openExclusionManager">管理忽略项</el-button></div>
       <section v-for="group in choiceGroups" :key="group.key" class="choice-group">
         <h3>{{ group.title }}</h3>
         <p v-if="group.key === 'caution'" class="choice-note">这些项目需要主动勾选，并在清理前再次确认。</p>
@@ -236,13 +251,22 @@ async function submit() {
             <el-checkbox-group v-model="selected" class="choice-files">
               <div v-for="item in visibleFiles(bucket, 'choice:')" :key="item.id" class="choice-file">
                 <el-checkbox :value="item.id" :disabled="locked" :aria-label="'选择 ' + item.name" />
-                <div><strong>{{ item.name }}</strong><small>{{ item.path }}</small><small v-if="item.risk === 'caution' && !bucket.handling">{{ handlingText(item) }}</small></div>
+                <div><LocalExplainButton :path="item.path" :label="item.name" as-title /><small>{{ item.path }}</small><small v-if="item.risk === 'caution' && !bucket.handling">{{ handlingText(item) }}</small></div>
                 <span>{{ formatBytes(itemBytes(item)) }}</span>
                 <div><FileActionMenu :context="item.name"><el-button size="small" @click="openItemLocation(item)">位置</el-button><LocalExplainButton :path="item.path" /><el-button v-if="desktopExclusionsAvailable" size="small" :disabled="locked" @click="excludeItem(item)">以后忽略</el-button></FileActionMenu></div>
               </div>
             </el-checkbox-group>
             <el-pagination v-if="bucket.items.length > FILE_PAGE_SIZE" class="cleanup-pagination" small :page-size="FILE_PAGE_SIZE" :total="bucket.items.length" :current-page="filePage(bucket, 'choice:')" layout="prev, pager, next" @current-change="filePages['choice:' + bucket.key] = $event" />
           </details>
+        </div>
+      </section>
+      <section v-if="deferredGroups.length" class="choice-group">
+        <h3>暂时不能清理</h3>
+        <p class="choice-note">这些项目被规则挡住了，不能勾选。下面写清原因和删掉会怎样，方便你判断要不要处理之后再扫一次。</p>
+        <div v-for="row in deferredGroups" :key="row.key" class="choice-bucket">
+          <div class="choice-bucket-head"><strong>{{ row.label }}</strong><span>{{ row.reasons.length }} 项原因</span></div>
+          <p class="choice-note">{{ row.reasons.join('，') }}。</p>
+          <p v-if="row.result" class="choice-note">删掉会怎样：{{ row.result }}</p>
         </div>
       </section>
       <el-empty v-if="!choiceGroups.length" description="本次未扫描到可处理的文件" />
@@ -258,6 +282,7 @@ async function submit() {
 </template>
 
 <style scoped>
+.choice-file{font-size:13px;line-height:1.6}
 .cleanup-head-actions,.choice-tools{display:flex;flex-wrap:wrap;gap:8px}.cleanup-summary{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:0 0 14px;font-size:14px}.cleanup-summary details{font-size:12px;color:#7b6527}.cleanup-summary p{font-size:12px}.cleanup-plan{margin-bottom:22px;border:1px solid #d8e6e1;border-radius:10px;overflow:hidden;background:white}.cleanup-plan-bucket+.cleanup-plan-bucket{border-top:1px solid #d8e6e1}.plan-bucket-head{display:grid;grid-template-columns:minmax(200px,1fr) 95px 110px 95px;align-items:center;gap:16px;padding:13px 16px;background:#edf8f3}.plan-toggle{display:flex;gap:10px;align-items:center;border:0;padding:4px 0;background:none;color:#236d58;cursor:pointer;text-align:left;font:inherit;min-width:0}.plan-toggle strong{overflow-wrap:anywhere;font-size:14px}.plan-count,.plan-size{font-size:13px;text-align:right}.plan-toggle:focus-visible,summary:focus-visible{outline:3px solid #86c5ea;outline-offset:2px}.plan-files{--data-columns:minmax(240px,1fr) 110px 190px;--data-min-width:580px;border:0;border-radius:0}.load-more{margin:12px 16px}.cleanup-bar{position:sticky;bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:auto;padding:14px 18px;border:1px solid #d6e6df;border-radius:10px;background:#fff;z-index:2;font-size:14px}.cleanup-progress{flex:1;display:grid;gap:5px;min-width:0}.cleanup-progress small{color:#63758b;font-size:12px;overflow-wrap:anywhere}.cleanup-error{padding:10px 12px;background:#fff0ef;color:#a33535;border-radius:8px;overflow-wrap:anywhere;font-size:13px}.choice-note{color:#63758b;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.choice-group h3{font-size:15px;margin:20px 0 10px}.choice-bucket{padding:12px 0;border-top:1px solid #e1e8ef}.choice-bucket-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.choice-bucket-head strong{flex:1}.choice-bucket-head>span{font-size:12px;color:#63758b}.choice-bucket summary{font-size:12px;color:#3974a1;cursor:pointer;margin-bottom:8px}.choice-file{display:grid;grid-template-columns:24px minmax(160px,1fr) 85px 160px;gap:10px;align-items:start;padding:10px 0;border-top:1px solid #e4eaf0}.choice-file strong{font-size:13px}.choice-file small{display:block;font-size:11px;line-height:1.6;color:#63758b;overflow-wrap:anywhere}.choice-file>span{font-size:12px}.choice-file>div:last-child{display:flex;flex-wrap:wrap;gap:6px}.exclusion-item{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:10px 0;font-size:12px;overflow-wrap:anywhere}@media(max-width:700px){.cleanup-summary{flex-wrap:wrap}.plan-bucket-head{grid-template-columns:1fr auto auto;gap:8px}.plan-toggle{grid-column:1/-1}.plan-count{text-align:left}.choice-file{grid-template-columns:24px minmax(0,1fr) 75px}.choice-file>div:last-child{grid-column:2/-1}.cleanup-bar{padding:12px;flex-wrap:wrap;gap:10px}}
 .choice-file{line-height:1.6}.choice-file>div{min-width:0}.choice-file strong{display:block;line-height:1.55;overflow-wrap:anywhere}.choice-file>span{white-space:nowrap}.choice-file .el-checkbox{margin-right:0}.choice-file>div:last-child .el-button{margin-left:0}
 </style>

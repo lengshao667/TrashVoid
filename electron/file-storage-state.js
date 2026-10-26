@@ -8,17 +8,71 @@ const PROBE_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-Add-Type -TypeDefinition @'
+Add-Type -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Xml.dll', 'System.Runtime.Serialization.dll') -TypeDefinition @'
 using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Text;
+using System.Runtime.Serialization.Json;
+public sealed class TvStorageAttributeRequest {
+  public long id;
+  public string[] paths;
+  public bool siblings;
+}
+public sealed class TvStorageAttributeResponse {
+  public long id;
+  public TvStorageAttributeRow[] rows;
+}
 public sealed class TvStorageAttributeRow {
   public string state = "local";
   public int attributes;
   public int errorCode;
 }
 public static class TvStorageAttributeProbe {
+  public static void Serve() {
+    var input = new DataContractJsonSerializer(typeof(TvStorageAttributeRequest));
+    var output = new DataContractJsonSerializer(typeof(TvStorageAttributeResponse));
+    string line;
+    while ((line = Console.ReadLine()) != null) {
+      try {
+        TvStorageAttributeRequest request;
+        using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(line))) request = (TvStorageAttributeRequest)input.ReadObject(stream);
+        if (request.paths == null || request.paths.Length == 0 || request.paths.Length > 128) throw new ArgumentException();
+        var response = new TvStorageAttributeResponse { id = request.id, rows = request.siblings ? ReadSiblings(request.paths) : Read(request.paths) };
+        using (var stream = new MemoryStream()) {
+          output.WriteObject(stream, response);
+          Console.WriteLine(Encoding.UTF8.GetString(stream.ToArray()));
+        }
+      } catch { Console.WriteLine("{}"); }
+    }
+  }
+  public static TvStorageAttributeRow[] ReadSiblings(string[] targets) {
+    string parent = Path.GetDirectoryName(Path.GetFullPath(targets[0]));
+    for (int i = 0; i < targets.Length; i++) {
+      if (!String.Equals(parent, Path.GetDirectoryName(Path.GetFullPath(targets[i])), StringComparison.Ordinal)) throw new ArgumentException();
+    }
+    // This fresh parent walk belongs only to this bounded metadata batch, never
+    // a cached verdict. Directories are checked again before their enumeration.
+    var parentState = Read(new string[] { parent })[0];
+    var rows = new TvStorageAttributeRow[targets.Length];
+    if (parentState.state != "local") {
+      for (int i = 0; i < rows.Length; i++) rows[i] = parentState;
+      return rows;
+    }
+    Parallel.For(0, targets.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i => {
+      var row = new TvStorageAttributeRow(); rows[i] = row;
+      try {
+        row.attributes = (int)File.GetAttributes(targets[i]);
+        if ((row.attributes & 0x541000) != 0) row.state = "offline";
+        else if ((row.attributes & 0x400) != 0) row.state = "reparse";
+      } catch (Exception error) {
+        while (error.InnerException != null) error = error.InnerException;
+        row.state = "unreadable"; row.errorCode = error.HResult & 0xffff;
+      }
+    });
+    return rows;
+  }
   public static TvStorageAttributeRow[] Read(string[] targets) {
     var rows = new TvStorageAttributeRow[targets.Length];
     Parallel.For(0, targets.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i => {
@@ -48,13 +102,7 @@ public static class TvStorageAttributeProbe {
   }
 }
 '@
-while ($null -ne ($tvLine = [Console]::ReadLine())) {
-  try {
-    $tvRequest = $tvLine | ConvertFrom-Json
-    $tvRows = [TvStorageAttributeProbe]::Read([string[]]$tvRequest.paths)
-    [Console]::WriteLine((@{ id=$tvRequest.id; rows=@($tvRows) } | ConvertTo-Json -Compress -Depth 4))
-  } catch { [Console]::WriteLine('{}') }
-}
+[TvStorageAttributeProbe]::Serve()
 `
 
 let helper, output = '', requestId = 0, idleTimer
@@ -102,17 +150,18 @@ function startHelper() {
   const failed = () => { if (helper === child) stopHelper(new Error('无法检查 Windows 文件属性。')) }
   child.on('error', failed); child.on('close', failed); child.stdin.on('error', failed)
 }
-async function readWindowsPathStates(paths) {
+async function readWindowsPathStates(paths, { siblings = false } = {}) {
   if (process.platform !== 'win32') return paths.map(() => ({ state: 'local' }))
   if (!Array.isArray(paths) || !paths.length || paths.length > 128 || paths.some(target => typeof target !== 'string' || !path.isAbsolute(target) || target.includes('\0'))) {
     throw new Error('文件属性检查路径无效。')
   }
+  if (siblings && paths.some(target => path.dirname(path.resolve(target)) !== path.dirname(path.resolve(paths[0])))) throw Error('批量属性检查只能包含同一文件夹中的文件。')
   clearTimeout(idleTimer); startHelper(); referenceHelper(true)
   const id = ++requestId
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => stopHelper(new Error('Windows 文件属性检查超时。')), 6000)
     requests.set(id, { count: paths.length, resolve, reject, timer })
-    helper.stdin.write(JSON.stringify({ id, paths }) + '\n')
+    helper.stdin.write(JSON.stringify({ id, paths, siblings }) + '\n')
   })
 }
 
@@ -164,4 +213,5 @@ async function assertLocalStoragePath(target, options) {
   if (!decision.allowed) throw Object.assign(new Error(decision.message), { code: decision.code, storageMessage: decision.message })
 }
 
-module.exports = { inspectStoragePath, assertLocalStoragePath, storageFailure, readWindowsPathStates, stateDecision }
+const readWindowsSiblingStates = paths => readWindowsPathStates(paths, { siblings: true })
+module.exports = { inspectStoragePath, assertLocalStoragePath, storageFailure, readWindowsPathStates, readWindowsSiblingStates, stateDecision }

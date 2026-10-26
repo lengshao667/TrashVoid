@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
+const { cacheFileLayoutAllows, STEAM_CACHE_LAYOUTS } = require('./cache-file-layout')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 
@@ -192,8 +193,11 @@ function ruleMatchesSample(rule, samplePath) {
     }
   }
 
+  if (!cacheFileLayoutAllows(rule.target.fileLayout, sampleSegments.slice(targetSegments.length).join('\\'))) return false
   if (rule.target.operation === 'delete-children') return true
-  if (sampleSegments.length !== targetSegments.length + 1) return false
+  if (rule.target.recursive) {
+    if (sampleSegments.length !== targetSegments.length + 2 || !new RegExp(rule.profilePattern, 'i').test(sampleSegments[targetSegments.length])) return false
+  } else if (sampleSegments.length !== targetSegments.length + 1) return false
   const filename = sampleSegments.at(-1)
   const included = rule.target.includePatterns.some((pattern) => matchesFilePattern(filename, pattern))
   const excluded = rule.target.excludePatterns?.some((pattern) => matchesFilePattern(filename, pattern))
@@ -256,9 +260,31 @@ function validateRule(rule) {
     throw new Error(`Cleanup rule target is too broad: ${rule.id}`)
   }
   validateRuleTargetScope(rule, normalizedTemplate)
+  if (rule.target.fileLayout != null) {
+    const steam = STEAM_CACHE_LAYOUTS[rule.target.fileLayout]
+    const validScope = rule.target.fileLayout === 'pip-http-v2'
+      ? normalizedTemplate === '%LOCALAPPDATA%\\PIP\\CACHE\\HTTP-V2' && ['python.exe', 'pythonw.exe', 'pip.exe'].every(name => rule.processNames?.includes(name))
+      : steam && normalizedTemplate === ('%LOCALAPPDATA%\\' + steam.relativeRoot).toUpperCase()
+        && ['steam.exe', 'steamwebhelper.exe', 'gameoverlayui.exe'].every(name => rule.processNames?.includes(name))
+    if (!validScope || rule.target.operation !== 'delete-children' || rule.risk !== 'caution' || rule.category !== 'app-cache'
+      || !Number.isInteger(rule.minAgeHours) || rule.minAgeHours < 168 || rule.requiresSoftwareClosed !== true) {
+      throw new Error(`Cache layout cleanup is restricted to reviewed cache directories: ${rule.id}`)
+    }
+  }
+  // Only reviewed WER report folders may use two-level filename matching.
+  // Other delete-matches rules remain restricted to direct children.
+  if (rule.target.recursive != null && (rule.target.recursive !== true
+    || normalizedTemplate !== '%PROGRAMDATA%\\MICROSOFT\\WINDOWS\\WER\\REPORTARCHIVE'
+    || rule.target.operation !== 'delete-matches' || rule.category !== 'diagnostic' || rule.risk !== 'caution'
+    || !Number.isInteger(rule.minAgeHours) || rule.minAgeHours < 720
+    || rule.profilePattern !== '^(AppCrash|AppHang|Critical|NonCritical|Kernel|BEX|BEX64|BlueScreen|CLR20r3)_[^\\\\/]+$'
+    || !rule.target.includePatterns?.length
+    || !rule.target.includePatterns.every(pattern => ['Report.wer', '*.dmp', '*.mdmp', '*.hdmp'].includes(pattern)))) {
+    throw new Error(`Recursive filename cleanup is restricted to reviewed WER reports: ${rule.id}`)
+  }
   if (rule.target.operation === 'delete-file' && (
     normalizedTemplate !== '%WINDIR%\\MEMORY.DMP' || rule.risk !== 'caution'
-    || Number(rule.minAgeHours) < 48 || rule.target.includePatterns || rule.target.excludePatterns
+    || !Number.isInteger(rule.minAgeHours) || rule.minAgeHours < 48 || rule.target.includePatterns || rule.target.excludePatterns
   )) throw new Error(`Single-file cleanup is restricted to reviewed system crash dumps: ${rule.id}`)
   const exactSystemTargets = new Set([
     '%WINDIR%\\TEMP',
@@ -589,6 +615,9 @@ async function buildCleanupRuleCandidates({ drive, environment = process.env, de
         ruleMinAgeHours: rule.minAgeHours || 0,
         ruleCategory: rule.category,
         cleanupOperation: rule.target.operation,
+        ruleFileLayout: rule.target.fileLayout,
+        ruleRecursive: rule.target.recursive === true,
+        profilePattern: rule.profilePattern,
         includePatterns: rule.target.includePatterns || [],
         excludePatterns: rule.target.excludePatterns || [],
         requiresSoftwareClosed,

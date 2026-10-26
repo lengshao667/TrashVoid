@@ -6,6 +6,7 @@ const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.
 async function run() {
   const archive = process.argv[2]
   if (!archive || !path.isAbsolute(archive)) throw Error('An absolute verified app.asar is required')
+  const packaged = (await fs.stat(archive)).isFile() && path.extname(archive) === '.asar'
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-advice-ipc-'))
   const fileDirectory = await fs.mkdtemp(path.join(process.cwd(), '.trashvoid-advice-ipc-'))
   const target = path.join(fileDirectory, 'test.mp4')
@@ -17,10 +18,11 @@ async function run() {
     electron = await _electron.launch({ executablePath: path.resolve(require('../package.json').build.electronDist, 'electron.exe'), args: [path.resolve('scripts/fixtures/space-advice-production-main.cjs')], env })
     const page = await electron.firstWindow()
     await page.waitForFunction(() => Boolean(window.trashVoidAPI?.keepSpaceAdvice))
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async root => {
       const api = window.trashVoidAPI
       const errorOf = async fn => { try { await fn(); return '' } catch (error) { return error.message } }
-      const snapshot = await api.scanCapacity('C:', 'advice-ipc-test')
+      const snapshot = await api.scanCapacity('C:', 'advice-ipc-test', { root })
+      if (snapshot.root !== root || snapshot.wholeDrive || snapshot.usedSpaceDifference !== null) throw Error('Folder advice was mislabeled as a whole-volume scan')
       const file = snapshot.advice.groups.flatMap(group => group.items).find(item => item.id === 'test-file')
       if (!file) throw Error('File fixture missing')
       const badToken = await errorOf(() => api.keepSpaceAdvice('wrong-token', file.id))
@@ -33,7 +35,7 @@ async function run() {
       await api.restoreSpaceAdvice(file.preferenceKey)
       const restored = await api.listSpaceAdviceKept()
       await api.keepSpaceAdvice(snapshot.adviceToken, file.id)
-      const next = await api.scanCapacity('C:', 'advice-ipc-test-2')
+      const next = await api.scanCapacity('C:', 'advice-ipc-test-2', { root })
       const staleToken = await errorOf(() => api.keepSpaceAdvice(snapshot.adviceToken, file.id))
       const hiddenAfterScan = !next.advice.groups.flatMap(group => group.items).some(item => item.preferenceKey === file.preferenceKey)
       const liveRestore = await api.restoreSpaceAdvice(file.preferenceKey, next.adviceToken)
@@ -46,7 +48,7 @@ async function run() {
         staleToken, token: next.adviceToken, preferenceKey: file.preferenceKey, hiddenAfterScan,
         restoreStatus: liveRestore.status, restoredName: fresh.name, freshProtected, expiredRestoreStatus: expiredRestore.status,
         expiredRestoreGroups: expiredRestore.groups.length }
-    })
+    }, fileDirectory)
     assert.match(result.badToken, /过期/); assert.match(result.badId, /不可保留/)
     assert.match(result.blockedTrash, /已保留/); assert.match(result.blockedUninstall, /变化或过期/)
     assert.equal(result.saved, 2); assert.equal(result.restored, 1); assert.equal(result.nextKept, 2); assert.match(result.staleToken, /过期/)
@@ -65,12 +67,16 @@ async function run() {
     assert.equal((await fs.stat(target)).size, 201 * 1024 ** 2)
     const document = JSON.parse(await fs.readFile(path.join(env.TV_ADVICE_TEST_DATA, 'space-advice-kept.json'), 'utf8'))
     assert.equal(document.items.length, 1)
-    console.log(JSON.stringify({ passed: true, realPackagedMainAndPreload: true, controlledScanFixture: true,
+    console.log(JSON.stringify({ passed: true, artifactKind: packaged ? 'asar' : 'source-directory', realPackagedMainAndPreload: packaged, realMainAndPreload: true, controlledScanFixture: true,
       checks: ['persistent keep and restore', 'kept trash and uninstall rejected', 'bad identity and stale/foreign tokens rejected', 'file untouched'], output }))
   } finally {
     if (electron) await electron.close()
     if (path.dirname(path.resolve(fileDirectory)) !== process.cwd() || !path.basename(fileDirectory).startsWith('.trashvoid-advice-ipc-')) throw Error('Unsafe fixture cleanup path')
     await fs.rm(fileDirectory, { recursive: true, force: true })
+    // Every run used to leave its Temp workspace behind, one unused directory per release check.
+    // The output path is printed before this point, so set TV_KEEP_ADVICE_OUTPUT=1 to inspect it.
+    if (!process.env.TV_KEEP_ADVICE_OUTPUT && path.dirname(path.resolve(output)) === path.resolve(os.tmpdir())
+      && path.basename(output).startsWith('tv-advice-ipc-')) await fs.rm(output, { recursive: true, force: true })
   }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })

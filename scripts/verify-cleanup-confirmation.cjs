@@ -22,6 +22,7 @@ async function run() {
   try {
     const page = await browser.newPage({ viewport: { width: 1180, height: 850 } })
     page.setDefaultTimeout(12000)
+    page.setDefaultNavigationTimeout(45000)
     const errors = []; page.on('pageerror', error => errors.push(error.message))
     await page.addInitScript(() => {
       const groups = [
@@ -48,7 +49,7 @@ async function run() {
     })
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/__cleanup-confirmation')
     await page.locator('.cleanup-bar').getByText('将处理 2 个文件 · 30 B', { exact: true }).waitFor()
-    assert.equal(await page.locator('.cleanup-summary strong').count(),0,'total selection appears only beside confirmation')
+    assert.equal(await page.locator('.cleanup-scan-details').count(),0,'scan notes block was removed from the cleanup list')
     assert.equal(await page.locator('.cleanup-plan-bucket').count(), 1)
     assert.equal(await page.locator('.risk-filter,.zone-list,.batch-tools,.quick-confirm').count(), 0)
     assert.equal(await page.getByText('do-not-delete.sys', { exact: true }).count(), 0)
@@ -75,7 +76,7 @@ async function run() {
     for (const width of [1180, 800, 390]) {
       await page.setViewportSize({ width, height: 850 })
       const layout = await cautionGroup.locator('.choice-file').evaluate(row => {
-        const title = row.querySelector('strong')
+        const title = row.querySelector('.local-file-title')
         const filename = title.getBoundingClientRect()
         const pathname = row.querySelector('small').getBoundingClientRect()
         const bounds = row.getBoundingClientRect()

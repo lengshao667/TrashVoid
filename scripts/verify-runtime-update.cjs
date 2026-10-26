@@ -1,15 +1,17 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
-const os = require('node:os')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
+const { createArtifact } = require('./temp-artifacts.cjs')
 const hash = async file => createHash('sha256').update(await fs.readFile(file)).digest('hex')
 
 async function run() {
   const [candidate, existing] = process.argv.slice(2)
   if (!path.isAbsolute(candidate || '') || !path.isAbsolute(existing || '')) throw Error('Pass verified candidate and read-only existing runtime directories')
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-runtime-update-'))
+  const artifact = await createArtifact(path.resolve(__dirname, '..')), root = artifact.output
+  let passed = false
+  try {
   async function seed(name) {
     const directory = path.join(root, name, 'TrashVoid')
     await fs.mkdir(path.join(directory, 'resources'), { recursive: true })
@@ -62,5 +64,7 @@ async function run() {
   assert.equal(await hash(path.join(failed, 'TrashVoid.exe')), originalExeHash)
   console.log(JSON.stringify({ passed: true, realInstalledRuntimeTouched: false, output: root,
     checks: ['read-only preflight', 'complete runtime and archive update', 'one prior runtime retained', 'owned older backup recycled', 'unowned directory retained', 'same version does not replace twice', 'unknown user files stop replacement', 'post-swap failure rolls back'] }))
+  passed = true
+  } finally { await artifact.seal(passed) }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })

@@ -414,7 +414,7 @@ const PURPOSE_RULES = [
   },
   {
     category: 'media', label: '影音软件', confidence: 0.96,
-    pattern: /腾讯视频|爱奇艺|iqiyi|优酷|youku|哔哩哔哩|bilibili|vlc|potplayer|mpv|windows media player|kodi/,
+    pattern: /腾讯视频|爱奇艺|iqiyi|优酷|youku|哔哩哔哩|bilibili|\bvlc\b|potplayer|\bmpv\b|windows media player|kodi/,
     summary: (name) => `${name} 是用于播放或观看视频、音频内容的影音软件。`
   },
   {

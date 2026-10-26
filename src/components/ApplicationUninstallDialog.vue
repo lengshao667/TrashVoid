@@ -12,6 +12,7 @@ const api = window.trashVoidAPI
 const visible = ref(false), state = ref('idle'), selection = ref(null), preview = ref(null), job = ref(null), error = ref(''), remainder = ref(null), checkingRemainder = ref(false)
 const residueBusy = ref(false)
 const inspectedJobId = ref('')
+const stoppingPreparation = ref(false)
 let timer, request = 0
 const busy = computed(() => residueBusy.value || ['preparing', 'starting', 'running'].includes(state.value))
 const title = computed(() => `卸载${preview.value?.name || selection.value?.name ? ' · ' + (preview.value?.name || selection.value.name) : '应用'}`)
@@ -58,7 +59,17 @@ async function execute() {
     updateJob(await api.executeApplicationUninstall(preview.value.token))
     if (job.value.state === 'running') timer = setTimeout(() => poll(), 800)
   } catch (e) { error.value = errorText(e, '未能启动卸载。'); state.value = 'error' }
+  finally { stoppingPreparation.value = false }
 }
+async function stopPreparation() {
+  if (stoppingPreparation.value || state.value !== 'starting') return
+  stoppingPreparation.value = true
+  try {
+    const result = await api.cancelUninstallPreparation()
+    if (!result.stopped) error.value = '卸载程序已经启动，请等待程序完成。'
+  } catch (e) { stoppingPreparation.value = false; error.value = errorText(e, '停止请求没有成功，请重试。') }
+}
+function stopRemainder() { api?.cancelAdvancedScan?.('residue') }
 async function inspectRemainder() {
   if (checkingRemainder.value || residueBusy.value || !job.value?.canInspectRemainder) return
   const current = request
@@ -72,11 +83,11 @@ function openResiduePage() {
   close()
   window.dispatchEvent(new CustomEvent('trashvoid-open-leftovers', { detail: { historyId } }))
 }
-function close() { if (!busy.value) { request++; clearTimer(); visible.value = false } }
+function close() { if (!busy.value) { stopRemainder(); request++; clearTimer(); visible.value = false } }
 function retryPreparation() { begin({ detail: selection.value }) }
 function residueChanged() { emit('changed'); window.dispatchEvent(new CustomEvent('trashvoid-applications-changed', { detail: { status: 'residue-cleaned' } })) }
 onMounted(() => window.addEventListener('trashvoid-uninstall-request', begin))
-onBeforeUnmount(() => { request++; clearTimer(); window.removeEventListener('trashvoid-uninstall-request', begin) })
+onBeforeUnmount(() => { stopRemainder(); request++; clearTimer(); window.removeEventListener('trashvoid-uninstall-request', begin) })
 </script>
 
 <template>
@@ -86,12 +97,15 @@ onBeforeUnmount(() => { request++; clearTimer(); window.removeEventListener('tra
       <template v-if="preview">
         <p class="uninstall-meta">{{ [preview.publisher, preview.version].filter(Boolean).join(' · ') }}</p>
         <p v-if="state === 'ready'">{{ plainLanguage(preview.description) }}</p>
+        <p v-if="preview.kind !== 'appx' && preview.scopePath" class="uninstall-path">卸载前只核对这个应用目录：{{ preview.scopePath }}。不会扫描整个磁盘。</p>
       </template>
       <el-progress v-if="busy" :percentage="100" indeterminate :show-text="false" />
-      <p v-if="state === 'starting'">正在启动卸载程序…</p>
+      <p v-if="state === 'starting'">正在核对原安装目录，完成后再启动卸载程序…</p>
+      <el-button v-if="state === 'starting'" size="small" :disabled="stoppingPreparation" @click="stopPreparation">{{ stoppingPreparation ? '正在停止检查…' : '停止检查，不启动卸载' }}</el-button>
       <p v-else-if="job" :class="{ 'uninstall-success': job.state === 'removed' }">{{ plainLanguage(job.message) }}</p>
       <p v-if="job?.historyWarning" class="uninstall-error" role="status">{{ job.historyWarning }}</p>
       <ScanProgress v-if="checkingRemainder" label="正在检查卸载后留下的文件，不会自动删除…" />
+      <el-button v-if="checkingRemainder" size="small" @click="stopRemainder">停止残留检查</el-button>
       <p v-if="error" class="uninstall-error" role="alert">{{ error }}</p>
       <div v-if="state === 'unavailable'" class="uninstall-remainder" role="status">
         <p><strong>{{ preview.diagnostic.title }}</strong></p>

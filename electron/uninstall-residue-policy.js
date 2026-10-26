@@ -57,7 +57,9 @@ async function noLinks(target, { filesystem = fs, allowMissing = false, storageP
   return true
 }
 
-async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500, now = Date.now, storageProbe = inspectStoragePath, fresh = false } = {}) {
+async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500, now = Date.now, storageProbe = inspectStoragePath, fresh = false, signal } = {}) {
+  const check = () => { if (signal?.aborted) throw Object.assign(Error('目录检查已停止。'), { code: 'ABORT_ERR' }) }
+  check()
   const shared = require('./unified-runtime').unifiedRuntime()
   if (shared && filesystem === fs && !fresh) {
     try {
@@ -65,12 +67,18 @@ async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500
       if (!await noLinks(root, { filesystem, storageProbe })) return { files: [], partial: true, rootStamp: null }
       const rootStat = await filesystem.lstat(root, { bigint: true })
       if (!rootStat.isDirectory()) return { files: [], partial: true, rootStamp: null }
-      return shared.read(snapshot.root, reader => ({
-        files: [...reader.files(root)].map(row => ({ path: row.path, bytes: row.bytes, links: row.links,
-          stamp: statStamp({ dev: row.fileIdentity.dev, ino: row.fileIdentity.ino, size: row.bytes, mtimeNs: row.mtimeNs, ctimeNs: row.ctimeNs, birthtimeNs: row.birthtimeNs }) })),
-        partial: reader.measure(root).partial, rootStamp: rootStamp(rootStat)
-      }))
-    } catch (error) { return { files: [], partial: error.code !== 'ENOENT', rootStamp: null, missing: error.code === 'ENOENT' } }
+      return shared.read(snapshot.root, async reader => {
+        const files = []
+        for (const row of reader.files(root)) {
+          check()
+          files.push({ path: row.path, bytes: row.bytes, links: row.links,
+            stamp: statStamp({ dev: row.fileIdentity.dev, ino: row.fileIdentity.ino, size: row.bytes, mtimeNs: row.mtimeNs, ctimeNs: row.ctimeNs, birthtimeNs: row.birthtimeNs }) })
+          if (files.length % 128 === 0) await new Promise(resolve => setImmediate(resolve))
+        }
+        check()
+        return { files, partial: reader.measure(root).partial, rootStamp: rootStamp(rootStat) }
+      })
+    } catch (error) { check(); if (shared.scopeManaged && error.code !== 'ENOENT') throw error; return { files: [], partial: error.code !== 'ENOENT', rootStamp: null, missing: error.code === 'ENOENT' } }
   }
   if (shared && fresh) { maxEntries = Infinity; maxMs = Infinity }
   const files = [], stack = [root]
@@ -84,10 +92,13 @@ async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500
   // the first entry was inspected, disabling legitimate residue previews.
   const started = now()
   while (stack.length && visited < maxEntries && now() - started < maxMs) {
+    check()
     const directory = stack.pop()
     try {
       if (!await noLinks(directory, { filesystem, storageProbe })) { partial = true; continue }
       for (const entry of await filesystem.readdir(directory, { withFileTypes: true })) {
+        check()
+        if (visited && visited % 128 === 0) await new Promise(resolve => setImmediate(resolve))
         if (++visited > maxEntries || now() - started >= maxMs) { partial = true; break }
         const target = path.join(directory, entry.name)
         if (!(await storageProbe(target)).allowed) { partial = true; continue }
@@ -100,8 +111,9 @@ async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500
           files.push({ path: target, bytes, links: Number(stat.nlink), stamp: statStamp(stat) })
         }
       }
-    } catch { partial = true }
+    } catch (error) { check(); partial = true }
   }
+  check()
   return { files, partial: partial || stack.length > 0, rootStamp: rootStamp(rootStat) }
 }
 

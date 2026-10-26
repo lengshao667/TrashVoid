@@ -239,14 +239,14 @@ async function findLargeFiles(drive, options = {}) {
         const page = reader.page(roots[0], { offset, limit })
         return { ...page, items: page.items.map(file => ({ id: 'large-' + snapshot.generation + '-' + file.id,
           name: file.name, path: file.path, bytes: file.bytes, mtimeMs: file.mtimeMs, fileIdentity: file.fileIdentity,
-          sizeGb: toGb(file.bytes), ...explainAdvancedFile(file.path) })) }
+          sizeGb: toGb(file.bytes), ...(options.lazyRecognition ? {} : explainAdvancedFile(file.path)) })) }
       } finally { reader.close() }
     }
     let first
     try { first = await loadPage() } catch (error) { release(); throw error }
     return { ...first, loadPage, dispose: release, paged: true, scannedFiles: snapshot.state.files, partial: snapshot.state.partial,
-      unreadable: snapshot.state.unreadable, source: 'unified', scopeLabel: '所选磁盘完整文件清单', resultLimited: false,
-      sourceNote: '使用本盘统一完整扫描，全部结果可分页查看，不再次遍历磁盘。', scannedAt: snapshot.state.scannedAt }
+      unreadable: snapshot.state.unreadable, source: 'unified', scopeLabel: shared.scopeManaged ? roots[0] : '所选磁盘完整文件清单', resultLimited: false,
+      sourceNote: shared.scopeManaged ? `本次只检查 ${roots[0]}，全部结果可分页查看。` : '使用本盘统一完整扫描，全部结果可分页查看，不再次遍历磁盘。', scannedAt: snapshot.state.scannedAt }
   }
   const result = await collectFiles(roots, options)
   return {
@@ -254,7 +254,7 @@ async function findLargeFiles(drive, options = {}) {
       .sort((a, b) => b.size - a.size)
       .slice(0, result.source === 'unified' ? undefined : 50)
       .map((file, index) => {
-        const explanation = explainAdvancedFile(file.path)
+        const explanation = options.lazyRecognition ? {} : explainAdvancedFile(file.path)
         return {
           id: `large-${index}`,
           name: path.basename(file.path),
@@ -358,23 +358,8 @@ async function findDuplicates(drive, { signal, roots, context, onProgress } = {}
   }
 }
 
-async function getReportData(drive) {
-  const [largeFileResult, duplicateResult] = await Promise.all([
-    findLargeFiles(drive),
-    findDuplicates(drive)
-  ])
-  return {
-    drive: normalizeDrive(drive),
-    generatedAt: new Date().toISOString(),
-    largeFiles: largeFileResult.items,
-    duplicates: duplicateResult.groups,
-    analysis: {
-      largeFilesScanned: largeFileResult.scannedFiles,
-      largeFilesPartial: largeFileResult.partial,
-      duplicatesScanned: duplicateResult.scannedFiles,
-      duplicatesPartial: duplicateResult.partial
-    }
-  }
+async function getReportData(drive, completed) {
+  return require('./completed-report').completedReport(normalizeDrive(drive), completed)
 }
 
 function encodePowerShell(script) {

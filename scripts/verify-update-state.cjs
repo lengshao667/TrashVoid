@@ -15,6 +15,7 @@ async function run() {
     for (const scenario of ['cache-page', 'cache-return', 'cache-fresh', 'cache-error', 'cache-initial-drive', 'ai-page', 'ai-return', 'ai-disk', 'ai-error', 'ai-file-current-page', 'ai-file-change']) {
       const context = await browser.newContext({ viewport: { width: 1180, height: 800 } }), page = await context.newPage(), errors = []
       page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message))
+      page.setDefaultNavigationTimeout(45000)
       await page.addInitScript(({ scenario }) => {
         localStorage.setItem('trashvoid-onboarding-v1', 'done')
         const fixture = window.updateFixture = { ai: null, scanCalls: 0, cacheReady: false, cacheDelivered: false, inspections: [] }
@@ -40,7 +41,9 @@ async function run() {
       const search = () => page.locator('.workspace-nav-links').getByRole('button', { name: '搜索', exact: true }).click()
       const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       if (scenario.startsWith('cache-')) {
-        await page.waitForFunction(() => window.updateFixture.cacheReady)
+        await page.getByRole('combobox', { name: '当前磁盘' }).waitFor()
+        assert.equal(await page.evaluate(() => window.updateFixture.cacheReady), false, 'retired cache is not requested at startup')
+        assert.equal(await page.evaluate(() => window.updateFixture.scanCalls), 0, 'startup does not scan')
         if (scenario === 'cache-page' || scenario === 'cache-return') await search()
         if (scenario === 'cache-return') await tab('日常清理')
         if (scenario === 'cache-fresh') {
@@ -48,18 +51,22 @@ async function run() {
           await page.getByRole('heading', { name: '安全规则需要重新加载', exact: true }).waitFor()
         }
         const before = scenario !== 'cache-page' ? await page.locator('h2[title]').textContent() : null
-        if (scenario === 'cache-error') await page.evaluate(() => window.updateFixture.rejectCache())
-        else await page.evaluate(() => window.updateFixture.cache())
+        if (scenario === 'cache-error') await page.evaluate(() => { window.trashVoidAPI.loadScanCache = () => { window.updateFixture.cacheReady = true; throw Error('old cache unavailable') } })
         await settle()
         if (scenario === 'cache-page') assert.equal(await page.locator('.workspace-nav-links').getByRole('button', { name: '搜索', exact: true }).getAttribute('aria-current'), 'page')
         else if (scenario === 'cache-initial-drive') {
-          await page.getByRole('heading', { name: '这次没有低风险垃圾', exact: true }).waitFor()
+          await page.getByRole('button', { name: '开始扫描', exact: true }).waitFor()
           assert.equal(await page.getByRole('combobox', { name: '当前磁盘' }).inputValue(), 'D:')
         } else assert.equal(await page.locator('h2[title]').textContent(), before)
         if (scenario === 'cache-error') assert.equal(await page.getByRole('combobox', { name: '当前磁盘' }).locator('option').count(), 2)
+        assert.equal(await page.evaluate(() => window.updateFixture.cacheReady), false, 'navigation and fresh scans never read the retired cache')
+        assert.equal(await page.evaluate(() => window.updateFixture.cacheDelivered), false)
       } else {
         const fileScenario = scenario.startsWith('ai-file')
         await tab(fileScenario ? '大文件' : '应用')
+        if (fileScenario) {
+          await page.getByRole('button', { name: '开始扫描', exact: true }).click()
+        }
         if (!fileScenario) {
           const expand = page.locator('.application-row').getByRole('button', { name: '应用 A', exact: true }); await expand.waitFor()
           if (await expand.getAttribute('aria-expanded') !== 'true') await expand.click()
@@ -71,7 +78,7 @@ async function run() {
           await local.getByRole('button', { name: '知道了', exact: true }).click()
           if (scenario === 'ai-file-change') {
             await page.evaluate(() => { window.updateFixture.useFileB = true })
-            await page.locator('.advanced-heading').getByRole('button', { name: '重新扫描', exact: true }).click()
+            await page.locator('.advanced-heading').getByRole('button', { name: '重新扫描此范围', exact: true }).click()
             const nextLocal = await localRecognition(page, page.locator('.large-file-entry .data-actions'), '识别')
             assert.match(await nextLocal.locator('.local-path').textContent(), /file-B\.bin/)
           } else if (scenario === 'ai-disk') await page.getByRole('combobox', { name: '当前磁盘' }).selectOption('D:')

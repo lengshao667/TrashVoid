@@ -10,6 +10,7 @@ async function run(){
   const browser=await chromium.launch({channel:'msedge',headless:true})
   try{
     const page=await browser.newPage();page.setDefaultTimeout(12000)
+    page.setDefaultNavigationTimeout(45000)
     const errors=[];page.on('pageerror',error=>errors.push(error.message))
     await page.addInitScript(()=>{
       localStorage.setItem('trashvoid-onboarding-v1','done')

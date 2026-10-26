@@ -220,7 +220,7 @@ function findSelectedRecord(selected, records) {
 
 function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdentities = listRegisteredApps, listWindowsAppxApps, launch = executePlan, planOptions, diagnoseOptions, now = Date.now, onChanged = () => {}, onRemoved, captureResidue, inspectResidue, inspectExecutable: fingerprintExecutable = inspectExecutable }) {
   const pending = new Map(), jobs = new Map()
-  let active = null
+  let active = null, preparing = null
   const recordsFor = selected => selected.packageFullName || selected.source === 'appx' || String(selected.id).startsWith('app-appx-')
     ? listWindowsAppxApps() : listRegisteredApps()
   const publicJob = job => ({ id: job.id, name: job.record.name, state: job.state, message: job.message, restartRequired: job.restartRequired, kind: job.plan.kind, canInspectRemainder: job.state === 'removed' && job.plan.kind !== 'appx', historyId: job.historyId || null, historyWarning: job.historyWarning || '' })
@@ -243,7 +243,7 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
     const token = randomUUID()
     for (const [key, value] of pending) if (value.ownerId === ownerId) pending.delete(key)
     pending.set(token, { ownerId, record, plan, executableStamp, fingerprint: recordFingerprint(record), expires: now() + 2 * 60 * 1000 })
-    return { token, name: record.name, version: record.version || '', publisher: record.publisher || '', kind: plan.kind,
+    return { token, name: record.name, version: record.version || '', publisher: record.publisher || '', kind: plan.kind, scopePath: record.location || null,
       description: plan.kind === 'appx' ? '将从当前 Windows 账户卸载此应用，应用自身保存的本地数据可能一并移除。'
         : plan.kind === 'platform' ? '将打开 Steam 的游戏卸载确认窗口，完成后可以在这里重新检查结果。'
           : plan.kind === 'registered-host' ? '将调用签名已核实的 NVIDIA 官方卸载组件，只处理当前登记的项目。卸载驱动可能影响显示、声音或相关设备，请保存工作后按向导完成。'
@@ -276,12 +276,20 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
     if (active) throw new Error('已有卸载正在进行。')
     pending.delete(token)
     active = token
+    const preparation = { ownerId, controller: new AbortController() }
+    preparing = preparation
+    const checkPreparation = () => { if (preparation.controller.signal.aborted) throw Object.assign(Error('卸载前目录检查已停止，未启动卸载程序。'), { code: 'ABORT_ERR' }) }
     try {
+      checkPreparation()
       const current = (await recordsFor(prepared.record)).find(record => sameRecord(prepared.record, record))
       if (!current || recordFingerprint(current) !== prepared.fingerprint) throw new Error('应用登记已经变化，请刷新后重新确认卸载。')
       const plan = await planUninstall(current, planOptions)
       if (prepared.plan.kind === 'registered-host' && JSON.stringify(prepared.plan) !== JSON.stringify(plan)) throw new Error('特殊卸载组件在确认后发生变化，请重新核对。')
-      const baseline = captureResidue ? await captureResidue(current).catch(() => ({ blocked: '卸载前快照未能保存，残留仅供查看。' })) : null
+      const baseline = captureResidue ? await captureResidue(current, { signal: preparation.controller.signal }).catch(error => {
+        checkPreparation(); if (error.code === 'ABORT_ERR') throw error
+        return { blocked: '卸载前快照未能保存，残留仅供查看。' }
+      }) : null
+      checkPreparation()
       if (captureResidue) {
         const latest = (await recordsFor(current)).find(record => sameRecord(current, record))
         if (!latest || recordFingerprint(latest) !== prepared.fingerprint) throw new Error('建立残留快照期间应用登记发生变化，请重新确认。')
@@ -289,10 +297,12 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
         if (plan.kind === 'registered-host' && JSON.stringify(latestPlan) !== JSON.stringify(plan)) throw new Error('特殊卸载组件在建立快照期间发生变化，请重新核对。')
       }
       const currentStamp = await fingerprintExecutable(plan)
+      checkPreparation()
       if (JSON.stringify(currentStamp) !== JSON.stringify(prepared.executableStamp)) throw new Error('卸载程序在确认后发生变化，请重新确认。')
       if (currentStamp) plan.executableHash = currentStamp.hash
       const job = { id: randomUUID(), ownerId, record: current, baseline, plan, state: 'running', message: plan.kind === 'appx' ? '正在卸载 Windows 应用包…' : '正在等待应用卸载程序完成…', expires: now() + 30 * 60 * 1000 }
       jobs.set(job.id, job)
+      preparing = null
       active = job.id
       job.done = Promise.resolve().then(() => launch(plan)).then(result => { job.execution = result }).catch(() => { job.execution = { launchError: true } }).then(async () => {
         await inspectResult(job)
@@ -302,7 +312,7 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
         try { await onSettled() } finally { if (active === job.id) active = null }
       })
       return publicJob(job)
-    } catch (error) { active = null; throw error }
+    } catch (error) { preparing = null; active = null; throw error }
   }
   async function status(id, ownerId, recheck = false) {
     prune()
@@ -315,14 +325,18 @@ function createApplicationUninstaller({ listRegisteredApps, listRegisteredIdenti
     }
     return publicJob(job)
   }
-  async function remainder(id, ownerId) {
+  async function remainder(id, ownerId, { signal } = {}) {
     const job = jobs.get(id)
     if (!job || job.ownerId !== ownerId || job.state !== 'removed') throw new Error('请先确认卸载已完成。')
     await job.done
-    if (inspectResidue) return inspectResidue(job.record, job.baseline, ownerId, { restartRequired: job.restartRequired })
+    if (inspectResidue) return inspectResidue(job.record, job.baseline, ownerId, { restartRequired: job.restartRequired, signal })
     return inspectRemainder(job.record, await listRegisteredApps())
   }
-  return { prepare, execute, status, remainder, isBusy: () => Boolean(active) }
+  function cancelPreparation(ownerId) {
+    if (!preparing || preparing.ownerId !== ownerId) return { stopped: false }
+    preparing.controller.abort(); return { stopped: true }
+  }
+  return { prepare, execute, status, remainder, cancelPreparation, isBusy: () => Boolean(active) }
 }
 
 async function inspectRemainder(record, registered, { filesystem = fs, maxEntries = 5000, maxMs = 1500 } = {}) {

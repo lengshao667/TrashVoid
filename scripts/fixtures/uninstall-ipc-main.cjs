@@ -20,6 +20,10 @@ const service = createApplicationUninstaller({ listRegisteredApps: async () => r
 const drive = { letter: 'C:', usedGb: 150, totalGb: 256, usedBytes: 150 * 1024 ** 3, freeBytes: 106 * 1024 ** 3 }
 const handle = (name, fn) => ipcMain.handle('trashvoid:' + name, fn)
 handle('list-drives', () => [drive]); handle('load-scan-cache', () => null)
+// This host has a virtual fixture catalog, not a real filesystem scan. Explicitly
+// finish its synthetic startup scan so the production modal releases the UI.
+handle('unified-scan', () => ({ root: 'C:\\', files: 0, directories: 1, unreadable: 0, permissions: 0, partial: false, enumerationComplete: true, generation: 'uninstall-ipc-fixture' }))
+handle('scan-drive', () => ({ drive, categories: [], cleanupGroups: [], partial: false, scanToken: 'uninstall-empty-fixture' }))
 handle('get-schedule', () => ({ enabled: false })); handle('get-schedule-history', () => ({ runs: [] }))
 handle('ai-settings', () => ({ enabled: false }))
 handle('list-space-advice-kept', () => [])

@@ -1,8 +1,39 @@
 const path = require('node:path').win32
+const { cacheFileLayoutAllows, STEAM_CACHE_LAYOUTS } = require('./cache-file-layout')
 
 // Exact directory families and known roles outrank a generic extension. Never use a username or custom device label in public descriptions.
 function storageFileContext(target, type = 'file') {
   const normalized = path.normalize(String(target || ''))
+  if (type !== 'folder') for (const [layout, cache] of Object.entries(STEAM_CACHE_LAYOUTS)) {
+    const configuredRoot = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, cache.relativeRoot) : ''
+    const standardRoot = normalized.match(/^[a-z]:\\users\\[^\\]+\\appdata\\local\\/i)?.[0]
+    const root = configuredRoot && normalized.toLowerCase().startsWith(configuredRoot.toLowerCase() + '\\')
+      ? configuredRoot : standardRoot ? path.join(standardRoot, cache.relativeRoot) : ''
+    if (root && normalized.toLowerCase().startsWith(root.toLowerCase() + '\\') && cacheFileLayoutAllows(layout, normalized.slice(root.length + 1))) return { role: {
+      kind: cache.kind, owner: 'Steam', ownerSpecific: true, confidence: 0.97, completeDescription: true,
+      contextEvidence: 'Steam 精确网页缓存子目录与已核对的 Chromium 缓存文件名同时匹配',
+      what: layout === 'steam-code-cache' ? 'Steam 网页界面保存的脚本编译缓存，用来加快页面运行。' : layout === 'steam-gpu-cache' ? 'Steam 网页界面保存的图形缓存，用来加快页面显示。' : 'Steam 商店和库等网页界面保存的资源缓存，用来减少重复加载。',
+      result: '不再需要这些缓存时，关闭 Steam 和相关网页进程后可以确认清理。之后页面可能重新加载或编译，不处理账号信息、游戏和存档。'
+    } }
+  }
+  const windowsRoot = process.env.WINDIR || process.env.SystemRoot
+  const configuredDismLog = windowsRoot && normalized.toLowerCase() === path.join(windowsRoot, 'Logs', 'DISM', 'dism.log.bak').toLowerCase()
+  if (type !== 'folder' && (configuredDismLog || /^[a-z]:\\windows\\logs\\dism\\dism\.log\.bak$/i.test(normalized))) return { role: {
+    kind: 'log-file', owner: 'Windows', ownerSpecific: true, confidence: 0.97, cleanupRoute: 'daily', completeDescription: true,
+    contextEvidence: 'Windows DISM 日志位置与固定历史日志文件名同时匹配',
+    what: '系统修复工具 DISM 保存的上一份历史日志，不是系统文件的备份。',
+    result: '不再排查对应的旧故障时，可以在日常清理中确认清理。当前日志和正在修复系统时的记录会保留，删除后会失去这份历史记录。'
+  } }
+  const configuredPipRoot = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'pip', 'Cache', 'http-v2') : ''
+  const pipRelative = configuredPipRoot && normalized.toLowerCase().startsWith(configuredPipRoot.toLowerCase() + '\\')
+    ? normalized.slice(configuredPipRoot.length + 1)
+    : normalized.match(/^[a-z]:\\users\\[^\\]+\\appdata\\local\\pip\\cache\\http-v2\\(.+)$/i)?.[1]
+  if (type !== 'folder' && pipRelative && cacheFileLayoutAllows('pip-http-v2', pipRelative)) return { role: {
+    kind: 'application-cache', owner: 'pip', ownerSpecific: true, confidence: 0.97, completeDescription: true,
+    contextEvidence: 'pip 默认 HTTP 缓存位置、五级散列目录和 56 位缓存文件名相互匹配',
+    what: 'pip 安装 Python 软件包时保存的下载缓存，用来避免重复下载，不是已经安装的软件包。',
+    result: '没有安装任务且不需要保留离线下载副本时可以清理。不会卸载已经安装的软件包，但之后安装时可能需要联网重新下载。'
+  } }
   const standardAvd = normalized.match(/(?:^|\\)\.android\\(?:avd\\)?([^\\]+)\.avd(?:\\(.*))?$/i)
   const avd = standardAvd || normalized.match(/(?:^|\\)([^\\]+)\.avd(?:\\(.*))?$/i)
   if (avd) {

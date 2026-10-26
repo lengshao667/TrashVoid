@@ -13,6 +13,8 @@ const target = ref('')
 const item = ref(null)
 const busy = ref(false)
 const inspecting = ref(false)
+const inspectionCancelling = ref(false)
+let inspectionRevision = 0, activeInspectionId = ''
 const error = ref('')
 const moved = ref(false)
 const folderSizeBusy = ref(false)
@@ -87,21 +89,40 @@ async function cancelFolderSizeScan() {
   try { await api?.cancelFolderSize?.(item.value.id) } catch {}
 }
 onBeforeUnmount(() => {
+  inspectionRevision++
+  if (activeInspectionId) Promise.resolve(api?.cancelInspection?.(activeInspectionId)).catch(() => {})
   resetFolderSizeScan()
   stopFolderSizeProgress?.()
 })
 async function analyze(mode = 'path') {
   if (busy.value || props.disabled) return
+  const revision = ++inspectionRevision, requestId = crypto.randomUUID()
+  activeInspectionId = requestId
   aiRequestScope.inspectionStarted(mode === 'path' ? aiTargetKey('', target.value) : '')
   emit('started')
   resetFolderSizeScan()
-  error.value = ''; busy.value = true; inspecting.value = true
+  error.value = ''; item.value = null; aiAnswer.value = null
+  busy.value = true; inspecting.value = true; inspectionCancelling.value = false
   try {
     if (!api?.inspectFile) throw new Error('请在桌面版选择本地文件。')
-    const result = mode === 'path' ? await api.inspectFile(target.value) : await api.selectInspectionTarget(mode === 'folder')
+    const result = mode === 'path' ? await api.inspectFile(target.value, requestId) : await api.selectInspectionTarget(mode === 'folder', requestId)
+    if (revision !== inspectionRevision) return
     if (result) { item.value = result; target.value = result.path; moved.value = false }
-  } catch (e) { item.value = null; error.value = e.message || '分析没有完成，请重试。' }
-  finally { busy.value = false; inspecting.value = false }
+  } catch (e) { if (revision === inspectionRevision) { item.value = null; error.value = e.message || '分析没有完成，请重试。' } }
+  finally { if (revision === inspectionRevision) { activeInspectionId = ''; busy.value = false; inspecting.value = false; inspectionCancelling.value = false } }
+}
+async function cancelInspection() {
+  if (!activeInspectionId || inspectionCancelling.value) return
+  const revision = inspectionRevision
+  inspectionCancelling.value = true
+  try {
+    await api.cancelInspection(activeInspectionId)
+    if (revision !== inspectionRevision) return
+    inspectionRevision++; activeInspectionId = ''
+    item.value = null; aiAnswer.value = null; error.value = '已取消识别。'
+    busy.value = false; inspecting.value = false
+  } catch (e) { if (revision === inspectionRevision) error.value = e.message || '取消未完成，请重试。' }
+  finally { if (revision === inspectionRevision || !activeInspectionId) inspectionCancelling.value = false }
 }
 async function drop(event) {
   if (busy.value) return
@@ -145,6 +166,7 @@ watch(() => props.initialPath, value => {
     </div>
     <p v-if="error" class="inspector-error" role="alert">{{ error }}</p>
     <ScanProgress v-if="inspecting" label="正在读取文件信息…" />
+    <button v-if="inspecting && api?.cancelInspection" type="button" :disabled="inspectionCancelling" @click="cancelInspection">{{ inspectionCancelling ? '正在取消…' : '取消识别' }}</button>
     </div>
     <p v-if="!item" class="inspector-hint">看不懂的缓存、安装包、游戏文件，都可以从这里开始。分析会说明已知用途，无法确认的内容会明确标出。</p>
     </div>

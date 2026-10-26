@@ -24,6 +24,7 @@ async function validateCleanupTarget(item, exclusions = []) {
   if (!item.ruleId) return true
   if (typeof item.ruleRoot !== 'string' || !path.isAbsolute(item.ruleRoot)) return false
   if (!isSameOrInside(item.path, item.ruleRoot)) return false
+  if (!require('./scanner').ruleAllowsFile(item, path.basename(item.path), path.relative(item.ruleRoot, item.path))) return false
 
   const rootStat = await fsp.lstat(item.ruleRoot)
   if (rootStat.isSymbolicLink()) return false

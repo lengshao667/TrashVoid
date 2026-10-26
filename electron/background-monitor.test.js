@@ -30,6 +30,17 @@ test('Tray keeps the monitor alive without requiring a hidden window', async () 
   f.tray.emit('click'); assert.equal(f.state.opened, 1)
 })
 
+test('Retired whole-drive monitoring cannot be presented or resumed from the tray', async () => {
+  const f = fixture()
+  f.monitor.status = async () => ({ automaticScanningAvailable: false, enabledDrives: ['C:'], paused: true, checking: false, runInBackground: true })
+  f.monitor.setPaused = () => assert.fail('retired pause settings must not be changed')
+  f.controller.start(); await f.controller.refresh()
+  assert.match(f.state.tooltip, /自动全盘监管已停用/)
+  assert.ok(f.state.menu.every(item => !/暂停自动检查|继续自动检查/.test(item.label || '')))
+  assert.equal(f.controller.keepAlive(), true)
+  f.controller.dispose()
+})
+
 test('Pause and resume actions use current state and refresh the menu', async () => {
   const f = fixture(); f.controller.start(); await f.controller.refresh()
   await f.state.menu.find(item => item.label === '暂停自动检查').click()

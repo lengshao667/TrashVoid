@@ -1,9 +1,7 @@
 const { indexReader } = require('./unified-index-store')
 const { analysisWriter, analysisPage } = require('./indexed-analysis-store')
 const { unifiedRuntime, volumeRoot } = require('./unified-runtime')
-const { explainAdvancedFile } = require('./advanced-tools')
-const { fileActionPolicy } = require('./file-action-policy')
-const { enrichRecognitionRows } = require('./recognition-engine')
+const { fileListRow } = require('./file-list-row')
 
 async function searchIndexed(roots, query, filters, { signal, progress, softwareSearch, fileContext }) {
   const index = unifiedRuntime(), filename = await index.analysisFile()
@@ -41,9 +39,7 @@ async function searchIndexed(roots, query, filters, { signal, progress, software
     const loadPage = async (offset = 0, ascending = false, kind = filters.kind) => {
       const loaded = analysisPage(filename, { offset, limit: 50, ascending, kind })
       const context = await fileContext()
-      const original = loaded.items.map(item => item.kind === 'software' ? item : ({ ...item, ...explainAdvancedFile(item.path), ...fileActionPolicy({ ...item, ...explainAdvancedFile(item.path) }, context) }))
-      const recognized = await enrichRecognitionRows(original)
-      return { ...loaded, items: recognized.map((item, i) => item.kind === 'software' ? item : ({ ...item, ...fileActionPolicy(item, context), canDelete: original[i].canDelete === true && fileActionPolicy(item, context).canDelete })) }
+      return { ...loaded, items: loaded.items.map(item => item.kind === 'software' ? item : fileListRow(item, context)) }
     }
     const first = await loadPage()
     return { ...first, checked, unreadable, skippedDirectories, filteredBySize, filters, source: 'unified', paged: true,

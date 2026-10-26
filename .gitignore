@@ -9,3 +9,13 @@ release-*/
 .trashvoid-inspect-*/
 build/trashvoid.ico
 build/**-qa/
+.trashvoid-storage-role-*/
+.trashvoid-policy-*/
+.trashvoid-consistency-*/
+.tv-path-alias-*/
+build/tv-*/
+build/pearl-runner-*/
+build/pearl-runner-request-*.json
+build/.pearl-runner-*
+build/*-check/
+build/ai-qa-after-fix/

@@ -202,3 +202,28 @@ test('registration changes while capturing residual evidence prevent launching a
   await assert.rejects(manager.execute(prepared.token, 7), /登记发生变化/)
   assert.equal(launches, 0); assert.equal(manager.isBusy(), false)
 })
+
+test('Stopping owned pre-uninstall capture prevents launch and waits for actual capture shutdown', async () => {
+  const started = Promise.withResolvers(), stopped = Promise.withResolvers()
+  let launches = 0
+  const manager = createApplicationUninstaller({ listRegisteredApps: async () => [base], listWindowsAppxApps: async () => [], planOptions,
+    captureResidue: async (_record, { signal }) => { started.resolve(); await stopped.promise; assert.equal(signal.aborted, true); throw Object.assign(Error('capture stopped'), { code: 'ABORT_ERR' }) },
+    launch: async () => { launches++; return { exitCode: 0 } } })
+  const prepared = await manager.prepare(base, 7), pending = manager.execute(prepared.token, 7)
+  const rejected = assert.rejects(pending, { code: 'ABORT_ERR' })
+  await started.promise
+  assert.deepEqual(manager.cancelPreparation(8), { stopped: false })
+  assert.deepEqual(manager.cancelPreparation(7), { stopped: true })
+  assert.equal(manager.isBusy(), true); assert.equal(launches, 0)
+  stopped.resolve(); await rejected
+  assert.equal(manager.isBusy(), false); assert.equal(launches, 0)
+})
+
+test('A preparation-stop request cannot claim to stop an already launched uninstaller', async () => {
+  const finished = Promise.withResolvers()
+  const manager = createApplicationUninstaller({ listRegisteredApps: async () => [base], listWindowsAppxApps: async () => [], planOptions,
+    captureResidue: async () => ({}), launch: async () => { await finished.promise; return { exitCode: 1602 } } })
+  const prepared = await manager.prepare(base, 7), job = await manager.execute(prepared.token, 7)
+  assert.equal(job.state, 'running'); assert.deepEqual(manager.cancelPreparation(7), { stopped: false })
+  finished.resolve(); await tick(); assert.equal((await manager.status(job.id, 7)).state, 'cancelled')
+})

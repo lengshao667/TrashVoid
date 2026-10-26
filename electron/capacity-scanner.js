@@ -4,8 +4,9 @@ const { explainFile } = require('./file-explainer')
 const { createAdviceCollector } = require('./space-advisor')
 const { statTimeMs, fileIdentity, sameIdentity } = require('./file-operation-guard')
 const { inspectStoragePath } = require('./file-storage-state')
+const { storageContext } = require('./cloud-storage')
 
-async function scanCapacity(root, { signal, onProgress = () => {}, concurrency = 8, describeRows = true, adviceContext, keptKeys, storageProbe = inspectStoragePath, filesystem = fs } = {}) {
+async function scanCapacity(root, { signal, onProgress = () => {}, concurrency = 8, describeRows = true, adviceContext, keptKeys, storageProbe = inspectStoragePath, directoryProbe = null, maxDepth = Infinity, filesystem = fs } = {}) {
   if (!path.isAbsolute(root)) throw new Error('请选择有效磁盘')
   root = path.resolve(root)
   const rootStorage = await storageProbe(root)
@@ -18,9 +19,9 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   const hardlinks = new Set()
   const issues = []
   const adviceCollector = createAdviceCollector({ actionContext: adviceContext, keptKeys })
-  const queue = [root]
+  const queue = [{ target: root, depth: 0 }]
   const active = new Set()
-  let bytes = 0, files = 0, directories = 0, unreadable = 0, linksSkipped = 0, duplicateLinks = 0, multiLinkFiles = 0
+  let bytes = 0, files = 0, directories = 0, unreadable = 0, linksSkipped = 0, duplicateLinks = 0, multiLinkFiles = 0, unexpanded = 0
   let lastProgress = 0
   function record(map, name, target, kind) {
     if (!map.has(name)) map.set(name, {
@@ -51,15 +52,38 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     if (!force && Date.now() - lastProgress < 250) return
     lastProgress = Date.now()
     try {
+      // Live first-level sizes let the UI show where the space is going while the walk is still
+      // running, instead of leaving the user with a spinner until the whole drive is measured.
+      const topDirectories = phase ? undefined : [...roots.values()]
+        .map(row => ({ name: row.name, path: row.path, bytes: row.bytes, files: row.files }))
+        .sort((a, b) => b.bytes - a.bytes)
+        .slice(0, 8)
       onProgress({ bytes, files, directories, unreadable, linksSkipped, duplicateLinks,
-        pendingDirectories: queue.length + active.size, elapsedMs: Date.now() - start, ...(phase ? { phase } : {}) })
+        pendingDirectories: queue.length + active.size, elapsedMs: Date.now() - start,
+        ...(topDirectories ? { topDirectories } : {}), ...(phase ? { phase } : {}) })
     } catch {}
   }
-  async function visit(directory) {
+  async function visit(directory, depth) {
     let stream
+    // A depth limit stops a quick scan from walking the entire drive. The node stays in the tree
+    // marked as not expanded, so the UI can request that subtree on demand instead of showing 0.
+    if (depth > maxDepth) {
+      for (const row of buckets(directory, 'folder')) row.expanded = false
+      unexpanded++
+      return
+    }
     try {
-      const storage = await storageProbe(directory)
-      if (!storage.allowed) { issue(directory, storage.code || 'unreadable'); return }
+      // Scanning every directory through the native attribute helper costs one IPC round trip
+      // per folder (measured ~2.8 ms, i.e. minutes on a full system drive). The name-based
+      // context check below is pure in-memory work and rejects the same network and synced
+      // locations, so the expensive probe is no longer on the scan path. Anything that would
+      // be a reparse point is already caught by the lstat check right after this.
+      const context = storageContext(directory)
+      if (context) { issue(directory, 'ESTORAGE'); return }
+      if (directoryProbe) {
+        const storage = await directoryProbe(directory)
+        if (!storage.allowed) { issue(directory, storage.code || 'unreadable'); return }
+      }
       const stat = await filesystem.lstat(directory)
       if (stat.isSymbolicLink()) { linksSkipped++; return }
       const directoryRows = buckets(directory, 'folder')
@@ -76,7 +100,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
             for (const row of buckets(target, 'unknown')) row.linksSkipped++
             continue
           }
-          if (entry.isDirectory()) { buckets(target, 'folder'); queue.push(target); progress(); continue }
+          if (entry.isDirectory()) { buckets(target, 'folder'); queue.push({ target, depth: depth + 1 }); progress(); continue }
           const stat = await filesystem.lstat(target, { bigint: true })
           if (stat.isSymbolicLink()) { linksSkipped++; continue }
           if (!stat.isFile()) continue
@@ -105,7 +129,8 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   progress(true)
   while ((queue.length || active.size) && !signal?.aborted) {
     while (queue.length && active.size < Math.max(1, Math.min(16, concurrency))) {
-      const job = visit(queue.pop())
+      const next = queue.pop()
+      const job = visit(next.target, next.depth)
       active.add(job)
       job.finally(() => active.delete(job))
     }
@@ -126,7 +151,9 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
         progress(false, '正在整理目录结果')
         await new Promise(resolve => setImmediate(resolve))
       }
-      const hasChildren = row.children.size > 0
+      // A node cut off by the depth limit keeps hasChildren so the UI can offer to measure it
+      // later, while expanded:false records that its bytes are still unknown.
+      const hasChildren = row.children.size > 0 || row.expanded === false
       const children = hasChildren && depth < maxDepth
         ? await serialize(row.children, depth + 1, maxDepth)
         : []
@@ -144,9 +171,11 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   return {
     root, bytes, files, directories, unreadable, linksSkipped, duplicateLinks, multiLinkFiles, issues,
     roots: rootsResult, cancelled: signal?.aborted === true,
-    partial: Boolean(signal?.aborted || unreadable), rootChanged, scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
+    partial: Boolean(signal?.aborted || unreadable || unexpanded), rootChanged, scannedAt: new Date().toISOString(), elapsedMs: Date.now() - start,
     measurement: 'logical-file-bytes-hardlinks-deduplicated',
     timings: { traversalMs, finalizationMs: Date.now() - start - traversalMs },
+    // Reported so a depth-limited scan can tell the user its totals only cover part of the tree.
+    unexpandedDirectories: unexpanded, maxDepth: Number.isFinite(maxDepth) ? maxDepth : null,
     adviceCandidates: adviceCollector.values(),
     largeCandidates: adviceCollector.largestFiles(),
     candidateStats: adviceCollector.stats(),

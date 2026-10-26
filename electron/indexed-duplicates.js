@@ -2,9 +2,10 @@ const path = require('node:path')
 const { indexReader } = require('./unified-index-store')
 const { analysisWriter, openAnalysis } = require('./indexed-analysis-store')
 const { unifiedRuntime, volumeRoot } = require('./unified-runtime')
-const { hashFileSnapshot, validateFileSnapshot } = require('./file-operation-guard')
+const { hashFileSnapshot, sampleFileSnapshot, validateFileSnapshot } = require('./file-operation-guard')
 const { explainAdvancedFile } = require('./advanced-tools')
 const { fileActionPolicy } = require('./file-action-policy')
+const SAMPLE_MIN_BYTES = 256 * 1024
 
 function sources(db, filename) {
   const readers = new Map()
@@ -51,7 +52,8 @@ function groupPage(filename, offset = 0) {
 async function findIndexedDuplicates(roots, { signal, context = { apps: [], exclusions: [] }, onProgress = () => {} } = {}) {
   const index = unifiedRuntime(), filename = await index.analysisFile(), writer = analysisWriter(filename, 'duplicates')
   const releases = []
-  let finished = false, db, source, checked = 0, hashFailures = 0, sharedFilesSkipped = 0, unreadable = 0
+  let finished = false, db, source, checked = 0, hashFailures = 0, sharedFilesSkipped = 0, unreadable = 0, partial = false
+  const excludedRoots = new Set()
   const check = () => { if (signal?.aborted) throw Error('重复文件检查已停止。') }
   try {
     let scopeId = 0
@@ -59,6 +61,8 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
       const snapshot = await require('./unified-runtime').waitForIndex(index, volumeRoot(target), signal), reader = indexReader(snapshot.filename)
       releases.push(index.retain(snapshot))
       writer.scope(++scopeId, snapshot); unreadable += snapshot.state.unreadable
+      partial ||= snapshot.state.partial
+      for (const excluded of snapshot.state.excludedRoots || []) excludedRoots.add(excluded)
       try {
         for (const row of reader.references(target)) {
           check(); writer.add(scopeId, row.id, row.bytes, 'candidate'); checked++
@@ -72,7 +76,32 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
       DELETE FROM refs WHERE bytes=0 OR bytes IN(SELECT bytes FROM refs GROUP BY bytes HAVING count(*)<2);
       CREATE INDEX ref_hash ON refs(grouping,id);`)
     const setHash = db.prepare('UPDATE refs SET grouping=?,payload=?,type=? WHERE id=?'), remove = db.prepare('DELETE FROM refs WHERE id=?')
-    let cursor = 0, hashes = 0
+    const verification = { candidates: db.prepare('SELECT count(*) AS n FROM refs').get().n, sampledFiles: 0, sampleReadBytes: 0, prefilteredFiles: 0, fullHashFiles: 0, fullReadBytes: 0 }
+    db.prepare("UPDATE refs SET grouping='size:'||bytes WHERE bytes<?").run(SAMPLE_MIN_BYTES)
+    let cursor = 0, prechecked = 0, hashes = 0
+    while (true) {
+      check()
+      const rows = db.prepare('SELECT * FROM refs WHERE id>? AND bytes>=? ORDER BY id LIMIT 200').all(cursor, SAMPLE_MIN_BYTES)
+      if (!rows.length) break
+      db.exec('BEGIN')
+      for (const row of rows) {
+        cursor = row.id; check()
+        const file = source.file(row)
+        if (file.links > 1) { sharedFilesSkipped++; remove.run(row.id); continue }
+        try {
+          const result = await sampleFileSnapshot(file, context.exclusions, { signal })
+          if (result.links > 1) { sharedFilesSkipped++; remove.run(row.id); continue }
+          verification.sampledFiles++; verification.sampleReadBytes += result.readBytes
+          setHash.run('sample:' + row.bytes + ':' + result.hash, null, 'sampled', row.id)
+        } catch (error) { check(); hashFailures++; remove.run(row.id) }
+        if (++prechecked % 64 === 0) { onProgress({ checked, prechecked, phase: '正在快速排除不同内容' }); await new Promise(resolve => setImmediate(resolve)) }
+      }
+      db.exec('COMMIT')
+    }
+    const beforeFilter = db.prepare('SELECT count(*) AS n FROM refs').get().n
+    db.exec('DELETE FROM refs WHERE grouping IN(SELECT grouping FROM refs GROUP BY grouping HAVING count(*)<2);')
+    verification.prefilteredFiles = beforeFilter - db.prepare('SELECT count(*) AS n FROM refs').get().n
+    cursor = 0
     while (true) {
       check()
       const rows = db.prepare('SELECT * FROM refs WHERE id>? ORDER BY id LIMIT 200').all(cursor)
@@ -84,6 +113,7 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
         if (file.links > 1) { sharedFilesSkipped++; remove.run(row.id); continue }
         try {
           const result = await hashFileSnapshot(file, context.exclusions, { signal })
+          verification.fullHashFiles++; verification.fullReadBytes += result.readBytes
           if (result.links > 1) { sharedFilesSkipped++; remove.run(row.id); continue }
           setHash.run(result.hash, fileActionPolicy(file, context).canDelete ? '1' : '0', 'duplicate', row.id)
         } catch (error) { check(); hashFailures++; remove.run(row.id) }
@@ -92,12 +122,13 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
       db.exec('COMMIT')
     }
     check()
-    db.exec('DELETE FROM refs WHERE grouping IS NULL OR grouping IN(SELECT grouping FROM refs GROUP BY grouping HAVING count(*)<2); VACUUM;')
+    db.exec("DELETE FROM refs WHERE type<>'duplicate' OR grouping IS NULL OR grouping IN(SELECT grouping FROM refs GROUP BY grouping HAVING count(*)<2); VACUUM;")
     source.close(); source = null; db.close(); db = null
     return { ...groupPage(filename), paged: true, source: 'unified', scannedFiles: checked,
-      partial: Boolean(unreadable || hashFailures), hashFailures, unreadable, sharedFilesSkipped,
-      scopeLabel: '所选磁盘完整文件清单', resultLimited: false,
-      sourceNote: '使用统一完整清单，逐一核对全部候选内容。所有组和副本均可分页查看，移入回收站后仍占空间。',
+      partial: Boolean(partial || unreadable || hashFailures), excludedRoots: [...excludedRoots], hashFailures, unreadable, sharedFilesSkipped,
+      verification,
+      scopeLabel: index.scopeManaged ? roots.join('、') : '所选磁盘完整文件清单', resultLimited: false,
+      sourceNote: '使用统一完整清单，先快速排除不同内容，再完整核对仍可能相同的文件。只展示全文核对一致的副本，所有结果均可翻页查看。移入回收站后仍占空间。',
       loadPage: offset => groupPage(filename, offset), loadCopies: (id, offset) => copyPage(filename, id, offset),
       execute: (id, keepPath, trashItem, options) => executeIndexedGroup(filename, id, keepPath, trashItem, options),
       dispose: () => index.removeAnalysis(filename) }

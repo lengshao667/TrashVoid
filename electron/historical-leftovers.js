@@ -21,17 +21,19 @@ function historyInstalled(record, registered) {
 }
 
 async function findHistoricalLeftovers({ registered, tracked = [], exclusions = [], environment = process.env, filesystem = fs,
-  catalogue = software, now = Date.now, maxMs = 6000, maxDirectories = 1200, maxCandidates = 100, storageProbe = inspectStoragePath } = {}) {
+  catalogue = software, now = Date.now, maxMs = 6000, maxDirectories = 1200, maxCandidates = 100, storageProbe = inspectStoragePath, roots: selectedRoots, signal } = {}) {
+  const check = () => { if (signal?.aborted) throw Object.assign(Error('旧目录检查已停止。'), { code: 'ABORT_ERR' }) }
+  check()
   const shared = require('./unified-runtime').unifiedRuntime()
   if (shared && filesystem === fs) {
-    const volume = path.parse(environment.APPDATA || environment.LOCALAPPDATA).root
+    const volume = shared.rootFor(selectedRoots?.[0] || environment.APPDATA || environment.LOCALAPPDATA)
     const indexed = await shared.filesystem(volume)
     try { return await findHistoricalLeftovers({ registered, tracked, environment, catalogue, now, exclusions,
-      maxMs: Infinity, maxDirectories: Infinity, maxCandidates: Infinity, filesystem: indexed, storageProbe }) }
+      maxMs: Infinity, maxDirectories: Infinity, maxCandidates: Infinity, filesystem: indexed, storageProbe, roots: selectedRoots, signal }) }
     finally { indexed.close() }
   }
   if (!Array.isArray(registered)) throw new Error('安装清单未完整读取，本次没有判定卸载残留。')
-  const roots = [...new Set([environment.APPDATA, environment.LOCALAPPDATA, environment.PROGRAMDATA].filter(root => /^[a-z]:\\/i.test(root || '')).map(normalize))]
+  const roots = [...new Set((selectedRoots || [environment.APPDATA, environment.LOCALAPPDATA, environment.PROGRAMDATA]).filter(root => /^[a-z]:\\/i.test(root || '')).map(normalize))]
   const rules = [...catalogue].sort((a, b) => b[0].length - a[0].length)
   const items = [], seen = new Set(), warnings = [], start = now()
   let checked = 0, partial = false
@@ -39,12 +41,15 @@ async function findHistoricalLeftovers({ registered, tracked = [], exclusions = 
   for (const root of roots) {
     const stack = [{ target: root, depth: 0 }]
     while (stack.length && !exhausted()) {
+      check()
       const { target, depth } = stack.pop()
       if (!await noLinks(target, { filesystem, storageProbe })) { partial = true; continue }
       let entries
       try { entries = await filesystem.readdir(target, { withFileTypes: true }) }
       catch { partial = true; continue }
       for (const entry of entries) {
+        check()
+        if (checked && checked % 128 === 0) await new Promise(resolve => setImmediate(resolve))
         if (exhausted()) { partial = true; break }
         const directory = path.join(target, entry.name)
         checked++
@@ -63,7 +68,7 @@ async function findHistoricalLeftovers({ registered, tracked = [], exclusions = 
         seen.add(normalize(directory))
         const remainingMs = maxMs - (now() - start)
         if (remainingMs <= 0) { partial = true; break }
-        const measured = await scanTree(directory, { filesystem, storageProbe, maxEntries: shared ? Infinity : 1500, maxMs: shared ? Infinity : Math.min(250, remainingMs), now })
+        const measured = await scanTree(directory, { filesystem, storageProbe, maxEntries: shared ? Infinity : 1500, maxMs: shared ? Infinity : Math.min(250, remainingMs), now, signal })
         if (measured.missing || !measured.rootStamp) { partial ||= measured.partial; continue }
         const bytes = measured.files.reduce((total, file) => total + file.bytes, 0)
         if (!bytes && !measured.partial) continue
@@ -80,6 +85,7 @@ async function findHistoricalLeftovers({ registered, tracked = [], exclusions = 
   }
   if (partial) warnings.push('只检查了部分目录或文件；未列出的内容没有被纳入清理，显示的大小可能偏小。')
   items.sort((a, b) => b.bytes - a.bytes)
+  check()
   return { items, warnings, partial, checked, scannedAt: now(), token: null }
 }
 module.exports = { findHistoricalLeftovers, ownerInstalled, historyInstalled, sameProduct }

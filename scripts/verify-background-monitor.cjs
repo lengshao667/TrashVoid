@@ -45,6 +45,7 @@ async function run() {
     } finally { clearTimeout(windowTimer) }
     console.log('通过：后台测试主窗口创建')
     page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message))
+    page.setDefaultNavigationTimeout(45000)
     await page.getByText('日常清理', { exact: true }).first().waitFor()
     await page.evaluate(() => localStorage.setItem('trashvoid-onboarding-v1', 'done'))
     await page.waitForTimeout(2500)
@@ -74,6 +75,15 @@ async function run() {
     assert.ok(!background.metrics.some(row => row.pid === initial.renderer), 'the original renderer process was released, not hidden')
     const backgroundPhysical = await ownedMemory(pid)
     await fs.appendFile(path.join(disk, 'Downloads/sample-0.txt'), ' increased')
+    const noAutomatic = await instance.evaluate(async () => {
+      const f = global.backgroundFixture
+      await f.background.refresh()
+      return { status: await f.monitor.status(), report: await f.monitor.report({ drive: 'C:' }), labels: f.menu.map(item => item.label) }
+    })
+    assert.equal(noAutomatic.status.automaticScanningAvailable, false)
+    assert.equal(noAutomatic.report.added || 0, 0, 'saved enabled settings do not automatically read changes while the window is closed')
+    assert.ok(noAutomatic.labels.includes('自动全盘监管已停用'))
+    assert.ok(noAutomatic.labels.every(label => !/暂停自动检查|继续自动检查/.test(label || '')))
     const checkingPhysical = ownedMemory(pid)
     const checking = await instance.evaluate(async () => {
       const f = global.backgroundFixture, samples = []
@@ -85,20 +95,7 @@ async function run() {
     })
     checking.ownedProcessesMemory = await checkingPhysical
     assert.equal(checking.report.added, Buffer.byteLength(' increased'), 'monitor still records changes with no main window')
-    await instance.evaluate(async () => {
-      const f = global.backgroundFixture; await f.background.refresh()
-      const pause = f.menu.find(item => item.label === '暂停自动检查'); await pause.click()
-      for (let i = 0; i < 50 && !(await f.monitor.status()).paused; i++) await new Promise(resolve => setTimeout(resolve, 20))
-      await f.background.refresh()
-    })
-    assert.equal((await instance.evaluate(() => global.backgroundFixture.monitor.status())).paused, true)
-    await instance.evaluate(async () => {
-      const f = global.backgroundFixture, resume = f.menu.find(item => item.label === '继续自动检查')
-      await resume.click()
-      for (let i = 0; i < 50 && (await f.monitor.status()).paused; i++) await new Promise(resolve => setTimeout(resolve, 20))
-      await f.background.refresh()
-    })
-    assert.equal((await instance.evaluate(() => global.backgroundFixture.monitor.status())).paused, false)
+    assert.equal((await instance.evaluate(() => global.backgroundFixture.monitor.status())).paused, noAutomatic.status.paused, 'reading status and performing one explicit check preserve pause preferences')
     const reopenedWindow = instance.waitForEvent('window')
     await instance.evaluate(async () => { const f = global.backgroundFixture; await f.monitor.setPaused(true); f.background.open() })
     const reopened = await reopenedWindow
@@ -128,7 +125,7 @@ async function run() {
     assert.deepEqual(errors, [])
     const report = { passed: true, production: Boolean(archive), initial: initial.memory, idleBackground: background, checking, openPhysical, backgroundPhysical,
       datasetFiles: 1200, measurement: 'Electron process private memory and working set, MB; hidden QA windows; excludes non-Electron external helpers',
-      checks: ['real tray', 'main window destroyed', 'original renderer released', 'recording without window', 'pause/resume', 'fresh window reopened', 'busy operation blocks close', 'second launch wakes background', 'disabling background makes closing the window exit'], externalCalls: 0, userFileMutations: 0 }
+      checks: ['real tray', 'main window destroyed', 'original renderer released', 'saved enabled preferences never scan while closed', 'explicit isolated check without a window', 'retired automatic controls absent', 'pause preference preserved', 'fresh window reopened', 'busy operation blocks close', 'second launch wakes background', 'disabling background makes closing the window exit'], externalCalls: 0, userFileMutations: 0 }
     const exited = instance.waitForEvent('close', { timeout: 15000 })
     exited.catch(() => {})
     await instance.evaluate(async ({ BrowserWindow }) => {

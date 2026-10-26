@@ -8,6 +8,19 @@ const pause = () => new Promise(resolve => setImmediate(resolve))
 async function measureFolderSize(root, { signal, onProgress = () => {} } = {}) {
   const target = path.resolve(root)
   if (!path.isAbsolute(target) || /^\\\\/.test(target)) throw new Error('只支持统计本机文件夹。')
+  const shared = require('./unified-runtime').unifiedRuntime()
+  if (shared?.scopeManaged) return shared.run({ label: '文件夹大小', root: target, scopes: [target], signal,
+    onProgress: value => onProgress({ ...value, files: value.files || 0, folders: value.folders ?? value.directories ?? 0,
+      examined: value.examined ?? (value.files || 0) + (value.directories || 0), unreadableCount: value.unreadableCount ?? value.unreadable ?? 0 }) }, async (snapshot, taskSignal, report) => {
+    const indexed = await shared.filesystem(target, { signal: taskSignal })
+    let measured
+    try { measured = await indexed.measure(target) } finally { await indexed.close() }
+    if (taskSignal.aborted) throw Object.assign(Error('文件夹统计已停止。'), { code: 'ABORT_ERR' })
+    const result = { bytes: measured.bytes, files: measured.fileCount, folders: measured.folderCount,
+      examined: measured.fileCount + measured.folderCount, skipped: snapshot.state.linksSkipped, unreadableCount: measured.unreadableCount || 0,
+      cancelled: false, changed: false, partial: measured.partial || snapshot.state.partial, source: 'explicit-scopes' }
+    report(result); return result
+  })
   await assertLocalStoragePath(target)
 
   const before = await fs.lstat(target)

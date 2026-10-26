@@ -49,6 +49,19 @@ test('Concurrent seven-feature requests share one scan, refresh removes vanished
   await assert.rejects(fs.stat(first[0].filename), { code: 'ENOENT' })
   assert.notEqual(first[0].filename, second.filename)
 })
+
+test('Disposing the index closes background aggregation readers before returning', async t => {
+  const f = await fixture(t)
+  await fs.writeFile(path.join(f.root, 'sample.bin'), 'data')
+  const index = createUnifiedIndex({ directory: f.directory, scan: (root, filename) => buildIndex(root, filename, { probe }) })
+  t.after(() => index.dispose())
+  const indexed = await index.filesystem(f.root)
+  assert.equal((await indexed.measure(f.root)).bytes, 4)
+  await index.dispose()
+  assert.equal(index.busy(), false)
+  await assert.rejects(indexed.measure(f.root), /已关闭/)
+  await indexed.close()
+})
 test('Failed and partial updates never overwrite or delete a successful persisted baseline', async t => {
   const f = await fixture(t); await fs.writeFile(path.join(f.root, 'file.bin'), 'data')
   let mode = 'success'

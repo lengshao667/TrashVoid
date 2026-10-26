@@ -131,10 +131,11 @@ test('AI evidence fallback states that the concrete purpose is unknown only once
   assert.match(answer.text, /建议先保留/)
 })
 
-test('List and popup templates use separated explanations instead of repeated combined paragraphs', async () => {
+test('File lists defer explanations to detail clicks and popups separate purpose from advice', async () => {
   for (const file of ['src/views/AdvancedView.vue', 'src/views/SearchView.vue', 'src/views/SpaceView.vue']) {
     const source = await fs.readFile(path.join(__dirname, '..', file), 'utf8')
-    assert.match(source, /purposeText\(/)
+    assert.match(source, /<LocalExplainButton[^>]*as-title/)
+    assert.doesNotMatch(source, /purposeText\(f\)|purposeText\(copy\)/)
   }
   const cleanup = await fs.readFile(path.join(__dirname, '../src/views/CleanupView.vue'), 'utf8')
   assert.match(cleanup, /item\.risk === 'caution' && !bucket\.handling/)

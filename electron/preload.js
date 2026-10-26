@@ -1,10 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('trashVoidAPI', {
-  unifiedScan: (drive, refresh = false) => ipcRenderer.invoke('trashvoid:unified-scan', { drive, refresh }),
+  unifiedScan: (drive, refresh = false, rebuild = false) => ipcRenderer.invoke('trashvoid:unified-scan', { drive, refresh, rebuild }),
   cancelUnifiedScan: drive => ipcRenderer.invoke('trashvoid:cancel-unified-scan', drive),
+  exitAfterScan: drive => ipcRenderer.invoke('trashvoid:cancel-scan-and-quit', drive),
   scanRecordInfo: () => ipcRenderer.invoke('trashvoid:scan-record-info'),
-  retryUnifiedPermissions: (drive, generation) => ipcRenderer.invoke('trashvoid:retry-unified-permissions', { drive, generation }),
+  unifiedPermissionPlan: (drive, generation) => ipcRenderer.invoke('trashvoid:unified-permission-plan', { drive, generation }),
+  retryUnifiedPermissions: (drive, generation, scopeToken) => ipcRenderer.invoke('trashvoid:retry-unified-permissions', { drive, generation, scopeToken }),
   skipUnifiedPermissions: (drive, generation) => ipcRenderer.invoke('trashvoid:skip-unified-permissions', { drive, generation }),
   clearScanRecords: () => ipcRenderer.invoke('trashvoid:clear-scan-records'),
   indexedCleanupSummary: (token, selection) => ipcRenderer.invoke('trashvoid:indexed-cleanup-summary', { token, selection }),
@@ -29,14 +31,14 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   diskMonitorReport: input => ipcRenderer.invoke('trashvoid:disk-monitor-report', input),
   diskMonitorDetails: input => ipcRenderer.invoke('trashvoid:disk-monitor-details', input),
   diskMonitorConfigure: input => ipcRenderer.invoke('trashvoid:disk-monitor-configure', input),
-  diskMonitorCheck: drive => ipcRenderer.invoke('trashvoid:disk-monitor-check', drive),
+  diskMonitorCheck: (drive, options = {}) => ipcRenderer.invoke('trashvoid:disk-monitor-check', { drive, root: options.root }),
   cancelDiskMonitor: drive => ipcRenderer.invoke('trashvoid:cancel-disk-monitor', drive),
   onDiskMonitorChanged: callback => {
     const listener = (_event, value) => callback(value)
     ipcRenderer.on('trashvoid:disk-monitor-changed', listener)
     return () => ipcRenderer.removeListener('trashvoid:disk-monitor-changed', listener)
   },
-  scanCapacity: (drive, scanId, refresh = false) => ipcRenderer.invoke('trashvoid:scan-capacity', { drive, scanId, refresh }),
+  scanCapacity: (drive, scanId, options = {}) => ipcRenderer.invoke('trashvoid:scan-capacity', { drive, scanId, root: options?.root }),
   getCapacityChildren: (capacityToken, targetPath, offset = 0, limit = 30) => ipcRenderer.invoke('trashvoid:get-capacity-children', { token: capacityToken, targetPath, offset, limit }),
   cancelCapacity: scanId => ipcRenderer.invoke('trashvoid:cancel-capacity', scanId),
   trashSpaceAdvice: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-space-advice', { token, itemId }),
@@ -48,7 +50,8 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     ipcRenderer.on('trashvoid:capacity-progress', listener)
     return () => ipcRenderer.removeListener('trashvoid:capacity-progress', listener)
   },
-  inspectFile: (path) => ipcRenderer.invoke('trashvoid:inspect-file', path),
+  inspectFile: (path, requestId) => ipcRenderer.invoke('trashvoid:inspect-file', { target: path, requestId }),
+  cancelInspection: requestId => ipcRenderer.invoke('trashvoid:cancel-inspection', requestId),
   measureInspectedFolder: id => ipcRenderer.invoke('trashvoid:measure-folder-size', id),
   cancelFolderSize: id => ipcRenderer.invoke('trashvoid:cancel-folder-size', id),
   onFolderSizeProgress: callback => {
@@ -56,7 +59,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     ipcRenderer.on('trashvoid:folder-size-progress', listener)
     return () => ipcRenderer.removeListener('trashvoid:folder-size-progress', listener)
   },
-  selectInspectionTarget: (folder = false) => ipcRenderer.invoke('trashvoid:select-inspection-target', folder),
+  selectInspectionTarget: (folder = false, requestId) => ipcRenderer.invoke('trashvoid:select-inspection-target', { folder, requestId }),
   trashInspectedFile: (id) => ipcRenderer.invoke('trashvoid:trash-inspected-file', id),
   platform: process.platform,
   aiSettings: () => ipcRenderer.invoke('trashvoid:ai-settings'),
@@ -82,7 +85,11 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     return () => ipcRenderer.removeListener('trashvoid:search-progress', listener)
   },
   listDrives: () => ipcRenderer.invoke('trashvoid:list-drives'),
-  findLargeFiles: (drive, options = {}) => ipcRenderer.invoke('trashvoid:find-large-files', { drive, refresh: options.refresh === true }),
+  selectScanScope: drive => ipcRenderer.invoke('trashvoid:select-scan-scope', drive),
+  cancelScopedTask: id => ipcRenderer.invoke('trashvoid:cancel-scoped-task', id),
+  scopedPermissionPlan: input => ipcRenderer.invoke('trashvoid:scoped-permission-plan', input),
+  retryScopedPermissions: input => ipcRenderer.invoke('trashvoid:retry-scoped-permissions', input),
+  findLargeFiles: (drive, options = {}) => ipcRenderer.invoke('trashvoid:find-large-files', { drive, root: options.root, refresh: options.refresh === true }),
   cancelAdvancedScan: feature => ipcRenderer.invoke('trashvoid:cancel-advanced-scan', feature),
   onFilesChanged: callback => {
     const listener = () => callback()
@@ -90,7 +97,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     return () => ipcRenderer.removeListener('trashvoid:files-changed', listener)
   },
   trashLargeFile: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-large-file', { token, itemId }),
-  findDuplicates: (drive, refresh = false) => ipcRenderer.invoke('trashvoid:find-duplicates', refresh ? { drive, refresh } : drive),
+  findDuplicates: (drive, options = {}) => ipcRenderer.invoke('trashvoid:find-duplicates', { drive, root: options?.root, refresh: options?.refresh === true }),
   trashDuplicates: (token, groupId, keepPath) => ipcRenderer.invoke('trashvoid:trash-duplicates', { token, groupId, keepPath }),
   getReportData: (drive) => ipcRenderer.invoke('trashvoid:get-report-data', drive),
   listInstalledApps: () => ipcRenderer.invoke('trashvoid:list-installed-apps'),
@@ -100,6 +107,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     id: reference.id, source: reference.source, ...(reference.source === 'advice' ? { token: reference.token } : {})
   }),
   executeApplicationUninstall: token => ipcRenderer.invoke('trashvoid:execute-application-uninstall', token),
+  cancelUninstallPreparation: () => ipcRenderer.invoke('trashvoid:cancel-uninstall-preparation'),
   applicationUninstallStatus: (id, recheck = false) => ipcRenderer.invoke('trashvoid:application-uninstall-status', { id, recheck }),
   applicationUninstallRemainder: id => ipcRenderer.invoke('trashvoid:application-uninstall-remainder', id),
   uninstallResidueHistory: () => ipcRenderer.invoke('trashvoid:uninstall-residue-history'),
@@ -121,7 +129,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   },
   listMemoryProcesses: () => ipcRenderer.invoke('trashvoid:list-memory-processes'),
   openTaskManager: () => ipcRenderer.invoke('trashvoid:open-task-manager'),
-  findLeftovers: () => ipcRenderer.invoke('trashvoid:find-leftovers'),
+  findLeftovers: (options = {}) => ipcRenderer.invoke('trashvoid:find-leftovers', { root: options.root, drive: options.drive }),
   trashLeftover: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-leftover', { token, itemId }),
   getSchedule: () => ipcRenderer.invoke('trashvoid:get-schedule'),
   getScheduleHistory: () => ipcRenderer.invoke('trashvoid:get-schedule-history'),

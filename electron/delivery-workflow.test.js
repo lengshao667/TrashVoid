@@ -5,7 +5,7 @@ const path = require('node:path')
 const os = require('node:os')
 const { spawn } = require('node:child_process')
 const { inputFingerprint, directoryManifest, validateReceipt, writeState, receiptPath, activePath, hashFile, withDeliveryLock, withInstallLock, validateActiveUpdate } = require('../scripts/delivery-state.cjs')
-const { optionsFrom, assertSnapshot, prepareDelivery } = require('../scripts/deliver.cjs')
+const { optionsFrom, assertSnapshot, installerPlan, assertVerifiedRuntime, prepareDelivery } = require('../scripts/deliver.cjs')
 const { CHECK_STEPS, requiredCheckSteps } = require('../scripts/release-check.cjs')
 
 async function fixture(t) {
@@ -92,6 +92,8 @@ test('An unknown receipt file is preserved instead of being overwritten', async 
 
 test('A targeted receipt still requires its exact tests, unchanged inputs, runtime and installer', async t => {
   assert.ok(requiredCheckSteps('loading-runner').includes('onboarding'), 'waiting-game settings and their guide are part of targeted delivery')
+  assert.ok(requiredCheckSteps('loading-runner').includes('unified-scan-ui'), 'the blocking scan still validates its stop, retry and exit workflow')
+  assert.ok(requiredCheckSteps('loading-runner').includes('scan-dialog-game-ui'), 'compact gameplay and preference checks are required for delivery')
   const root = await fixture(t), receipt = await verifiedFixture(root)
   receipt.verificationProfile = 'loading-runner'
   const report = { profile: 'loading-runner', passed: true, steps: requiredCheckSteps('loading-runner').map(name => ({ name, passed: true })) }
@@ -110,12 +112,13 @@ test('A targeted receipt still requires its exact tests, unchanged inputs, runti
 })
 
 test('Targeted preparation uses the fixed profile without an installer in check-only mode', async () => {
-  let observed
+  let observed, installerRequested
   const result = await prepareDelivery({ 'check-only': true, profile: 'loading-runner' }, {
     lock: task => task({ assertHeld() {} }), fingerprint: async () => 'stable', run: async () => {},
-    runChecks: async options => { observed = options.profile; await options.assertCurrent(); return { passed: true, output: os.tmpdir() } }
+    runChecks: async options => { observed = options.profile; installerRequested = options.createInstaller; await options.assertCurrent(); return { passed: true, output: os.tmpdir() } }
   })
   assert.equal(observed, 'loading-runner'); assert.equal(result.status, 'checked')
+  assert.equal(installerRequested, false)
 })
 
 test('Source changes or a lost lease stop the next delivery stage', async () => {
@@ -129,6 +132,29 @@ test('Check-only uses the normal gate but never creates an installer or runs the
     run: async (_exe, args) => calls.push(args), runChecks: async ({ assertCurrent }) => { await assertCurrent(); return { passed: true, output: os.tmpdir() } } })
   assert.equal(result.status, 'checked'); assert.equal(calls.length, 1)
   assert.ok(calls[0].some(arg => arg.endsWith('generate-icon.ps1')))
+})
+
+test('Installer creation uses only this run’s verified runtime, never the shared release directory', async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-installer-plan-'))
+  t.after(async () => { assert.equal(path.dirname(base), os.tmpdir()); assert.ok(path.basename(base).startsWith('tv-installer-plan-')); await fs.rm(base, { recursive: true, force: true }) })
+  const archive = path.join(base, 'package/win-unpacked/resources/app.asar'), runtime = path.dirname(path.dirname(archive))
+  const installer = path.join(base, 'package', 'TrashVoid Setup ' + require('../package.json').version + '.exe')
+  await fs.mkdir(path.dirname(archive), { recursive: true }); await fs.writeFile(archive, 'verified candidate'); await fs.writeFile(path.join(runtime, 'TrashVoid.exe'), 'verified runtime')
+  await fs.writeFile(installer, 'verified setup')
+  const report = { output: base, archive, installer, archiveHash: await hashFile(archive), installerHash: await hashFile(installer), runtimeFiles: await directoryManifest(runtime) }
+  const plan = await assertVerifiedRuntime(report)
+  assert.equal(plan.runtime, runtime); assert.equal(plan.installer, installer)
+  assert.ok(!plan.installer.includes(path.join('release', 'win-unpacked')))
+  assert.throws(() => installerPlan({ ...report, archive: path.join(base, '../other/app.asar') }), /不是本轮/)
+  assert.throws(() => installerPlan({ ...report, installer: path.join(base, '../other/setup.exe') }), /不是本轮/)
+  assert.throws(() => installerPlan({ output: path.parse(base).root }), /根目录/)
+  await assert.rejects(assertVerifiedRuntime({ ...report, runtimeFiles: undefined }), /缺少/)
+  await fs.writeFile(path.join(runtime, 'unexpected.dll'), 'unexpected component')
+  await assert.rejects(assertVerifiedRuntime(report), /发生变化/)
+  await fs.unlink(path.join(runtime, 'unexpected.dll')); await fs.writeFile(archive, 'changed candidate')
+  await assert.rejects(assertVerifiedRuntime(report), /发生变化/)
+  await fs.writeFile(archive, 'verified candidate'); await fs.writeFile(installer, 'changed setup')
+  await assert.rejects(assertVerifiedRuntime(report), /发生变化/)
 })
 
 test('A failed gate or code change during tests prevents the installer stage', async () => {

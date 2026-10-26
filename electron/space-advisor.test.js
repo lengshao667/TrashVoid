@@ -10,6 +10,46 @@ const {
 } = require('./space-advisor')
 
 const MB = 1024 ** 2
+test('Indexed candidates load detailed timestamps only when retained without omitting observed files', () => {
+  const collector = createAdviceCollector(); let loaded = 0
+  for (let i = 0; i < 200; i++) collector.record('D:\\Downloads\\clip-' + i + '.mp4', { size: 1 }, () => {
+    loaded++; return { mtimeMs: 1000, ctimeMs: 1000, dev: 1n, ino: BigInt(i + 1) }
+  })
+  assert.equal(loaded, 50); assert.equal(collector.stats().observedFiles, 200)
+  assert.equal(collector.largestFiles().length, 50)
+  assert.ok(collector.largestFiles().every(row => row.mtimeMs === 1000 && row.fileIdentity))
+})
+
+test('Lazy candidate loading keeps bounded bucket results and counts without constructing rejected rows', () => {
+  const options = { topLimit: 3, largeLimit: 2, installerLimit: 2, reviewLimit: 2, minLargeBytes: 100 }
+  const eager = createAdviceCollector(options), lazy = createAdviceCollector(options)
+  const rows = [
+    ['D:\\Downloads\\first-setup.exe', 20], ['D:\\Videos\\a.mp4', 300],
+    ['C:\\Windows\\Installer\\shared.msi', 1000], ['D:\\Videos\\b.mp4', 400], ['C:\\Windows\\System32\\kernel.sys', 900],
+    ...Array.from({ length: 1000 }, (_, index) => ['D:\\Videos\\small-' + index + '.mp4', index % 2 ? 101 : 1])
+  ]
+  let current, loaded = 0
+  const load = () => { loaded++; return current }
+  for (let index = 0; index < rows.length; index++) {
+    const [target, size] = rows[index], stat = { size, mtimeMs: 12345, ctimeMs: 12346, dev: 1n, ino: BigInt(index + 1) }
+    eager.record(target, stat)
+    current = { target, stat }
+    lazy.recordLazy(path.basename(target), size, load)
+  }
+  assert.equal(loaded, 5)
+  assert.deepEqual(lazy.values(), eager.values()); assert.deepEqual(lazy.largestFiles(), eager.largestFiles()); assert.deepEqual(lazy.stats(), eager.stats())
+  assert.equal(lazy.stats().observedFiles, 1005); assert.equal(lazy.stats().largeMatches, 504)
+  assert.deepEqual(lazy.largestFiles().map(row => row.name), ['shared.msi', 'kernel.sys', 'b.mp4'])
+  assert.ok(lazy.values().some(row => row.name === 'first-setup.exe'))
+  assert.ok(lazy.values().every(row => row.fileIdentity && row.mtimeMs === 12345))
+})
+
+test('Disabled candidate buckets still observe every file without invoking a lazy loader', () => {
+  const collector = createAdviceCollector({ topLimit: 0, largeLimit: 0, installerLimit: 0, reviewLimit: 0 })
+  collector.recordLazy('setup.exe', 1024 ** 3, () => { throw Error('No candidate can be retained') })
+  assert.equal(collector.stats().observedFiles, 1); assert.equal(collector.stats().largeMatches, 1); assert.equal(collector.stats().installerMatches, 1)
+  assert.deepEqual(collector.values(), []); assert.deepEqual(collector.largestFiles(), [])
+})
 const candidate = (target, bytes = 500 * MB, mtimeMs = 1000) => ({
   id: target,
   name: path.win32.basename(target),

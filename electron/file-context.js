@@ -15,6 +15,15 @@ function mentionsOwner(description, owner) {
 }
 const ownerEvidenceFor = context => context.ownerEvidence || (context.owner ? `路径包含已知软件名称：${context.owner}` : '')
 const roles = [
+  { kind: 'log-file', owner: 'Windows', ownerSpecific: true, fileOnly: true, pattern: /^[a-z]:\\windows\\logs\\cbs\\cbspersist_\d{14}\.(?:log|cab)$/i,
+    what: '更新或系统修复留下的历史日志，cab 是这些日志的压缩副本',
+    result: '不再排查对应的旧故障时，可以在日常清理中确认清理。正在更新或修复系统时保留，删除后会失去这份历史记录。', confidence: 0.97, cleanupRoute: 'daily' },
+  { kind: 'log-file', owner: 'Windows', ownerSpecific: true, fileOnly: true, pattern: /^[a-z]:\\programdata\\microsoft\\windows\\wer\\reportarchive\\(?:appcrash|apphang|critical|noncritical|kernel|bex(?:64)?|bluescreen|clr20r3)_[^\\]+\\report\.wer$/i,
+    what: '已归档的错误报告，记录某次软件或系统故障的信息',
+    result: '不再排查对应的旧故障时，可以在日常清理中确认清理。删除后会失去这份历史故障记录，等待上报的报告不在此范围内。', confidence: 0.97, cleanupRoute: 'daily' },
+  { kind: 'crash-dump', owner: 'Windows', ownerSpecific: true, fileOnly: true, pattern: /^[a-z]:\\programdata\\microsoft\\windows\\wer\\reportarchive\\(?:appcrash|apphang|critical|noncritical|kernel|bex(?:64)?|bluescreen|clr20r3)_[^\\]+\\[^\\]+\.(?:dmp|mdmp|hdmp)$/i,
+    what: '已归档错误报告中的内存记录，用于分析当时的故障',
+    result: '不再排查对应的旧故障时，可以在日常清理中确认清理。删除后不能再用这份内存记录分析故障。', confidence: 0.97, cleanupRoute: 'daily' },
   { kind: 'program-resource', owner: 'Blender', ownerSpecific: true, pattern: /\\scripts\\startup\\__pycache__\\nodeitems_builtins(?:\.cpython-\d+)?\.pyc$/i, what: '内置节点分类模块的 Python 字节码缓存，用于加载节点编辑器中的内置分类', result: '这是 Blender 运行资源，建议保留；不要仅因它位于 __pycache__ 中就手动删除。', preserve: true, confidence: 0.98 },
   { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\cursors(\\|$)/i, what: 'Windows 鼠标指针资源，用于显示普通、忙碌等鼠标指针及其动画', result: '不建议手动删除，缺少资源可能导致指针外观异常；请通过 Windows 鼠标指针设置管理。', preserve: true, confidence: 0.99 },
   { kind: 'system-data', owner: 'Windows', pattern: /^[a-z]:\\windows\\fonts(\\|$)/i, what: 'Windows 字体资源，用于系统界面和应用中的文字显示', result: '不建议直接删除，请通过 Windows 字体设置管理。', preserve: true, confidence: 0.99 },
@@ -113,7 +122,7 @@ function contextFor(target = '', type) {
     installedOwnerEvidence = installed.evidence
   }
   const extension = type === 'folder' ? '' : path.extname(normalized).toLowerCase()
-  let role = storageContext(normalized) || roles.find(r => r.pattern?.test(normalized))
+  let role = storageContext(normalized) || roles.find(r => (!r.fileOnly || type !== 'folder') && r.pattern?.test(normalized))
   if (!role && isSystemContentPath(normalized)) role = {
     kind: 'system-data', owner: 'Windows', what: 'Windows 系统组件、维护数据或用户注册表', result: advice['system-data'], preserve: true
   }

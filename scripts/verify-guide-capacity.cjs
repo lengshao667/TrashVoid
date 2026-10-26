@@ -21,10 +21,11 @@ async function run() {
     const page = await browser.newPage({ viewport: { width: 1180, height: 850 } })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.exposeFunction('capacityFixture', async () => {
+    await page.exposeFunction('capacityFixture', async options => {
+      assert.equal(options.root, 'C:\\', 'the selected disk is explicit; filesystem reads stay mapped to the isolated fixture')
       const result = await scanCapacity(fixture)
       for (const row of result.roots) row.hasChildren = (await fs.lstat(row.path)).isDirectory()
-      return { ...result, capacityToken: 'isolated-capacity-fixture', drive: { usedBytes: 50, freeBytes: 50 }, usedSpaceDifference: 20 }
+      return { ...result, wholeDrive: false, capacityToken: 'isolated-capacity-fixture', drive: { usedBytes: 50, freeBytes: 50 }, usedSpaceDifference: null }
     })
     await page.exposeFunction('capacityChildrenFixture', async directory => {
       const target = path.resolve(directory)
@@ -34,12 +35,13 @@ async function run() {
     await page.addInitScript(() => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
       window.scanCalls = 0
+      window.capacityCalls = 0
       window.trashVoidAPI = {
         listDrives: async () => [{ letter: 'C:', label: '测试盘', totalGb: 100, usedGb: 50 }],
         loadScanCache: async () => null,
         scanDrive: async () => { window.scanCalls++; return {} },
         onScanProgress: () => () => {}, onCleanupProgress: () => () => {},
-        onCapacityProgress: () => () => {}, scanCapacity: () => window.capacityFixture(), cancelCapacity: () => {},
+        onCapacityProgress: () => () => {}, scanCapacity: (_drive, _id, options) => { window.capacityCalls++; return window.capacityFixture(options) }, cancelCapacity: () => {},
         getCapacityChildren: (_token, directory) => window.capacityChildrenFixture(directory),
         getSchedule: async () => ({ enabled: false, frequency: 'weekly', time: '12:00' }),
         onRecycleProgress: () => () => {}, onTransferProgress: () => () => {}
@@ -69,7 +71,9 @@ async function run() {
     await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 1180, height: 850 })
     await page.getByRole('button', { name: '空间', exact: true }).click()
-    await page.getByRole('button', { name: '开始完整统计' }).click()
+    assert.equal(await page.evaluate(() => window.capacityCalls), 0, 'opening space does not scan')
+    assert.equal(await page.getByRole('button', { name: '开始统计', exact: true }).isDisabled(), false)
+    await page.getByRole('button', { name: '开始统计', exact: true }).click()
     await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.getByText('30 B', { exact: true }).waitFor()
     await page.getByText('文件大小合计', { exact: false }).waitFor()
@@ -77,13 +81,14 @@ async function run() {
     assert.match(await page.locator('.data-head').innerText(), /文件大小/)
     assert.equal(await page.locator('.space-row').count(), 2)
     await fileAction(page, page.locator('.space-row').filter({ hasText: '资料' }), '下一级')
-    await page.getByRole('button', { name: '返回磁盘根目录' }).waitFor()
+    await page.getByRole('button', { name: '返回统计根目录' }).waitFor()
     assert.match(await page.locator('.space-row').textContent(), /example.txt/)
-    await page.getByRole('button', { name: '返回磁盘根目录' }).click()
+    await page.getByRole('button', { name: '返回统计根目录' }).click()
     await page.screenshot({ path: path.join(output, 'capacity.png'), fullPage: true })
     await page.getByRole('button', { name: '日常清理', exact: true }).click()
     await page.getByRole('button', { name: '空间', exact: true }).click()
     await page.getByText('30 B', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.capacityCalls), 1, 'returning to the page preserves results without rescanning')
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ status: 'passed', checks: ['current ' + guideLength + '-step guide', 'no actions during guide', 'persistent dismissal', 'More-only replay', 'narrow viewport', 'Escape', 'complete capacity', 'directory breakdown', 'snapshot retained'], output }))
   } finally {

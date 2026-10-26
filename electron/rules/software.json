@@ -2,6 +2,161 @@
   "schemaVersion": 1,
   "rules": [
     {
+      "id": "steam.web-cache",
+      "revision": 1,
+      "label": "Steam 网页资源缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 168,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Cache\\Cache_Data",
+        "operation": "delete-children",
+        "fileLayout": "steam-web-cache"
+      },
+      "processNames": [
+        "steam.exe",
+        "steamwebhelper.exe",
+        "gameoverlayui.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Steam 商店和库等网页界面保存的资源缓存。",
+      "result": "不再需要这些缓存时，关闭 Steam 和相关网页进程后可以确认清理。之后页面可能重新加载或编译，不处理账号信息、游戏和存档。",
+      "plainSummary": "这是 Steam 至少一周前的网页界面缓存。关闭 Steam 和相关网页进程后，确认不再需要时可以清理。",
+      "source": {
+        "name": "Chromium 缓存文档；Steam 精确子目录本机核对",
+        "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/",
+        "license": "TrashVoid rule; Chromium documentation referenced, no third-party rules copied"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Steam Windows 客户端网页界面",
+        "versionRange": "2026-10-19 本机 htmlcache Default 布局，仅匹配已核对的缓存文件名",
+        "method": "三个独立子目录只读核对、Chromium 缓存文档、文件名布局限制、个人文件和账号路径反向样本、七天保留期、Steam 与网页进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-10-19"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Cache\\Cache_Data\\f_000001"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Cache\\Cache_Data\\notes.docx",
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Network\\Cookies",
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Local Storage\\leveldb\\CURRENT",
+          "%PROGRAMFILES(X86)%\\Steam\\steamapps\\common\\game\\save.sav"
+        ]
+      }
+    },
+    {
+      "id": "steam.code-cache",
+      "revision": 1,
+      "label": "Steam 网页脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 168,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Code Cache",
+        "operation": "delete-children",
+        "fileLayout": "steam-code-cache"
+      },
+      "processNames": [
+        "steam.exe",
+        "steamwebhelper.exe",
+        "gameoverlayui.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Steam 网页界面保存的脚本编译缓存。",
+      "result": "不再需要这些缓存时，关闭 Steam 和相关网页进程后可以确认清理。之后页面可能重新加载或编译，不处理账号信息、游戏和存档。",
+      "plainSummary": "这是 Steam 至少一周前的网页界面缓存。关闭 Steam 和相关网页进程后，确认不再需要时可以清理。",
+      "source": {
+        "name": "Chromium 缓存文档；Steam 精确子目录本机核对",
+        "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/",
+        "license": "TrashVoid rule; Chromium documentation referenced, no third-party rules copied"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Steam Windows 客户端网页界面",
+        "versionRange": "2026-10-19 本机 htmlcache Default 布局，仅匹配已核对的缓存文件名",
+        "method": "三个独立子目录只读核对、Chromium 缓存文档、文件名布局限制、个人文件和账号路径反向样本、七天保留期、Steam 与网页进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-10-19"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Code Cache\\js\\0123456789abcdef_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Code Cache\\notes.docx",
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Network\\Cookies",
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Local Storage\\leveldb\\CURRENT",
+          "%PROGRAMFILES(X86)%\\Steam\\steamapps\\common\\game\\save.sav"
+        ]
+      }
+    },
+    {
+      "id": "steam.gpu-cache",
+      "revision": 1,
+      "label": "Steam 网页图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 168,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\GPUCache",
+        "operation": "delete-children",
+        "fileLayout": "steam-gpu-cache"
+      },
+      "processNames": [
+        "steam.exe",
+        "steamwebhelper.exe",
+        "gameoverlayui.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Steam 网页界面保存的图形渲染缓存。",
+      "result": "不再需要这些缓存时，关闭 Steam 和相关网页进程后可以确认清理。之后页面可能重新加载或编译，不处理账号信息、游戏和存档。",
+      "plainSummary": "这是 Steam 至少一周前的网页界面缓存。关闭 Steam 和相关网页进程后，确认不再需要时可以清理。",
+      "source": {
+        "name": "Chromium 缓存文档；Steam 精确子目录本机核对",
+        "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/",
+        "license": "TrashVoid rule; Chromium documentation referenced, no third-party rules copied"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Steam Windows 客户端网页界面",
+        "versionRange": "2026-10-19 本机 htmlcache Default 布局，仅匹配已核对的缓存文件名",
+        "method": "三个独立子目录只读核对、Chromium 缓存文档、文件名布局限制、个人文件和账号路径反向样本、七天保留期、Steam 与网页进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-10-19"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\GPUCache\\notes.docx",
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Network\\Cookies",
+          "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Local Storage\\leveldb\\CURRENT",
+          "%PROGRAMFILES(X86)%\\Steam\\steamapps\\common\\game\\save.sav"
+        ]
+      }
+    },
+    {
+      "id": "pip.http-cache",
+      "revision": 1,
+      "label": "Python 安装包下载缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 168,
+      "target": { "template": "%LOCALAPPDATA%\\pip\\Cache\\http-v2", "operation": "delete-children", "fileLayout": "pip-http-v2" },
+      "processNames": ["python.exe", "pythonw.exe", "python3.exe", "py.exe", "pip.exe", "pip3.exe"],
+      "requiresSoftwareClosed": true,
+      "what": "pip 安装 Python 软件包时保存的下载缓存，用来避免重复下载，不是已经安装的软件包。",
+      "result": "没有安装任务且不需要保留离线下载副本时可以清理。不会卸载已经安装的软件包，但之后安装时可能需要联网重新下载。",
+      "plainSummary": "这是至少一周前的 Python 安装包下载缓存。没有安装任务且不需要离线下载副本时，确认后可以清理。",
+      "source": { "name": "pip 官方缓存文档及官方 SafeFileCache 目录结构", "url": "https://pip.pypa.io/en/stable/topics/caching/", "license": "TrashVoid rule; pip documentation and layout referenced, no third-party code copied" },
+      "tested": { "platform": "Windows 10/11 x64", "product": "pip 默认 http-v2 下载缓存", "versionRange": "pip 23.3 起的五级目录与 56 位文件名布局，不自动适配未来布局", "method": "本机默认缓存目录只读核对、官方源码结构核对、文件与目录前缀一致性、反向样本、七天保留、进程关闭门禁和清理前复核", "status": "verified", "reviewedAt": "2026-10-19" },
+      "samples": { "positive": ["%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\4\\0123456789abcdef0123456789abcdef0123456789abcdef01234567", "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\4\\0123456789abcdef0123456789abcdef0123456789abcdef01234567.body"], "negative": ["%LOCALAPPDATA%\\pip\\Cache\\http-v2\\notes.docx", "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\5\\0123456789abcdef0123456789abcdef0123456789abcdef01234567.body", "%LOCALAPPDATA%\\pip\\Cache\\wheels\\package.whl", "%LOCALAPPDATA%\\Programs\\Python\\Python313\\Lib\\site-packages\\package.py"] }
+    },
+    {
       "id": "vscode.web-cache",
       "revision": 3,
       "label": "VS Code 界面缓存",

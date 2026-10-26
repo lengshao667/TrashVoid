@@ -6,14 +6,40 @@ const { indexReader, indexWriter, openIndex, key, stamp, inside } = require('./u
 
 const ownedName = /^snapshot-[a-f0-9-]{36}\.sqlite$/
 const analysisName = /^analysis-[a-f0-9-]{36}\.sqlite$/
-function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = () => {}, scan = workerScan } = {}) {
+function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = () => {}, scan = workerScan,
+  changeJournal = null, syncInterval = 15000, canSynchronize = () => true, onSynchronized = async () => {}, withSyncWrite = task => task() } = {}) {
   const jobs = new Map(), current = new Map()
   const permissionWaiters = new Map()
+  const filesystemClosers = new Set()
   const analyses = new Set(), retired = new Set(), retained = new Map()
   let retireTimer
   let clearing = false, generation = 0, readers = 0, manuallyCleared = false, disposed = false
   let preparation = Promise.resolve()
+  let syncTimer
+  const paused = new Set()
   const location = () => typeof directory === 'function' ? directory() : directory
+  function scheduleSync() {
+    if (!changeJournal || syncTimer || disposed || !syncInterval) return
+    syncTimer = setInterval(() => {
+      if (disposed || manuallyCleared || clearing || !canSynchronize()) return
+      for (const snapshot of current.values()) {
+        if (!snapshot.state.journal || paused.has(key(snapshot.root)) || jobs.has(key(snapshot.root))) continue
+        ensure(snapshot.root, { refresh: true, automatic: true }).catch(() => {})
+      }
+    }, syncInterval)
+    syncTimer.unref()
+  }
+  async function saveState(filename, state) {
+    const db = openIndex(filename, { readOnly: false })
+    try { db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('state', JSON.stringify(state)) } finally { db.close() }
+  }
+  async function saveCursor(root, snapshot, point) {
+    const base = await prepare(), reference = path.join(base, manifestName(root)), old = await previous(root)
+    if (!old || old.currentFile && old.currentFile !== path.basename(snapshot.filename)) throw Error('文件记录引用已经变化。')
+    const temporary = reference + '.' + randomUUID() + '.new'
+    await fs.writeFile(temporary, JSON.stringify({ ...old, journal: point, syncedAt: snapshot.state.syncedAt }), { flag: 'wx', mode: 0o600 })
+    await fs.rename(temporary, reference)
+  }
   function prepare() {
     const pending = preparation.catch(() => {}).then(prepareDirectory)
     preparation = pending
@@ -145,13 +171,15 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
     const old = baseline?.currentFile || (baseline && !completeFile ? baseline.file : null)
     if (old && old !== filename && old !== completeFile) await removeOwned(path.join(base, old)).catch(() => {})
   }
-  async function ensure(root, { refresh = false, automatic = false } = {}) {
+  async function ensure(root, { refresh = false, automatic = false, rebuild = false } = {}) {
     if (disposed) throw Error('扫描服务已停止。')
     root = path.resolve(root)
     if (manuallyCleared) throw Error('扫描记录已清除，请先开始完整扫描；后台不会立即重建。')
     if (clearing) throw Error('扫描记录正在清除。')
-    if (jobs.has(key(root))) { const job = jobs.get(key(root)); if (refresh) job.refresh = true; return job.promise }
-    const active = current.get(key(root))
+    if (!automatic && (refresh || rebuild)) paused.delete(key(root))
+    if (changeJournal && paused.has(key(root)) && !refresh && !current.has(key(root))) throw Error('文件记录已暂停，可在侧栏继续同步。')
+    if (jobs.has(key(root))) { const job = jobs.get(key(root)); if (changeJournal && !refresh && current.has(key(root))) return current.get(key(root)); if (refresh) job.refresh = true; return job.promise }
+    let active = current.get(key(root))
     const name = 'snapshot-' + randomUUID() + '.sqlite', filename = path.join(location(), name)
     const cancellation = new SharedArrayBuffer(4), revision = generation
     const job = { cancellation, filename, promise: null, refresh }
@@ -164,39 +192,85 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
         if (!job.refresh && active && active.state.rootIdentity === stamp(stat)) return active
         const base = await prepare()
         const baseline = await previous(root)
-        await journal(filename)
-        journalCreated = true
-        onProgress({ root, state: 'scanning', updating: Boolean(baseline), phase: baseline ? '正在更新扫描记录' : '已开始完整扫描' })
-        const state = await scan(root, filename, { cancellation, storageRoots: storageRoots(), onProgress: progress => onProgress({ ...progress, root, state: 'scanning', updating: Boolean(baseline) }) })
+        if (changeJournal && !active && !rebuild && baseline?.rootIdentity === stamp(stat)) {
+          const recorded = baseline.currentFile || baseline.file
+          if (!ownedName.test(recorded)) throw Error('文件记录引用无效。')
+          const reader = indexReader(path.join(base, recorded))
+          try { if (reader.state.rootIdentity === stamp(stat)) active = { root, filename: path.join(base, recorded), generation: recorded, state: { ...reader.state, ...(baseline.journal ? { journal: baseline.journal } : {}) } } }
+          finally { reader.close() }
+          if (active) { current.set(key(root), active); onProgress({ ...active.state, root, generation: active.generation, state: 'scanning', updating: true, phase: '正在同步文件变化' }) }
+        }
+        if (active && active.state.rootIdentity !== stamp(stat)) active = null
+        const signal = { get aborted() { return Atomics.load(new Int32Array(cancellation), 0) !== 0 } }
+        let synchronizationMode = active?.state.journal && !rebuild ? 'incremental' : 'baseline'
+        const progress = value => onProgress({ ...value, root, state: 'scanning', updating: Boolean(baseline), mode: value.mode || synchronizationMode, rebuildReason })
+        let state, point, rebuildReason
+        if (changeJournal && active?.state.journal && !rebuild) {
+          progress({ phase: '正在同步文件变化', files: active.state.files })
+          try {
+            const { changedDirectories, reconcileChanges, hasMetadataChanges } = require('./unified-index-sync')
+            const plan = await changedDirectories(root, active, changeJournal, { excludedRoots: [base], signal, onProgress: progress })
+            if (!await hasMetadataChanges(active, plan, { signal })) {
+              const previousPoint = active.state.journal
+              active.state = { ...active.state, journal: plan.point, syncedAt: new Date().toISOString(), syncUnavailable: false }
+              if (JSON.stringify(previousPoint) !== JSON.stringify(plan.point)) await saveCursor(root, active, plan.point)
+              onProgress({ ...active.state, root, generation: active.generation, state: active.state.partial ? 'partial' : 'complete', changed: false, mode: 'incremental' })
+              scheduleSync(); return active
+            }
+            await journal(filename); journalCreated = true
+            state = await withSyncWrite(() => reconcileChanges(active, filename, plan, { excludedRoots: [base], signal, onProgress: progress }))
+          } catch (error) {
+            if (error.code === 'EJOURNAL_GAP') rebuildReason = error.message
+            else throw error
+          }
+        }
+        if (!state) {
+          synchronizationMode = 'baseline'
+          if (changeJournal) {
+            try { point = await changeJournal.query(root); await changeJournal.read(root, point, point.next, point.next) }
+            catch (error) { point = null; if (active && !rebuild) throw error }
+          }
+          if (!journalCreated) { await journal(filename); journalCreated = true }
+          progress({ phase: rebuildReason || (baseline ? '正在重新建立文件记录' : '正在建立文件记录'), mode: 'baseline' })
+          state = await scan(root, filename, { cancellation, storageRoots: storageRoots(), excludedRoots: changeJournal ? [base] : [], onProgress: progress })
+          if (changeJournal) {
+            state = { ...state, journal: point || null, syncMode: 'baseline', syncUnavailable: !point, ...(state.permissions ? { permissionDecision: 'deferred' } : {}) }
+            await saveState(filename, state)
+          }
+        }
         if (revision !== generation || Atomics.load(new Int32Array(cancellation), 0)) throw Error('扫描已停止，原记录保持不变。')
         const snapshot = { filename, state, root, generation: name }
         // A partial current result is viewable, but cannot overwrite a complete baseline.
         if (!state.partial) {
           const reference = path.join(base, manifestName(root)), temporary = reference + '.' + randomUUID() + '.new'
-          await fs.writeFile(temporary, JSON.stringify({ kind: 'TV-unified-index-reference-v1', root: key(root), rootIdentity: state.rootIdentity, file: name, currentFile: name, completeFile: name, scannedAt: state.scannedAt }), { flag: 'wx', mode: 0o600 })
+          await fs.writeFile(temporary, JSON.stringify({ kind: 'TV-unified-index-reference-v1', root: key(root), rootIdentity: state.rootIdentity, file: name, currentFile: name, completeFile: name, scannedAt: state.scannedAt, journal: state.journal }), { flag: 'wx', mode: 0o600 })
           await fs.rename(temporary, reference)
         }
         current.set(key(root), snapshot)
         permissionGate(snapshot)
         if (!state.permissions || state.permissionDecision) permissionWaiters.get(key(root))?.resolve(snapshot)
-        if (state.partial && !state.permissions) await acceptReadable(snapshot)
+        if (state.partial && (!state.permissions || state.permissionDecision)) await acceptReadable(snapshot)
         const baselineFile = baseline ? path.join(base, baseline.file) : null
         const referenced = new Set([baseline?.file, baseline?.currentFile, baseline?.completeFile].filter(Boolean).map(file => path.join(base, file)))
         const oldFiles = new Set([active?.filename && (!state.partial || !referenced.has(active.filename)) ? active.filename : null, ...(!state.partial ? referenced : [])].filter(Boolean))
         for (const old of oldFiles) if (old !== filename) await removeOwned(old).catch(() => retire(old))
-        onProgress({ ...state, root, state: state.partial ? 'partial' : 'complete', generation: name })
+        if (changeJournal && active) await onSynchronized({ root, generation: name }).catch(() => {})
+        onProgress({ ...state, root, state: state.partial ? 'partial' : 'complete', generation: name, changed: Boolean(active), mode: state.syncMode })
+        scheduleSync()
         return snapshot
       } catch (error) {
         // Failed candidates are never promoted or used as current results.
         if (error.code !== 'EEXIST' && require('./scan-record-ownership').recordOwnership(filename) === true) await fs.unlink(filename).catch(() => {})
         if (journalCreated) await fs.unlink(filename + '.pending.json').catch(() => {})
-        onProgress({ root, state: 'stopped', message: error.message })
+        const cancelled = Atomics.load(new Int32Array(cancellation), 0) !== 0
+        if (changeJournal && active && !cancelled) { active.state.syncUnavailable = true; if (automatic && error.code !== 'TV_OPERATION_BUSY') paused.add(key(root)) }
+        onProgress({ ...(active?.state || {}), root, generation: active?.generation, state: cancelled ? 'stopped' : active ? 'stale' : 'stopped', message: error.code === 'EJOURNAL' ? '暂时无法读取文件变化，原记录已保留。请重试或重新建立记录。' : error.message, syncUnavailable: Boolean(active) && !cancelled })
         throw error
       } finally { if (jobs.get(key(root)) === job) jobs.delete(key(root)) }
     })()
     return job.promise
   }
-  function cancel(root) { const job = jobs.get(key(root)); if (job) Atomics.store(new Int32Array(job.cancellation), 0, 1); return Boolean(job) }
+  function cancel(root) { paused.add(key(root)); const job = jobs.get(key(root)); if (job) Atomics.store(new Int32Array(job.cancellation), 0, 1); return Boolean(job) }
   async function read(root, task) {
     const snapshot = await ensure(root)
     const reader = indexReader(snapshot.filename)
@@ -214,15 +288,31 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
     }
     return snapshot
   }
-  async function retryPermissions(root, elevatedRead, expectedGeneration) {
+  function permissionPlan(root, expectedGeneration) {
+    root = path.resolve(root)
+    const active = current.get(key(root))
+    if (!active) throw Error('没有可补扫的当前记录，请先完整扫描。')
+    if (!expectedGeneration || active.generation !== expectedGeneration) throw Error('当前扫描已变化，请查看新的权限提示。')
+    const reader = indexReader(active.filename)
+    let issues
+    try { issues = reader.issues().filter(row => ['EACCES', 'EPERM'].includes(row.code)) } finally { reader.close() }
+    const targets = []
+    for (const row of issues.sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path))) {
+      if (!path.isAbsolute(row.path) || row.path.includes('\0') || !inside(row.path, root)) throw Error('补扫记录的位置超出本次范围。')
+      if (!targets.some(parent => inside(row.path, parent))) targets.push(path.resolve(row.path))
+    }
+    targets.sort()
+    const scopeToken = createHash('sha256').update(JSON.stringify({ root: key(root), identity: active.state.rootIdentity, generation: active.generation, targets })).digest('hex')
+    return { root, generation: active.generation, scopeToken, issueCount: issues.length, targetCount: targets.length, targets }
+  }
+  async function retryPermissions(root, elevatedRead, expectedGeneration, expectedScopeToken) {
     root = path.resolve(root)
     if (clearing || jobs.has(key(root))) throw Error('请等待当前扫描结束。')
     const active = current.get(key(root))
     if (!active) throw Error('没有可补扫的当前记录，请先完整扫描。')
     if (expectedGeneration && active.generation !== expectedGeneration) throw Error('当前扫描已变化，请查看新的权限提示。')
-    const reader = indexReader(active.filename)
-    const targets = reader.issues().filter(row => ['EACCES', 'EPERM'].includes(row.code)).map(row => row.path)
-    reader.close()
+    const plan = permissionPlan(root, expectedGeneration || active.generation), targets = plan.targets
+    if (expectedScopeToken != null && expectedScopeToken !== plan.scopeToken) throw Error('补扫范围已变化，请重新查看授权位置。')
     if (!targets.length) return active
     const cancellation = new SharedArrayBuffer(4), job = { cancellation, promise: null }
     const filename = path.join(location(), 'snapshot-' + randomUUID() + '.sqlite')
@@ -236,25 +326,50 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
         await fs.copyFile(active.filename, filename, require('node:fs').constants.COPYFILE_EXCL)
         await journal(filename)
         writer = indexWriter(filename, { append: true })
+        writer.beginPermissionRepair(targets)
         for (const target of targets) writer.clearIssues(target)
+        const completed = new Set(), observed = new Set()
+        let permissionFiles = 0, lastProgress = 0
+        const progress = (force = false) => {
+          if (!force && Date.now() - lastProgress < 200) return
+          lastProgress = Date.now()
+          onProgress({ ...active.state, root, generation: active.generation, state: 'scanning', mode: 'permission-repair',
+            phase: '正在补扫需要权限的位置', permissionTargets: targets.length, permissionCompleted: completed.size, permissionFiles })
+        }
         const signal = new AbortController()
         const timer = setInterval(() => { if (Atomics.load(new Int32Array(cancellation), 0)) signal.abort() }, 50)
-        onProgress({ root, state: 'scanning', files: active.state.files, phase: '正在补扫需要权限的位置' })
+        progress(true)
         try {
-          await elevatedRead({ root, rootIdentity: active.state.rootIdentity, targets, storageRoots: storageRoots() }, {
+          await elevatedRead({ root, rootIdentity: active.state.rootIdentity, targets, excludedRoots: active.state.excludedRoots || [], storageRoots: storageRoots(), coverageProtocol: 1 }, {
             signal: signal.signal,
             onRecord: row => {
+              if (signal.signal.aborted || Atomics.load(new Int32Array(cancellation), 0)) throw Error('补扫已停止，原记录保持不变。')
               if (!inside(row.path, root) || !targets.some(target => inside(row.path, target))) throw Error('补扫返回的位置超出本次范围。')
-              if (row.type === 'issue') { writer.issue(row.path, row.code); return }
+              if (active.state.excludedRoots?.some(excluded => inside(row.path, excluded))) throw Error('补扫返回了本次已排除的内部目录，原结果保持不变。')
+              if (row.type === 'target-done') {
+                if (!targets.some(target => key(row.path) === key(target)) || completed.has(key(row.path)) || !observed.has(key(row.path))) throw Error('补扫范围完成记录无效。')
+                completed.add(key(row.path)); progress(true); return
+              }
+              if (!['entry', 'issue'].includes(row.type)) throw Error('补扫返回的记录类型无效。')
+              if (targets.some(target => completed.has(key(target)) && inside(row.path, target))) throw Error('补扫位置完成后又返回了记录。')
+              if (targets.some(target => key(row.path) === key(target))) observed.add(key(row.path))
+              if (row.type === 'issue') { if (row.code !== 'ENOENT') writer.issue(row.path, row.code); return }
               const parent = row.path === root ? null : writer.directory(path.dirname(row.path))
               if (row.kind === 'directory') writer.directory(row.path, row.stat, parent)
-              else writer.file(row.path, row.stat, parent)
+              else if (row.kind === 'file') { writer.file(row.path, row.stat, parent); permissionFiles++ }
+              else throw Error('补扫返回的文件类型无效。')
+              progress()
             }
           })
         } finally { clearInterval(timer) }
-        if (signal.signal.aborted) throw Error('补扫已停止，原记录保持不变。')
+        if (signal.signal.aborted || Atomics.load(new Int32Array(cancellation), 0)) throw Error('补扫已停止，原记录保持不变。')
+        if (completed.size !== targets.length) throw Error('补扫范围尚未全部完成，原记录保持不变。')
+        if (stamp(await fs.lstat(root, { bigint: true })) !== active.state.rootIdentity) throw Error('磁盘身份已变化，原记录保持不变。')
+        if (signal.signal.aborted || Atomics.load(new Int32Array(cancellation), 0)) throw Error('补扫已停止，原记录保持不变。')
+        writer.finishPermissionRepair()
         const counts = writer.counts()
-        const state = { ...active.state, ...counts, scannedAt: new Date().toISOString(), partial: counts.unreadable > 0, permissionDecision: 'attempted' }
+        const partial = counts.unreadable > 0 || Boolean(active.state.excludedRoots?.length)
+        const state = { ...active.state, ...counts, scannedAt: new Date().toISOString(), partial, scopeComplete: !partial, permissionDecision: 'attempted' }
         writer.finish(state); writer = null
         const snapshot = { root, filename, state, generation: path.basename(filename) }
         if (!state.partial) {
@@ -296,7 +411,13 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
   async function filesystem(root, { signal } = {}) {
     const snapshot = await require('./unified-runtime').waitForIndex({ ensure, ready }, root, signal), reader = indexReader(snapshot.filename)
     readers++
-    let closed = false
+    let closed = false, measurements, closing
+    const close = () => {
+      if (closed) return closing
+      closed = true; reader.close()
+      return closing = Promise.resolve(measurements?.dispose()).finally(() => { readers--; filesystemClosers.delete(close) })
+    }
+    filesystemClosers.add(close)
     const stat = async (target, options) => {
       const value = reader.stat(target)
       if (options?.bigint) return value
@@ -304,8 +425,12 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
     }
     return { lstat: stat, stat,
       readdir: async target => reader.children(target).map(row => ({ name: row.name, isDirectory: () => row.kind === 'directory', isFile: () => row.kind === 'file', isSymbolicLink: () => false })),
-      measure: async target => reader.measure(target),
-      close: () => { if (!closed) { closed = true; reader.close(); readers-- } }, snapshot }
+      measure: async target => {
+        if (closed) throw Error('扫描记录已关闭。')
+        measurements ||= require('./file-read-session').createFileReadSession({ indexFilename: snapshot.filename }, { signal })
+        return measurements.request('measure', target)
+      },
+      close, snapshot }
   }
   async function *files(root, target = root, options = {}) {
     const snapshot = options.snapshot || await ensure(root), reader = indexReader(snapshot.filename)
@@ -389,7 +514,7 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
     }
     finally { try { reader.close() } catch {}; db.close() }
   }
-  async function dispose() { disposed = true; clearTimeout(retireTimer); for (const job of jobs.values()) Atomics.store(new Int32Array(job.cancellation), 0, 1); current.clear(); for (const gate of permissionWaiters.values()) gate.resolve(null); permissionWaiters.clear(); await Promise.allSettled([...jobs.values()].map(job => job.promise)) }
+  async function dispose() { disposed = true; clearTimeout(retireTimer); clearInterval(syncTimer); changeJournal?.dispose?.(); for (const job of jobs.values()) Atomics.store(new Int32Array(job.cancellation), 0, 1); current.clear(); for (const gate of permissionWaiters.values()) gate.resolve(null); permissionWaiters.clear(); await Promise.allSettled([...jobs.values()].map(job => job.promise).concat([...filesystemClosers].map(close => close()))) }
   function rootFor(target) {
     return [...current.values()].map(row => row.root).filter(root => inside(target, root)).sort((a, b) => b.length - a.length)[0] || path.parse(path.resolve(target)).root
   }
@@ -405,14 +530,14 @@ function createUnifiedIndex({ directory, storageRoots = () => [], onProgress = (
     catch (error) { if (['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) retire(filename); else throw error }
   }
   async function analysisFile() { const filename = path.join(await prepare(), 'analysis-' + randomUUID() + '.sqlite'); analyses.add(filename); await journal(filename); return filename }
-  return { ensure, ready, read, files, filesystem, rootFor, roots, retain, analysisFile, removeAnalysis, forgetMissing, retryPermissions, skipPermissions, cancel, info, clear, invalidate, dispose,
+  return { ensure, ready, read, files, filesystem, rootFor, roots, retain, analysisFile, removeAnalysis, forgetMissing, permissionPlan, retryPermissions, skipPermissions, cancel, info, clear, invalidate, dispose,
     startManual: () => { manuallyCleared = false }, suspended: () => manuallyCleared, busy: () => jobs.size > 0 || readers > 0 }
 }
 
-function workerScan(root, filename, { cancellation, storageRoots, onProgress }) {
+function workerScan(root, filename, { cancellation, storageRoots, excludedRoots, scopes, onProgress }) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(path.join(__dirname, 'unified-index-worker.js'), { workerData: { root, filename, cancellation, storageRoots }, resourceLimits: { maxOldGenerationSizeMb: 256 } })
-    let settled = false
+    const worker = new Worker(path.join(__dirname, 'unified-index-worker.js'), { workerData: { root, filename, cancellation, storageRoots, excludedRoots, scopes }, resourceLimits: { maxOldGenerationSizeMb: 256 } })
+    let result, failure
     let cancelledAt = 0
     const stopTimer = setInterval(() => {
       if (!Atomics.load(new Int32Array(cancellation), 0)) return
@@ -422,11 +547,16 @@ function workerScan(root, filename, { cancellation, storageRoots, onProgress }) 
     stopTimer.unref()
     worker.on('message', value => {
       if (value.type === 'progress') onProgress(value.progress)
-      else if (value.type === 'done') { settled = true; resolve(value.state) }
-      else if (value.type === 'error') { settled = true; reject(Object.assign(Error(value.message), { code: value.code })) }
+      else if (value.type === 'done') result = value.state
+      else if (value.type === 'error') failure = Object.assign(Error(value.message), { code: value.code })
     })
-    worker.on('error', error => { settled = true; reject(error) })
-    worker.on('exit', () => { clearInterval(stopTimer); if (!settled) reject(Error(cancelledAt ? '扫描已停止，原记录保持不变。' : '扫描进程意外退出，原记录保持不变。')) })
+    worker.on('error', error => { failure = error })
+    worker.on('exit', code => {
+      clearInterval(stopTimer)
+      if (failure) reject(failure)
+      else if (result && code === 0 && !Atomics.load(new Int32Array(cancellation), 0)) resolve(result)
+      else reject(Object.assign(Error(cancelledAt || Atomics.load(new Int32Array(cancellation), 0) ? '扫描已停止，原记录保持不变。' : '扫描进程意外退出，原记录保持不变。'), { code: Atomics.load(new Int32Array(cancellation), 0) ? 'ABORT_ERR' : 'ESCAN_EXIT' }))
+    })
   })
 }
-module.exports = { createUnifiedIndex }
+module.exports = { createUnifiedIndex, workerScan }

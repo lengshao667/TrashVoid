@@ -1,21 +1,13 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import LoadingRunner from './LoadingRunner.vue'
-import { waitingGameEnabled } from '../utils/waiting-game-preference.mjs'
+import { computed } from 'vue'
+import WaitingGame from './WaitingGame.vue'
 const props = defineProps({ label: { type: String, default: '' }, detail: { type: String, default: '' }, percentage: { type: Number, default: null }, playable: Boolean })
 const value = computed(() => Number.isFinite(props.percentage) ? Math.min(100, Math.max(0, props.percentage)) : null)
-const showGame = ref(false)
-let gameDelay
-watch(() => props.playable && waitingGameEnabled.value, enabled => {
-  clearTimeout(gameDelay); showGame.value = false
-  if (enabled) gameDelay = setTimeout(() => { showGame.value = props.playable && waitingGameEnabled.value }, 1000)
-}, { immediate: true })
-onBeforeUnmount(() => clearTimeout(gameDelay))
 </script>
 
 <template>
   <div class="scan-progress">
-    <LoadingRunner v-if="showGame" />
+    <WaitingGame :enabled="playable" />
     <div role="status" aria-live="polite">
     <div v-if="label" class="scan-progress-heading"><span>{{ label }}</span><span v-if="value != null" class="scan-progress-percent">{{ Math.round(value) }}%</span></div>
     <div class="scan-progress-track" :class="{ 'is-indeterminate': value == null }" role="progressbar" :aria-label="label || '扫描进度'" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="value == null ? undefined : Math.round(value)">

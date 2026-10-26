@@ -16,10 +16,10 @@ const stop = api?.onUnifiedScanProgress?.(() => refresh())
 onMounted(refresh); onBeforeUnmount(() => { disposed = true; clearTimeout(timer); stop?.() })
 async function clear() {
   if (info.value.busy || clearing.value) return
-  try { await ElMessageBox.confirm('只清除 TV 保存的扫描基础记录和派生结果，不会删除电脑里的实际文件、应用、设置、磁盘检查历史或清理恢复记录。下次将重新完整扫描。', '清除扫描记录', { confirmButtonText: '清除记录', cancelButtonText: '取消', type: 'warning' }) }
+  try { await ElMessageBox.confirm('只清除新范围扫描的文件记录和分析结果。旧全盘记录、实际文件、应用、设置、磁盘检查历史和清理恢复记录都会保留。清除后不会自动扫描，下次由你选择范围并开始。', '清除扫描记录', { confirmButtonText: '清除记录', cancelButtonText: '取消', type: 'warning' }) }
   catch { return }
   clearing.value = true
-  try { await api.clearScanRecords(); ElMessage.success('扫描记录已清除，下次将重新完整扫描。'); await refresh() }
+  try { await api.clearScanRecords(); ElMessage.success('范围记录已清除，不会自动重建。'); await refresh() }
   catch (e) { ElMessage.error(e.message || '扫描记录未能全部清除，请稍后重试。') }
   finally { clearing.value = false }
 }
@@ -27,7 +27,9 @@ async function clear() {
 <template>
   <section class="scan-record-settings" aria-label="扫描记录">
     <div><strong>扫描记录</strong><span>占用 {{ formatBytes(info.bytes) }}</span></div>
-    <p>保存文件位置和大小，供下次更新检查使用，不保存文件正文。旧记录会在更新成功后自动清理。</p>
+    <p>保存所选范围的文件位置和大小，不保存文件正文。只在你开始检查时扫描，清除记录也不会自动扫描。</p>
+    <p v-if="info.legacyBytes > 0">旧全盘记录已停用并保留，占用 {{ formatBytes(info.legacyBytes) }}。此按钮不会清除旧记录。</p>
+    <p v-if="info.legacyWarning" role="status">{{ info.legacyWarning }}</p>
     <el-button size="small" :disabled="info.busy || !api?.clearScanRecords || Boolean(error)" :loading="clearing" @click="clear">清除扫描记录</el-button>
     <small v-if="info.busy">请先停止扫描，或等待扫描结束。</small>
     <p v-if="error" role="alert">{{ error }}</p>

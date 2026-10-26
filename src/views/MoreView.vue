@@ -1,7 +1,8 @@
 <script setup>
 import { ElMessage } from 'element-plus'
 import { storageTipGroups, storageTipsCheckedAt } from '../data/storage-tips.mjs'
-const emit = defineEmits(['feature', 'quick-cache', 'guide'])
+import { cacheGuides } from '../data/cache-guides.mjs'
+const emit = defineEmits(['feature', 'guide'])
 const api = window.trashVoidAPI
 const orderedGroups = storageTipGroups.map(group => ({ ...group, items: [...group.items].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)) }))
 async function openSource(url) {
@@ -20,11 +21,12 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
       <h1>更多</h1>
     </header>
     <section class="more-tools" data-guide="cache" aria-label="其他工具">
-      <button type="button" @click="emit('quick-cache', '微信')">微信缓存</button>
-      <button type="button" @click="emit('quick-cache', 'QQ')">QQ 缓存</button>
       <button type="button" @click="emit('feature', 'memory')">运行内存</button>
       <button type="button" @click="openRecovery">清理恢复记录</button>
       <button type="button" @click="emit('guide')">新手指引</button>
+    </section>
+    <section class="cache-hints" aria-label="微信和 QQ 缓存清理提示">
+      <p v-for="guide in cacheGuides" :key="guide.name"><strong>{{ guide.label }}</strong>{{ guide.text }}<span>注意：{{ guide.caution }}</span></p>
     </section>
     <section class="more-tips" aria-labelledby="more-tips-title">
       <div class="more-section-heading"><h2 id="more-tips-title">冷门技巧</h2></div>
@@ -54,6 +56,10 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
 .more-tools{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:12px 0;border-top:1px solid #dce5f0;border-bottom:1px solid #dce5f0}
 .more-tools button,.more-tip-detail button{padding:7px 11px;border:1px solid #dce5f0;border-radius:7px;background:#fff;color:#30455d;font:inherit;font-size:12px;cursor:pointer}
 .more-tools button:hover,.more-tip-detail button:hover{border-color:var(--accent);color:var(--accent)}
+.cache-hints{margin:14px 0 0}
+.cache-hints p{max-width:900px;margin:0 0 10px;color:#44566b;font-size:12px;line-height:1.7}
+.cache-hints strong{display:inline-block;margin-right:6px;color:#30455d}
+.cache-hints span{display:block;margin-top:2px;color:var(--muted);font-size:11px;line-height:1.6}
 .more-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:23px 0 8px}
 .more-section-heading h2{margin:0;font-size:16px}
 .more-section-heading p{margin:0;color:#728195;font-size:12px}

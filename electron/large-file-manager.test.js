@@ -77,3 +77,17 @@ test('Expired result pages release their source even without another search', as
   clock = 11 * 60000; manager.expire(); assert.equal(disposed, 1)
   manager.expire(); manager.clear(); assert.equal(disposed, 1)
 })
+
+test('Clearing results invalidates tokens immediately and waits for every source even if one fails', async () => {
+  const closed = Promise.withResolvers(); let runs = 0, finished = false
+  const manager = createLargeFileManager({ findLargeFiles: async () => ({ items: [], dispose: ++runs === 1
+    ? async () => { throw Error('first source failed') }
+    : async () => { await closed.promise; finished = true } }), listRegisteredApps: async () => [], listExclusions: async () => [] })
+  await manager.find('C:', 1); await manager.find('D:', 2)
+  let returned = false
+  const stopped = manager.clear().finally(() => { returned = true })
+  const rejected = assert.rejects(stopped, /first source failed/)
+  assert.equal(manager.completed(1, 'C:'), null); assert.equal(manager.completed(2, 'D:'), null)
+  await new Promise(resolve => setImmediate(resolve)); assert.equal(returned, false)
+  closed.resolve(); await rejected; assert.equal(finished, true)
+})

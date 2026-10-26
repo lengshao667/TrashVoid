@@ -44,7 +44,11 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
   async function fixture(mode) {
     const page = await browser.newPage({ viewport: { width: 1180, height: 800 } }), errors = []
     page.setDefaultTimeout(12000); page.on('pageerror', e => errors.push(e.message))
+    page.setDefaultNavigationTimeout(45000)
     await page.goto(url + mode)
+    if (['search', 'large', 'duplicates'].includes(mode)) {
+      if (mode !== 'search') await page.getByRole('button', { name: '开始扫描', exact: true }).click()
+    }
     let bar
     if (mode === 'search') { await page.locator('form').getByRole('button', { name: '搜索', exact: true }).click(); bar = page.locator('.search-result').filter({ hasText: 'test.tmp' }).first() }
     else if (mode === 'space-directory') { await page.getByRole('button', { name: '磁盘目录', exact: true }).click(); bar = page.locator('.directory-list .data-row').first() }

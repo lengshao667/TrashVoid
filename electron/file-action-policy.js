@@ -65,7 +65,7 @@ function fileActionPolicy(item, { apps = null, exclusions = null } = {}) {
       ? '位于 Windows 目录但尚未确定归属，路径本身不能证明是系统组件；请先核实所属应用。'
       : '具体用途尚未确认，请先识别或查看来源，再决定如何处理。'
   }
-  const metadata = { contentKind, contentLabel, actionLabel, ...(explanation.cleanupRoute === 'daily' ? { managementAction: 'daily-cleanup' } : {}) }
+  const metadata = { contentKind, contentLabel, actionLabel, explanationKind: kind, ...(explanation.cleanupRoute === 'daily' ? { managementAction: 'daily-cleanup' } : {}) }
   const blocked = (message = reason, overrides = {}) => ({ canDelete: false, reason: message, ...metadata, ...overrides })
   if (!item?.path || !/^[a-z]:\\/i.test(item.path) || item.kind === 'folder' || item.itemType === 'app') return blocked('文件夹或应用请通过对应管理入口处理。')
   if (!Number.isFinite(item.bytes) || item.bytes < 0 || !Number.isFinite(item.mtimeMs)) return blocked('文件快照不完整，请重新检查。')

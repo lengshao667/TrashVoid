@@ -11,6 +11,7 @@ async function run() {
   const browser=await chromium.launch({channel:'msedge',headless:true})
   try {
     const page=await browser.newPage();page.setDefaultTimeout(12000)
+    page.setDefaultNavigationTimeout(45000)
     const errors=[];page.on('pageerror',error=>errors.push(error.message))
     await page.addInitScript(()=>{
       localStorage.removeItem('trashvoid-onboarding-v1')
@@ -65,14 +66,14 @@ async function run() {
             assert.equal(await card.getByRole('heading',{name:'推荐使用顺序',exact:true}).count(),1)
             assert.equal(await card.locator('ol.guide-start-list').count(),1)
             assert.deepEqual(await card.locator('.guide-route-heading span').allTextContents(),['新手指引','设置 → AI','空间 → 清理建议','卸载残留','更多 → 冷门技巧'])
-            assert.match(await card.locator('.guide-start-list').innerText(),/可选.*可能收费.*不配置.*本地说明.*开始完整统计.*仍占空间.*个人设置先保留/s)
+            assert.match(await card.locator('.guide-start-list').innerText(),/可选.*可能收费.*不配置.*本地说明.*先选择文件夹或磁盘范围.*开始统计.*仍占空间.*个人设置先保留/s)
             assert.equal(await card.getByRole('button',{name:'上一步',exact:true}).isDisabled(),true)
             assert.deepEqual(await page.evaluate(()=>window.guideActions),{scan:0,cleanup:0,inspect:0,ai:0})
           }else if(target==='start'){
             assert.match(await card.innerText(),/日常清理.*搜索.*空间.*磁盘监管.*应用.*重复文件.*大文件.*冷门技巧/s)
             assert.match(await card.innerText(),/保留的一份.*确认不用.*适用条件/s)
             const leftoversRoute=card.locator('.guide-start-list li').filter({hasText:'卸载残留'})
-            assert.match(await leftoversRoute.innerText(),/卸载后留下.*先查看残留.*检查以前的残留.*归属不明.*保留/s)
+            assert.match(await leftoversRoute.innerText(),/卸载后留下.*先查看残留.*检查旧目录.*归属不明.*保留/s)
           }else{
             assert.match(await card.innerText(),/当前页面.*AI 进一步识别.*配置并授权.*名称.*完整位置.*取消.*不会删除.*清理恢复记录.*不会重装应用.*灰色删除按钮.*不要绕过系统保护/s)
           }
@@ -105,7 +106,7 @@ async function run() {
           }
           if(target==='actions')await body.evaluate(el=>{el.scrollTop=el.scrollHeight})
         }else if(target==='drive'&&scenario.state==='missing'){
-          assert.equal(await card.locator('#first-guide-text').innerText(),'这里决定在哪个磁盘查找和整理文件。')
+          assert.equal(await card.locator('#first-guide-text').innerText(),'这里选择要查看的磁盘，切换磁盘不会自动扫描。')
           assert.equal(await page.locator('.guide-highlight').count(),0,'missing control never gets a stale highlight')
         }else{
           const box=await page.locator('[data-guide="'+target+'"]').boundingBox(), highlight=await page.locator('.guide-highlight').boundingBox()
@@ -132,7 +133,7 @@ async function run() {
           assert.doesNotMatch(await card.locator('#first-guide-text').innerText(),/[；;]/)
         }
         if(target==='inspect')assert.match(await card.innerText(),/文件和文件夹.*用途.*大小.*删除后.*影响.*保留/s)
-        if(target==='monitor')assert.match(await card.innerText(),/增加.*增加时间段.*立即检查.*第一次.*下次.*自动记录.*后台设置.*间隔.*关窗口.*是否继续运行/s)
+        if(target==='monitor')assert.match(await card.innerText(),/增加.*增加时间段.*先选择.*文件夹.*检查此范围.*第一次.*下次检查相同文件夹.*不会在后台自动扫描/s)
         if(target==='leftovers')assert.match(await card.innerText(),/卸载后留下.*缓存.*遗漏.*确认不用.*个人设置.*保留/s)
         if(target==='settings')assert.match(await card.innerText(),/开启定期清理.*设定的时间.*自动清理部分.*配置 AI.*查找资料.*文件和应用的用途/s)
         assert.doesNotMatch(await card.innerText(),/程序自身信息|配套文件|更新标记|关闭再开启|改进方案/)

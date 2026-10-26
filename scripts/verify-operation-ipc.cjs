@@ -9,6 +9,7 @@ const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.
 async function run() {
   const archive = process.argv[2]
   if (!path.isAbsolute(archive || '')) throw Error('Pass an explicit verified app.asar')
+  const packaged = (await fs.stat(archive)).isFile() && path.extname(archive) === '.asar'
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-operation-ipc-'))
   const duplicateParent = path.resolve(__dirname, '../build')
   const duplicateRoot = await fs.mkdtemp(path.join(duplicateParent, 'tv-duplicate-ipc-'))
@@ -34,7 +35,7 @@ async function run() {
     const page = await electron.firstWindow(); page.setDefaultTimeout(20000)
     await page.waitForFunction(() => Boolean(window.trashVoidAPI?.executeApplicationUninstall))
     trace('duplicates')
-    const duplicates = await page.evaluate(() => window.trashVoidAPI.findDuplicates('C:'))
+    const duplicates = await page.evaluate(root => window.trashVoidAPI.findDuplicates('C:', { root }), duplicateRoot)
     assert.ok(duplicates.groups[0].copies.every(copy => copy.canDelete === true), 'The fixture reaches the shared-data guard, not an unrelated protection rule')
     const duplicateFailure = await page.evaluate(async ({ token, keepPath }) => {
       try { await window.trashVoidAPI.trashDuplicates(token, 'legacy-shared-group', keepPath); return '' } catch (error) { return error.message }
@@ -86,6 +87,10 @@ async function run() {
       try { await window.trashVoidAPI.cleanup('invalid-fixture-token', [], false); return '' } catch (error) { return error.message }
     })
     assert.match(blocked, /清理、恢复或卸载正在进行/)
+    const blockedExit = await page.evaluate(async () => {
+      try { await window.trashVoidAPI.exitAfterScan('C:'); return '' } catch (error) { return error.message }
+    })
+    assert.match(blockedExit, /完成当前清理、恢复或卸载/)
     await electron.evaluate(() => global.operationFixture.window.close())
     assert.equal(await electron.evaluate(() => global.operationFixture.windowAlive()), true)
     await electron.evaluate(({ app }) => app.quit())
@@ -121,7 +126,7 @@ async function run() {
     const after = await page.evaluate(() => window.trashVoidAPI.cleanup('invalid-fixture-token', [], false))
     assert.equal(after.status, 'expired')
     trace('complete')
-    const report = { passed: true, realPackagedMainAndPreload: true, actualWindowsCrossProcessProtection: true, nativeAliasCovered,
+    const report = { passed: true, artifactKind: packaged ? 'asar' : 'source-directory', realPackagedMainAndPreload: packaged, realMainAndPreload: true, actualWindowsCrossProcessProtection: true, nativeAliasCovered,
       realUserFilesOrAppsMutated: false, output: root,
       checks: ['packaged duplicate RPC rejects shared-data keeper with zero recycle calls', 'packaged file inspection returns bounded local-only diagnostics', 'packaged ignore RPC protects nested cache children', 'uninstall IPC stays protected until its completion', 'concurrent deletion rejected', 'window close and app quit blocked while busy', 'separate scheduled process skips without scanning', 'skip reason persisted', 'fixture unchanged', 'protection released after completion'] }
     await fs.writeFile(path.join(root, 'report.json'), JSON.stringify(report, null, 2))

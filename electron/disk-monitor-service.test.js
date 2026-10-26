@@ -16,9 +16,80 @@ async function fixture(t) {
       isBusy: () => control.busy, ...options, onChange: event => { events.push(event); control.onEvent?.(event) } })
     monitors.push(monitor); return monitor
   }
-  t.after(async () => { for (const monitor of monitors) monitor.dispose(); await new Promise(resolve => setTimeout(resolve, 100)); await fs.rm(directory, { recursive: true, force: true }) })
+  t.after(async () => { await Promise.all(monitors.map(monitor => monitor.dispose())); await fs.rm(directory, { recursive: true, force: true }) })
   return { root, profile, create, events, control }
 }
+
+test('Disposal waits for a cancelled in-flight preflight and preserves saved settings', async t => {
+  const f = await fixture(t), entered = Promise.withResolvers(), release = Promise.withResolvers()
+  const monitor = f.create({ validateDrive: async () => { entered.resolve(); await release.promise; return f.root } })
+  await monitor.configure({ drive: 'C:', enabled: false, minimumMb: 5 })
+  const settings = path.join(f.profile, 'disk-monitor/settings.json'), original = await fs.readFile(settings, 'utf8')
+  const checking = monitor.check('C:'); await entered.promise
+  let stopped = false
+  const done = monitor.dispose().then(() => { stopped = true })
+  await new Promise(resolve => setImmediate(resolve)); assert.equal(stopped, false)
+  release.resolve(); await Promise.all([done, checking])
+  assert.equal(stopped, true); assert.equal(await fs.readFile(settings, 'utf8'), original)
+  await assert.rejects(monitor.check('C:'), /已停止/)
+})
+
+test('Native stage labels cannot overwrite checking state when reading a running monitor', async t => {
+  const f = await fixture(t), entered = Promise.withResolvers(), release = Promise.withResolvers()
+  const monitor = f.create({ automaticScanning: false, scanIndex: async (_input, { onProgress }) => {
+    onProgress({ phase: '正在检查所选范围', state: 'running', files: 100 })
+    onProgress({ phase: '正在比较上次记录', files: 16 })
+    entered.resolve(); await release.promise
+    return { baseline: false, files: 16, at: Date.now() }
+  } })
+  const checking = monitor.check('C:')
+  try {
+    await entered.promise
+    const event = f.events.at(-1)
+    assert.equal(event.phase, 'checking'); assert.equal(event.scanPhase, '正在比较上次记录')
+    const report = await monitor.report({ drive: 'C:' })
+    assert.equal(report.phase, 'checking'); assert.equal(report.files, 16)
+  } finally { release.resolve(); await checking }
+  assert.equal(f.events.at(-1).phase, 'idle')
+})
+
+test('Late native progress cannot restart the checking state after cancellation', async t => {
+  const f = await fixture(t), entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let progress
+  const monitor = f.create({ automaticScanning: false, scanIndex: async (_input, { onProgress }) => {
+    progress = onProgress; entered.resolve(); await release.promise
+    return { baseline: false, files: 0, at: Date.now() }
+  } })
+  const checking = monitor.check('C:')
+  try {
+    await entered.promise
+    const cancellation = monitor.cancel('C:')
+    progress({ phase: '正在比较上次记录', files: 999 })
+    assert.equal(f.events.at(-1).phase, 'stopping')
+    release.resolve(); await cancellation
+  } finally { release.resolve(); await checking }
+  assert.equal(f.events.at(-1).phase, 'idle')
+})
+
+test('The production scoped-index path keeps typed progress states and persists a real comparison', async t => {
+  const f = await fixture(t)
+  const { createScopedRuntime } = require('./scoped-runtime')
+  const { scanIndexedMonitor } = require('./indexed-monitor')
+  const index = createScopedRuntime({ directory: path.join(f.profile, 'scoped-records') })
+  const monitor = f.create({ automaticScanning: false, scanIndex: (input, options) => index.run({
+    label: '磁盘监管', root: input.root, scopes: [input.root], signal: options.signal, onProgress: options.onProgress
+  }, (_snapshot, signal) => scanIndexedMonitor(index, { ...input, ...options, signal })) })
+  try {
+    await Promise.all(Array.from({ length: 300 }, (_, number) => fs.writeFile(path.join(f.root, number + '.txt'), 'a')))
+    await monitor.check('C:')
+    await fs.appendFile(path.join(f.root, '0.txt'), 'b')
+    await monitor.check('C:')
+    assert.ok(f.events.some(event => event.scanPhase === '正在比较上次记录'))
+    assert.ok(f.events.every(event => ['checking', 'idle'].includes(event.phase)))
+    const report = await monitor.report({ drive: 'C:', period: 30, minimumMb: 0 })
+    assert.equal(report.baseline, false); assert.equal(report.added, 1); assert.equal(report.phase, 'idle')
+  } finally { await monitor.dispose(); await index.dispose() }
+})
 
 function schedule(t) {
   const calls = {}, nativeTimeout = global.setTimeout, nativeInterval = global.setInterval
@@ -33,6 +104,50 @@ function schedule(t) {
   return calls
 }
 const startedChecks = events => events.filter(event => event.phase === 'checking' && event.files === 0 && event.directories == null)
+
+test('Retired automatic mode never scans, even with saved enabled settings, and preserves history and configuration', async t => {
+  const f = await fixture(t), calls = schedule(t)
+  const first = f.create({ automaticScanning: false })
+  await fs.writeFile(path.join(f.root, 'sample.tmp'), 'existing fixture')
+  await first.check('C:')
+  const before = await first.report({ drive: 'C:' })
+  assert.equal(before.recorded, true)
+  await first.configure({ drive: 'C:', enabled: true, minimumMb: 0 })
+  await first.setPaused(false)
+  first.start()
+  assert.equal(calls.warmup, undefined); assert.equal(calls.tick, undefined)
+  const restarted = f.create({ automaticScanning: false, scanIndex: () => assert.fail('retired background scan started') })
+  restarted.start()
+  assert.equal(await restarted.check('C:', true), undefined)
+  const after = await restarted.report({ drive: 'C:' })
+  assert.equal(after.recorded, true); assert.equal(after.at, before.at); assert.equal(after.enabled, true)
+})
+
+test('Explicit folder checks keep their own baseline and never replace legacy drive history', async t => {
+  const f = await fixture(t), monitor = f.create({ automaticScanning: false })
+  const selected = path.join(f.root, 'selected'), other = path.join(f.root, 'other')
+  await fs.mkdir(selected); await fs.mkdir(other)
+  await fs.writeFile(path.join(selected, 'inside.tmp'), 'before')
+  await fs.writeFile(path.join(other, 'outside.tmp'), 'unselected fixture')
+  await monitor.check('C:')
+  const legacy = await monitor.report({ drive: 'C:' })
+  const filename = path.join(f.profile, 'disk-monitor', 'C.sqlite')
+  const original = await fs.readFile(filename)
+  await monitor.check('C:', false, selected)
+  assert.equal((await monitor.report({ drive: 'C:', scopeRoot: selected })).baseline, true)
+  await fs.appendFile(path.join(selected, 'inside.tmp'), ' after')
+  await monitor.check('C:', false, selected)
+  const scoped = await monitor.report({ drive: 'C:', scopeRoot: selected, minimumMb: 0 })
+  assert.equal(scoped.scopeRoot, selected); assert.equal(scoped.legacyHistory, false)
+  assert.equal(scoped.added, 6); assert.equal(scoped.groups.length, 1)
+  assert.equal(scoped.automaticScanningAvailable, false)
+  assert.equal((await monitor.report({ drive: 'C:' })).at, legacy.at)
+  assert.deepEqual(await fs.readFile(filename), original)
+  const different = await monitor.report({ drive: 'C:', scopeRoot: other })
+  assert.equal(different.recorded, false, 'another folder cannot borrow the selected folder baseline')
+  assert.equal(await fs.readFile(path.join(other, 'outside.tmp'), 'utf8'), 'unselected fixture')
+  await assert.rejects(monitor.report({ drive: 'C:', scopeRoot: 'relative' }), /范围无效/)
+})
 
 test('Worker-backed service establishes a baseline and persists comparisons across restart', async t => {
   const f = await fixture(t), monitor = f.create(), file = path.join(f.root, 'sample.txt')

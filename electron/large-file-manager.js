@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto')
 const { fileActionPolicy } = require('./file-action-policy')
-const { enrichRecognitionRows } = require('./recognition-engine')
+const { fileListRow } = require('./file-list-row')
 
 function canOfferLargeDeletion(item, apps, exclusions) {
   return fileActionPolicy(item, { apps, exclusions }).canDelete
@@ -16,22 +16,17 @@ function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, 
     }
     catch { return [null, null] }
   }
-  async function find(drive, ownerId, { signal, refresh = false } = {}) {
+  async function find(drive, ownerId, { signal, refresh = false, roots } = {}) {
     for (const [token, plan] of plans) if (plan.ownerId === ownerId || plan.expires < now()) { plan.dispose?.(); plans.delete(token) }
-    const snapshot = refresh ? null : getScanSnapshot(drive, ownerId)
-    const [result, [apps, exclusions]] = await Promise.all([snapshot || findLargeFiles(drive, { signal }), currentContext()])
+    const snapshot = refresh || roots ? null : getScanSnapshot(drive, ownerId)
+    const [result, [apps, exclusions]] = await Promise.all([snapshot || findLargeFiles(drive, { signal, roots, lazyRecognition: true }), currentContext()])
     let kept = false
     try {
     if (signal?.aborted) throw new Error('扫描已停止。')
-    const original = result.items.map(item => ({ ...item, ...fileActionPolicy(item, { apps, exclusions }) }))
-    const recognized = await enrichRecognitionRows(original, { signal })
-    if (signal?.aborted) throw new Error('扫描已停止。')
-    const items = recognized.map((item, index) => {
-      const decision = fileActionPolicy(item, { apps, exclusions })
-      return { ...item, ...decision, canDelete: original[index].canDelete === true && decision.canDelete }
-    })
+    const items = result.items.map(item => fileListRow(item, { apps, exclusions }))
     const token = randomUUID()
-    plans.set(token, { ownerId, items, loadPage: result.loadPage, dispose: result.dispose, expires: now() + 10 * 60 * 1000 })
+    plans.set(token, { ownerId, drive, scopes: roots || [], scannedAt: result.scannedAt || new Date(now()).toISOString(), partial: result.partial,
+      total: result.total ?? result.items.length, reportItems: result.items, items, loadPage: result.loadPage, dispose: result.dispose, expires: now() + 10 * 60 * 1000 })
     kept = true
     const { loadPage, dispose, ...publicResult } = result
     return { ...publicResult, token, warning: apps && exclusions ? '' : '暂时无法核对已安装应用或忽略目录，清理入口不可用。',
@@ -43,10 +38,8 @@ function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, 
     if (!plan || plan.ownerId !== ownerId || plan.expires < now() || !plan.loadPage) throw Error('大文件结果已失效，请重新扫描。')
     const loaded = await plan.loadPage(Math.max(0, Number.isSafeInteger(offset) ? offset : 0), 50)
     const [apps, exclusions] = await currentContext()
-    const original = loaded.items.map(item => ({ ...item, ...fileActionPolicy(item, { apps, exclusions }) }))
-    const recognized = await enrichRecognitionRows(original)
     if (plans.get(token) !== plan || plan.expires < now()) throw Error('大文件结果已失效，请重新扫描。')
-    plan.items = recognized.map((item, index) => ({ ...item, ...fileActionPolicy(item, { apps, exclusions }), canDelete: original[index].canDelete === true && fileActionPolicy(item, { apps, exclusions }).canDelete }))
+    plan.items = loaded.items.map(item => fileListRow(item, { apps, exclusions }))
     return { ...loaded, items: plan.items.map(({ mtimeMs, fileIdentity, ...item }) => item) }
   }
   async function trash(token, itemId, ownerId) {
@@ -64,7 +57,19 @@ function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, 
   }
   function releaseOwner(ownerId) { for (const [token, plan] of plans) if (plan.ownerId === ownerId) { plan.dispose?.(); plans.delete(token) } }
   function expire() { for (const [token, plan] of plans) if (plan.expires < now()) { plan.dispose?.(); plans.delete(token) } }
-  return { find, page, trash, releaseOwner, expire, clear: () => { for (const plan of plans.values()) plan.dispose?.(); plans.clear() } }
+  function completed(ownerId, drive) {
+    const entry = [...plans].find(([, plan]) => plan.ownerId === ownerId && String(plan.drive).toUpperCase() === String(drive).toUpperCase() && plan.expires >= now())
+    if (!entry) return null
+    const [token, plan] = entry
+    return { ...plan, loadPage: plan.loadPage || (async () => ({ total: plan.total, items: plan.reportItems })),
+      assertCurrent: () => { if (plans.get(token) !== plan || plan.expires < now()) throw Error('大文件结果已失效，未生成报告。') } }
+  }
+  return { find, page, trash, releaseOwner, expire, completed, clear: async () => {
+    const previous = [...plans.values()]; plans.clear()
+    const results = await Promise.allSettled(previous.map(plan => Promise.resolve().then(() => plan.dispose?.())))
+    const failure = results.find(result => result.status === 'rejected')
+    if (failure) throw failure.reason
+  } }
 }
 
 module.exports = { canOfferLargeDeletion, createLargeFileManager }

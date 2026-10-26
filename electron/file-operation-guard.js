@@ -64,26 +64,40 @@ async function validateFileSnapshot(item, exclusions = [], { mtimeToleranceMs = 
   }
   return { target, stat, fileIdentity: fileIdentity(exactStat), links: Number(exactStat.nlink) }
 }
-async function hashFileSnapshot(item, exclusions = [], { signal } = {}) {
+async function readSnapshotHash(item, exclusions, { signal } = {}, sample = false) {
+  const check = () => { if (signal?.aborted) throw Object.assign(new Error('已停止文件检查。'), { code: 'ABORT_ERR' }) }
+  check()
   const { target, fileIdentity: identity } = await validateFileSnapshot(item, exclusions)
+  check()
   const handle = await fs.open(target, 'r')
   try {
     const opened = await handle.stat({ bigint: true })
     const exactTime = stat => (!item.mtimeNs || String(stat.mtimeNs) === item.mtimeNs) && (!item.ctimeNs || String(stat.ctimeNs) === item.ctimeNs)
     if (!exactTime(opened) || !sameIdentity(opened, identity) || Number(opened.size) !== item.bytes || Math.abs(statTimeMs(opened) - item.mtimeMs) > 0.001) throw new Error('文件已经变化，请重新扫描。')
-    const hash = createHash('sha256'), buffer = Buffer.alloc(256 * 1024)
-    let position = 0
-    while (true) {
-      if (signal?.aborted) throw new Error('已停止文件检查。')
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
-      if (!bytesRead) break
-      hash.update(buffer.subarray(0, bytesRead)); position += bytesRead
+    const hash = createHash('sha256'), buffer = Buffer.alloc(sample ? 4096 : 256 * 1024)
+    let readBytes = 0
+    if (sample) hash.update('TV-duplicate-sample-v1\0' + item.bytes + '\0')
+    const prefix = Math.min(4096, item.bytes)
+    const ranges = sample ? [[0, prefix], ...(item.bytes > prefix ? [[Math.max(prefix, item.bytes - 4096), Math.min(4096, item.bytes - prefix)]] : [])] : [[0, item.bytes]]
+    for (const [start, length] of ranges) {
+      let position = start
+      while (position < start + length) {
+        check()
+        const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, start + length - position), position)
+        if (!bytesRead) throw new Error('文件未能完整读取，请重新扫描。')
+        hash.update(buffer.subarray(0, bytesRead)); position += bytesRead; readBytes += bytesRead
+      }
     }
+    check()
     const after = await handle.stat({ bigint: true })
     if (!exactTime(after) || !sameIdentity(after, identity) || Number(after.size) !== item.bytes || Math.abs(statTimeMs(after) - item.mtimeMs) > 0.001) throw new Error('文件在读取期间发生变化，请重新扫描。')
     const final = await validateFileSnapshot({ ...item, fileIdentity: identity }, exclusions)
-    return { target, hash: hash.digest('hex'), fileIdentity: identity, links: final.links }
+    return { target, hash: hash.digest('hex'), fileIdentity: identity, links: final.links, readBytes }
   } finally { await handle.close() }
 }
+function hashFileSnapshot(item, exclusions = [], options) { return readSnapshotHash(item, exclusions, options, false) }
+// A sample can only exclude non-matches. Never use it to authorize a duplicate
+// group or deletion; callers must still perform complete SHA-256 verification.
+function sampleFileSnapshot(item, exclusions = [], options) { return readSnapshotHash(item, exclusions, options, true) }
 
-module.exports = { inspectPlainPath, validateFileSnapshot, hashFileSnapshot, fileIdentity, sameIdentity, isIgnored, statTimeMs }
+module.exports = { inspectPlainPath, validateFileSnapshot, hashFileSnapshot, sampleFileSnapshot, fileIdentity, sameIdentity, isIgnored, statTimeMs }

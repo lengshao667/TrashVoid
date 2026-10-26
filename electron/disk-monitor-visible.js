@@ -35,7 +35,22 @@ async function verifyMonitorView(db, input, result, { details = false, io = fs, 
     return { ...result, items, liveHiddenItems: result.items.length - items.length }
   }
   const visibleGroups = new Set(candidates.filter(item => valid.has(item.path + '\0' + item.fileKey)).map(monitorGroupKey))
-  const groups = result.groups.filter(group => visibleGroups.has(monitorGroupKey(group)))
-  return { ...result, groups, liveHiddenGroups: result.groups.length - groups.length }
+  const sampled = new Map()
+  for (const item of candidates) { const key = monitorGroupKey(item); sampled.set(key, (sampled.get(key) || 0) + 1) }
+  const groups = []
+  for (const group of result.groups) {
+    const key = monitorGroupKey(group)
+    if (visibleGroups.has(key)) { groups.push(group); continue }
+    // Eight missing samples cannot establish that every file in a larger folder is gone.
+    if (group.kind !== 'folder' || group.count <= (sampled.get(key) || 0) || !inside(group.path, state.root)) continue
+    try {
+      const decision = await probe(group.path)
+      if (!decision.allowed) continue
+      const stat = await io.lstat(group.path)
+      if (stat.isDirectory() && !stat.isSymbolicLink()) groups.push({ ...group, verificationPending: true })
+    } catch {}
+  }
+  return { ...result, groups, liveHiddenGroups: result.groups.length - groups.length,
+    livePendingGroups: groups.filter(group => group.verificationPending).length }
 }
 module.exports = { verifyMonitorView }

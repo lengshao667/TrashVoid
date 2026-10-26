@@ -1,8 +1,8 @@
 const { explainAdvancedFile } = require('./advanced-tools')
-function capacityLargeSnapshot(result, drive) {
+function capacityLargeSnapshot(result, drive, { lazyRecognition = false } = {}) {
   if (result.cancelled || !Array.isArray(result.largeCandidates)) return null
   return {
-    items: result.largeCandidates.map(candidate => ({ ...candidate, ...explainAdvancedFile(candidate.path) })),
+    items: result.largeCandidates.map(candidate => ({ ...candidate, ...(lazyRecognition ? {} : explainAdvancedFile(candidate.path)) })),
     scannedFiles: result.files, partial: result.partial === true, scannedAt: result.scannedAt,
     source: 'capacity', drive, scopeLabel: '本盘完整统计', displayLimit: result.candidateStats?.topLimit || 50,
     resultLimited: result.candidateStats?.observedFiles > (result.candidateStats?.topLimit || 50),

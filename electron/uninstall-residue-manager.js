@@ -42,10 +42,11 @@ function publicRecovery(record) {
 function createUninstallResidueManager({ registry, store, listRegisteredApps, listExclusions = async () => [], trashItem,
   captureRecycleBinState, findNewRecycleItems, restoreRecycleBinItems, filesystem = fs, storageProbe = inspectStoragePath,
   hashFile = (target, stamp) => digestFile(target, stamp, filesystem), now = Date.now,
-  operationBusy = () => false, onChanged = async () => {}, scanOptions = {} }) {
+  operationBusy = () => false, onChanged = async () => {}, scanOptions = {}, scanDirectory }) {
   const plans = new Map()
   let working = false
-  const tree = root => scanTree(root, { filesystem, storageProbe, ...scanOptions, fresh: true })
+  const tree = (root, signal) => scanDirectory ? scanDirectory(root, { signal }) : scanTree(root, { filesystem, storageProbe, ...scanOptions, fresh: true, signal })
+  const check = signal => { if (signal?.aborted) throw Object.assign(Error('应用目录检查已停止，未启动后续处理。'), { code: 'ABORT_ERR' }) }
   async function missing(target) {
     try { await filesystem.lstat(target); return false } catch (error) { return error.code === 'ENOENT' }
   }
@@ -56,15 +57,19 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     if (problem) throw new Error(problem)
     return { registered, exclusions }
   }
-  async function capture(record) {
+  async function capture(record, { signal } = {}) {
     try {
+      check(signal)
       await currentOwner(record, true)
-      const parts = await Promise.allSettled([tree(record.location), registry.capture(record)])
+      check(signal)
+      const parts = await Promise.allSettled([tree(record.location, signal), registry.capture(record)])
+      check(signal)
+      if (parts[0].status === 'rejected' && parts[0].reason.code === 'ABORT_ERR') throw parts[0].reason
       return { root: record.location, capturedAt: now(),
         tree: parts[0].status === 'fulfilled' ? parts[0].value : { files: [], partial: true, rootStamp: null },
         registry: parts[1].status === 'fulfilled' ? parts[1].value : [],
         warnings: parts.flatMap((result, index) => result.status === 'rejected' ? [index ? '卸载前登记快照未能完整读取。' : '卸载前文件快照未能完整读取。'] : []) }
-    } catch (error) { return { root: record.location, blocked: error.message, tree: { files: [], partial: true }, registry: [], warnings: [] } }
+    } catch (error) { check(signal); if (error.code === 'ABORT_ERR') throw error; return { root: record.location, blocked: error.message, tree: { files: [], partial: true }, registry: [], warnings: [] } }
   }
   async function sameRoot(record, baseline) {
     if (!baseline?.tree?.rootStamp || !await noLinks(record.location, { filesystem, storageProbe })) return false
@@ -78,7 +83,8 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     if (String(legacy.dev) !== String(stat.dev) || String(legacy.ino) !== String(stat.ino)) return false
     return sameStamp(rootStamp(legacy), baseline.tree.rootStamp)
   }
-  async function preview(record, baseline, ownerId, { restartRequired = false } = {}) {
+  async function preview(record, baseline, ownerId, { restartRequired = false, signal } = {}) {
+    check(signal)
     for (const [key, plan] of plans) if (plan.ownerId === ownerId || plan.expires < now()) plans.delete(key)
     const warnings = [...(baseline?.warnings || [])]
     if (!baseline || baseline.blocked) return { items: [], warnings: [baseline?.blocked || '没有卸载前快照，当前仅能查看位置。'], token: null, name: record.name }
@@ -86,7 +92,12 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     try { ({ exclusions } = await currentOwner(record)) } catch (error) { problem = error.message; exclusions = [] }
     if (problem) warnings.push(problem)
     if (restartRequired) warnings.push('卸载需要重启，本次只显示残留，不执行清理。')
-    const [after, references] = await Promise.all([tree(record.location).catch(() => ({ files: [], partial: true })), registry.references(record.location)])
+    const [treeResult, referenceResult] = await Promise.allSettled([tree(record.location, signal), registry.references(record.location)])
+    check(signal)
+    if (treeResult.status === 'rejected' && treeResult.reason.code === 'ABORT_ERR') throw treeResult.reason
+    const after = treeResult.status === 'fulfilled' ? treeResult.value : { files: [], partial: true }
+    if (referenceResult.status === 'rejected') throw referenceResult.reason
+    const references = referenceResult.value
     const rootUnchanged = await sameRoot(record, baseline).catch(() => false)
     const legacyPrecision = !String(baseline.tree.rootStamp?.[2]).startsWith('ns:') && after.files.some(file => String(file.stamp[3]).startsWith('ns:'))
     if (legacyPrecision) warnings.push('这份旧文件记录没有保存足够的信息，文件只供查看，不直接清理。')
@@ -94,15 +105,19 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     if (!references.complete) warnings.push('部分运行引用无法核实，文件只供查看。')
     if (references.items?.length) warnings.push('仍有程序、服务或计划任务引用该安装目录，文件只供查看。')
     const beforeFiles = new Map((baseline.tree.files || []).map(item => [normalize(item.path), item]))
-    const items = after.files.map(file => {
+    const items = []
+    for (const file of after.files) {
+      check(signal)
+      if (items.length && items.length % 128 === 0) await new Promise(resolve => setImmediate(resolve))
       const policy = classifyFile(file, record, beforeFiles.get(normalize(file.path)), exclusions)
       const reason = problem || (restartRequired ? '等待重启后再核对。' : '') || (legacyPrecision ? '旧记录信息不足，无法确认文件是否改过，本次保留。' : '') || (!rootUnchanged ? '安装目录已变化。' : '') ||
         (!references.complete || references.items?.length ? '仍有运行引用或依赖未核实。' : '') || policy.reason
-      return { id: randomUUID(), kind: 'file', name: path.basename(file.path), target: file.path, bytes: file.bytes,
+      items.push({ id: randomUUID(), kind: 'file', name: path.basename(file.path), target: file.path, bytes: file.bytes,
         selectable: policy.selectable && !legacyPrecision && !problem && !restartRequired && rootUnchanged && references.complete && !references.items?.length,
-        reason, snapshot: file }
-    })
+        reason, snapshot: file })
+    }
     for (const before of baseline.registry || []) {
+      check(signal)
       if (!registryOwned(before, record.location)) { warnings.push('部分登记包含额外配置，已保留。'); continue }
       try {
         const current = await registry.read(before)
@@ -117,9 +132,10 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
       } catch { warnings.push('部分登记项未能重新核对，已保留。') }
     }
     items.sort((a, b) => Number(b.selectable) - Number(a.selectable) || b.bytes - a.bytes || a.name.localeCompare(b.name, 'zh-CN'))
+    check(signal)
     const token = randomUUID()
     plans.set(token, { token, record, baseline, items, ownerId, expires: now() + 10 * 60 * 1000 })
-    return { token, name: record.name, items: items.map(publicItem), warnings: [...new Set(warnings)] }
+    return { token, name: record.name, items: items.map(publicItem), partial: Boolean(after.partial || baseline.tree.partial), warnings: [...new Set(warnings)] }
   }
   async function validateFile(item, plan) {
     const { exclusions } = await currentOwner(plan.record)
@@ -249,6 +265,6 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
         skipped: results.filter(item => !['restored', 'partial', 'already-present'].includes(item.status)).length, results }
     } finally { working = false }
   }
-  return { capture, preview, clean, history, restore, busy: () => working }
+  return { capture, preview, clean, history, restore, invalidate: () => plans.clear(), busy: () => working }
 }
 module.exports = { createUninstallResidueManager, digestFile, registryOwned, publicRecovery }

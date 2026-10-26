@@ -56,6 +56,7 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
 
 <template>
   <section class="residue-panel">
+    <p v-if="preview.partial" role="status">本次目录检查不完整，只显示已核对到的内容。未列出的文件未纳入处理。</p>
     <p>共 {{ preview.items.length }} 项，{{ eligible }} 项可选择。请勾选确认不再需要的内容，每次最多 100 项。</p>
     <details v-if="preview.warnings?.length" class="residue-warnings"><summary>查看 {{ preview.warnings.length }} 条检查说明</summary><p v-for="warning in preview.warnings" :key="warning">{{ warning }}</p></details>
     <el-checkbox-group v-model="selected" :max="100" class="residue-table data-table">

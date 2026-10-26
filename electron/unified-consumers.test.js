@@ -67,6 +67,7 @@ test('Permission retry only merges denied locations and an invalid response cann
     assert.deepEqual(request.targets, [denied])
     onRecord({ type: 'entry', path: denied, kind: 'directory', stat: await fs.lstat(denied, { bigint: true }) })
     onRecord({ type: 'entry', path: file, kind: 'file', stat: await fs.lstat(file, { bigint: true }) })
+    onRecord({ type: 'target-done', path: denied })
   })
   assert.equal(result.state.partial, false); assert.equal(result.state.permissions, 0)
   assert.equal(await index.read(root, reader => reader.page().total), 1)

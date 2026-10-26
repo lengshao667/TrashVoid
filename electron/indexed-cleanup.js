@@ -2,8 +2,9 @@ const path = require('node:path')
 const { indexReader } = require('./unified-index-store')
 const { analysisWriter, openAnalysis } = require('./indexed-analysis-store')
 const { unifiedRuntime } = require('./unified-runtime')
-const { explainFile, buildPlainSummary } = require('./file-explainer')
+const { explainFile } = require('./file-explainer')
 const { localReviewReason } = require('./cleanup-semantic-guard')
+const { isIgnored } = require('./file-operation-guard')
 
 function cleanupItem(rule, file, id) {
   const explanation = explainFile({ name: file.name, path: file.path, type: rule.type, parentWhat: rule.what, parentResult: rule.result })
@@ -11,8 +12,8 @@ function cleanupItem(rule, file, id) {
   if (risk === 'safe' && (rule.softwareRunning || rule.servicesRunning)) risk = 'caution'
   return { ...rule, id: String(id), name: file.name, path: file.path, root: file.path, ruleRoot: rule.root,
     itemKind: 'file', type: 'cache', risk, bytes: file.bytes, mtimeMs: file.mtimeMs, mtimeNs: file.mtimeNs, ctimeNs: file.ctimeNs, fileIdentity: file.fileIdentity,
-    fileCount: 1, folderCount: 0, sizeGb: file.bytes / 1024 ** 3, what: explanation.what, result: explanation.result,
-    plainSummary: buildPlainSummary(explanation, risk), explanationKind: explanation.kind, explanationSource: explanation.source }
+    fileCount: 1, folderCount: 0, sizeGb: file.bytes / 1024 ** 3, what: undefined, result: undefined,
+    plainSummary: undefined, explanationKind: explanation.kind, explanationSource: explanation.source }
 }
 
 async function buildIndexedCleanup(measurements, indexedFs, signal, exclusions = [], onProgress = () => {}) {
@@ -22,19 +23,39 @@ async function buildIndexedCleanup(measurements, indexedFs, signal, exclusions =
   const statistics = [], truncations = []
   writer.scope(1, snapshot); writer.metadata('rules', rules)
   try {
+    // Classify explicit ignored directories once from the same snapshot. Their
+    // children were never inspected by ordinary discovery, so do not count them
+    // as individually preserved files in the indexed path either.
+    const ignoredDirectories = []
+    for (const exclusion of exclusions) {
+      if (!exclusion?.path || !isIgnored(exclusion.path, [{ path: snapshot.root }])) continue
+      try { if (reader.stat(exclusion.path).isDirectory()) ignoredDirectories.push(exclusion) }
+      catch (error) { if (error.code !== 'ENOENT') throw error }
+    }
     for (let index = 0; index < rules.length; index++) {
-      const rule = rules[index], stat = { ruleId: rule.ruleId, root: rule.root, scannedFiles: 0, matchedFiles: 0, matchedBytes: 0, listedFiles: 0, omittedFiles: 0, tooNewFiles: 0, excludedByPattern: 0, preservedFiles: 0, unreadableCount: rule.unreadableCount || 0, softwareRunning: rule.softwareRunning, servicesRunning: rule.servicesRunning, ruleCompatibilityStatus: rule.ruleCompatibilityStatus }
-      for (const ref of reader.references(rule.root)) {
+      const rule = rules[index], stat = { ruleId: rule.ruleId, ruleLabel: rule.ruleLabel || rule.name, root: rule.root, scannedFiles: 0, matchedFiles: 0, matchedBytes: 0, eligibleFiles: 0, listedFiles: 0, omittedFiles: 0, tooNewFiles: 0, excludedByPattern: 0, preservedFiles: 0, ignoredFiles: 0, ignoredLocations: 0, unreadableCount: rule.unreadableCount || 0, softwareRunning: rule.softwareRunning, servicesRunning: rule.servicesRunning, ruleCompatibilityStatus: rule.ruleCompatibilityStatus,
+        // Same wording as the rule itself, so a retained group can say what deleting it would do.
+        ruleResult: rule.result || null, rulePlainSummary: rule.plainSummary || null, ruleRisk: rule.ruleRisk || rule.risk || null, ruleMinAgeHours: rule.ruleMinAgeHours ?? null }
+      const rootIgnored = isIgnored(rule.root, exclusions)
+      const ignored = ignoredDirectories.filter((entry, i, all) => isIgnored(entry.path, [{ path: rule.root }])
+        && !all.some((parent, j) => j !== i && isIgnored(entry.path, [parent]) && (!isIgnored(parent.path, [entry]) || j < i)))
+      stat.ignoredLocations = rootIgnored ? 1 : ignored.length
+      let visited = 0
+      for (const ref of rootIgnored ? [] : reader.references(rule.root)) {
         if (signal?.aborted) throw Error('扫描已停止。')
-        const file = reader.fileById(ref.id); stat.scannedFiles++
-        if (stat.scannedFiles % 256 === 0) { onProgress({ progress: 72 + Math.round(index / Math.max(1, rules.length) * 25), phase: '正在核对清理规则：' + (rule.ruleLabel || rule.name), cleanupItems: stat.matchedFiles }); await new Promise(resolve => setImmediate(resolve)) }
-        if (require('./file-operation-guard').isIgnored(file.path, exclusions)) { stat.preservedFiles++; continue }
-        if (!require('./scanner').ruleAllowsFile(rule, file.name)) { stat.excludedByPattern++; continue }
+        // Still yield when most references belong to an ignored subtree.
+        if (++visited % 256 === 0) { onProgress({ progress: 72 + Math.round(index / Math.max(1, rules.length) * 25), phase: '正在核对清理规则：' + (rule.ruleLabel || rule.name), cleanupItems: stat.eligibleFiles }); await new Promise(resolve => setImmediate(resolve)) }
+        const file = reader.fileById(ref.id)
+        if (isIgnored(file.path, ignored)) continue
+        stat.scannedFiles++
+        if (isIgnored(file.path, exclusions)) { stat.preservedFiles++; stat.ignoredFiles++; continue }
+        if (!require('./scanner').ruleAllowsFile(rule, file.name, path.relative(rule.root, file.path))) { stat.excludedByPattern++; continue }
         if (rule.ruleMinAgeHours && Date.now() - file.mtimeMs < rule.ruleMinAgeHours * 3600000) { stat.tooNewFiles++; continue }
+        stat.matchedFiles++; stat.matchedBytes += file.bytes
         const item = cleanupItem(rule, file, ref.id)
         if (!['safe', 'caution'].includes(item.risk) || localReviewReason(item)) { stat.preservedFiles++; continue }
         writer.add(1, ref.id, file.bytes, item.risk, index, index + ':' + item.risk)
-        stat.matchedFiles++; stat.listedFiles++; stat.matchedBytes += file.bytes
+        stat.eligibleFiles++; stat.listedFiles++
       }
       statistics.push(stat)
       if (stat.unreadableCount) truncations.push({ id: rule.id, ruleLabel: rule.ruleLabel || rule.name, ruleRoot: rule.root, reason: 'unreadable', unreadableCount: stat.unreadableCount })

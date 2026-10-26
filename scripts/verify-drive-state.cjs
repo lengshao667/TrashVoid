@@ -13,6 +13,7 @@ async function run() {
   try {
     const page = await browser.newPage({ viewport: { width: 1180, height: 850 } })
     page.setDefaultTimeout(10000)
+    page.setDefaultNavigationTimeout(45000)
     const errors = []; page.on('pageerror', error => errors.push(error.message))
     await page.addInitScript(() => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
@@ -20,6 +21,8 @@ async function run() {
       const file = drive => ({ id: drive + '-video', name: drive[0] + '-video.mp4', path: drive + '\\Media\\video.mp4', bytes: 1000, canDelete: true, plainSummary: '个人视频。' })
       const dir = drive => ({ name: drive[0] + '-Archive', path: drive + '\\Archive', bytes: 100, files: 2, hasChildren: true })
       window.fixture = { calls: [], pending: {}, delayed: false, changed: null, saved: 0 }
+      const listeners = new Set()
+      window.fixture.changed = () => listeners.forEach(callback => callback())
       const resolveScan = (feature, drive, result) => {
         window.fixture.calls.push([feature, drive])
         return window.fixture.delayed && drive === 'C:' ? new Promise(resolve => { window.fixture.pending[feature] = () => resolve(result) }) : Promise.resolve(result)
@@ -34,11 +37,11 @@ async function run() {
         getScheduleHistory: async () => ({ runs: [], totalCount: 105, totalBytes: 1050 }),
         setSchedule: async () => { window.fixture.saved++; throw Error('已停止自动清理，但系统计划任务未能移除：Access denied') },
         aiSettings: async () => ({ enabled: false }),
-        onFilesChanged: callback => { window.fixture.changed = callback; return () => {} },
-        findLargeFiles: drive => resolveScan('large', drive, { items: [file(drive)], token: drive + '-large', scannedFiles: 1 }),
-        findDuplicates: drive => { const copies = [file(drive), { ...file(drive), id: 'copy', path: drive + '\\Media\\copy.mp4' }]; return resolveScan('duplicates', drive, { groups: [{ id: drive, name: drive[0] + '-duplicate', count: 2, bytes: 1000, files: copies.map(x => x.path), copies }], token: drive + '-duplicate' }) },
+        onFilesChanged: callback => { listeners.add(callback); return () => listeners.delete(callback) },
+        findLargeFiles: (drive, options) => { if (options.root !== drive + '\\') throw Error('explicit large scope required'); return resolveScan('large', drive, { items: [file(drive)], token: drive + '-large', scannedFiles: 1 }) },
+        findDuplicates: (drive, options) => { if (options.root !== drive + '\\') throw Error('explicit duplicate scope required'); const copies = [file(drive), { ...file(drive), id: 'copy', path: drive + '\\Media\\copy.mp4' }]; return resolveScan('duplicates', drive, { groups: [{ id: drive, name: drive[0] + '-duplicate', count: 2, bytes: 1000, files: copies.map(x => x.path), copies }], token: drive + '-duplicate' }) },
         cancelAdvancedScan: async feature => { window.fixture.calls.push(['cancel', feature]) },
-        scanCapacity: async drive => ({ drive: drives.find(d => d.letter === drive), roots: [dir(drive)], bytes: 100, files: 2, capacityToken: drive + '-capacity', issues: [], scannedAt: new Date().toISOString() }),
+        scanCapacity: async (drive, _id, options) => { if (options.root !== drive + '\\') throw Error('explicit capacity scope required'); return { root: options.root, drive: drives.find(d => d.letter === drive), roots: [dir(drive)], bytes: 100, files: 2, capacityToken: drive + '-capacity', issues: [], scannedAt: new Date().toISOString() } },
         onCapacityProgress: () => () => {}, cancelCapacity: async () => {},
         getCapacityChildren: async (token, target) => { await new Promise(resolve => setTimeout(resolve, 50)); return { children: [{ ...dir(target.slice(0, 2)), name: 'Child', path: target + '\\Child', hasChildren: false }] } },
         trashLargeFile: async () => { window.fixture.changed(); return { success: true } }
@@ -48,6 +51,10 @@ async function run() {
     await page.getByRole('combobox', { name: '当前磁盘' }).waitFor()
     const select = drive => page.getByRole('combobox', { name: '当前磁盘' }).selectOption(drive)
     const tab = name => page.locator('.workspace-subnav').getByRole('button', { name, exact: true }).click()
+    const startScope = async (drive, name = '开始扫描') => {
+      await page.getByRole('button', { name, exact: true }).click()
+    }
+    assert.deepEqual(await page.evaluate(() => window.fixture.calls), [], 'startup does not adopt a retired cache or scan')
     const assertNoLegacy = async () => {
       assert.equal(await page.locator('.space-categories,.quick-list,.space-filters').count(), 0)
       assert.equal(await page.getByRole('button', { name: '应用与快速扫描', exact: true }).count(), 0)
@@ -81,15 +88,24 @@ async function run() {
     await select('D:'); await assertNoLegacy(); await select('C:'); await assertNoLegacy()
     for (const [feature, name, selector] of [['large', '大文件', '.large-file-list'], ['duplicates', '重复文件', '.duplicate-list']]) {
       await select('C:'); await tab(name)
+      const featureCalls = () => page.evaluate(key => window.fixture.calls.filter(call => call[0] === key).length, feature)
+      const beforeC = await featureCalls()
+      assert.equal(await page.locator(selector).count(), 0, 'entering a page cannot start scanning')
+      await startScope('C:')
       await page.locator(selector).getByText(feature === 'large' ? 'C-video.mp4' : 'C-duplicate', { exact: true }).waitFor()
       await select('D:')
+      assert.equal(await featureCalls(), beforeC + 1, 'changing drive cannot start scanning')
+      assert.equal(await page.locator(selector).count(), 0, 'the old drive results are cleared')
+      await startScope('D:')
       await page.locator(selector).getByText(feature === 'large' ? 'D-video.mp4' : 'D-duplicate', { exact: true }).waitFor()
       assert.equal((await page.locator(selector).textContent()).includes('C-'), false)
       // A delayed C response must not overwrite the later D response.
       await page.evaluate(() => { window.fixture.delayed = true })
       await select('C:')
+      await startScope('C:')
       await page.waitForFunction(key => !!window.fixture.pending[key], feature)
       await select('D:')
+      await startScope('D:')
       await page.locator(selector).waitFor()
       await page.evaluate(key => window.fixture.pending[key](), feature)
       await page.waitForTimeout(100)
@@ -100,7 +116,7 @@ async function run() {
       const oldScan = window.trashVoidAPI.scanCapacity
       window.fixture.pages = []
       const rows = Array.from({ length: 65 }, (_, i) => ({ name: 'D-directory-' + i, path: 'D:\\Folder-' + i, bytes: 1, files: 1, hasChildren: false }))
-      window.trashVoidAPI.scanCapacity = async drive => { const result = await oldScan(drive); return drive === 'D:' ? { ...result, root: 'D:\\', rootCount: 65, roots: rows.slice(0, 30) } : result }
+      window.trashVoidAPI.scanCapacity = async (...args) => { const result = await oldScan(...args); return args[0] === 'D:' ? { ...result, root: 'D:\\', rootCount: 65, roots: rows.slice(0, 30) } : result }
       const oldChildren = window.trashVoidAPI.getCapacityChildren
       window.trashVoidAPI.getCapacityChildren = async (token, target, offset = 0, limit = 30) => {
         if (target !== 'D:\\') return oldChildren(token, target)
@@ -109,12 +125,14 @@ async function run() {
       }
     })
     await tab('空间')
-    await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
+    await startScope('D:', '开始统计')
     await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.locator('.directory-list .data-row').nth(29).waitFor()
     const table = await page.locator('.directory-list').boundingBox()
     const frame = await page.locator('.space-page').boundingBox()
-    assert.ok(table.y - frame.y <= 360, 'completed statistics leave room for the directory results')
+    // The scan-scope picker was removed from every page, so the table now starts higher.
+    assert.ok(table.y - frame.y <= 360, 'the directory table keeps its original 360px budget')
+    await page.screenshot({ path: path.join(output, 'space-completed-scope.png'), fullPage: false })
     await page.getByRole('button', { name: '显示更多', exact: true }).click()
     await page.locator('.directory-list .data-row').nth(59).waitFor()
     await page.getByRole('button', { name: '显示更多', exact: true }).click()
@@ -124,14 +142,14 @@ async function run() {
     // Restore a normal root for the existing drill-down and cross-drive checks.
     await page.evaluate(() => {
       const scan = window.trashVoidAPI.scanCapacity
-      window.trashVoidAPI.scanCapacity = async drive => ({ ...await scan(drive), rootCount: 1,
-        roots: [{ name: drive[0] + '-Archive', path: drive + '\\Archive', bytes: 100, files: 2, hasChildren: true }] })
+      window.trashVoidAPI.scanCapacity = async (...args) => ({ ...await scan(...args), rootCount: 1,
+        roots: [{ name: args[0][0] + '-Archive', path: args[0] + '\\Archive', bytes: 100, files: 2, hasChildren: true }] })
     })
-    await page.getByRole('button', { name: '重新完整统计', exact: true }).click()
+    await page.getByRole('button', { name: '重新统计', exact: true }).click()
     await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.locator('.directory-list').getByText('D-Archive', { exact: true }).waitFor()
     await select('C:')
-    await page.getByRole('button', { name: '开始完整统计', exact: true }).click()
+    await startScope('C:', '开始统计')
     await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.locator('.directory-list').getByText('C-Archive', { exact: true }).waitFor()
     await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')
@@ -142,16 +160,17 @@ async function run() {
     assert.equal((await page.locator('.directory-list').textContent()).includes('C:'), false)
     await assertNoLegacy()
     // Re-entering a cached view must initialize progress before asynchronous drill-down.
-    await tab('大文件'); await page.locator('.large-file-list').waitFor(); await tab('空间')
+    await tab('大文件'); await startScope('D:'); await page.locator('.large-file-list').waitFor(); await tab('空间')
     await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')
     await page.locator('.directory-list').getByText('Child', { exact: true }).waitFor()
     await tab('大文件')
+    await startScope('D:')
     await fileAction(page, page.locator('.large-file-list .data-row').first(), '删除（移入回收站）')
     await page.getByRole('dialog').getByRole('button', { name: '移入回收站', exact: true }).click()
     await page.waitForFunction(() => !document.querySelector('.large-file-entry'))
     await tab('空间')
-    await page.getByRole('button', { name: '开始完整统计', exact: true }).waitFor()
+    await page.getByRole('button', { name: '开始统计', exact: true }).waitFor()
     assert.equal(await page.locator('.directory-list').count(), 0, 'deletion invalidates old capacity and directory state')
     await assertNoLegacy()
     await page.locator('.workspace-nav-links').getByRole('button', { name: '设置', exact: true }).click()

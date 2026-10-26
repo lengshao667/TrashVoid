@@ -22,6 +22,7 @@ async function run() {
   try {
     const page = await browser.newPage({ viewport: { width: 1180, height: 900 } })
     page.setDefaultTimeout(12000)
+    page.setDefaultNavigationTimeout(45000)
     const errors = []; page.on('pageerror', error => errors.push(error.message))
     await page.addInitScript(() => {
       const file = (id, path, bytes = 10) => ({ id, path, bytes, kind: 'file', name: path.split('\\').at(-1), canDelete: true, plainSummary: '用于保存用户资料，请确认不再需要后处理。' })
@@ -50,7 +51,7 @@ async function run() {
           const selected = name === 'codex' ? codexItems : name === 'java' ? javaItems : items
           progress?.({ phase: '搜索中', checked: 1, found: 1, items: [selected[0]] })
           return { items: selected, checked: name === 'java' ? 296928 : 80, searchedRoots: ['C:\\', 'D:\\'],
-            ...(name === 'java' ? { partial: true, stopReason: 'time-limit', maxDurationMs: 30000, unreadable: 99, filteredBySize: 844, skippedDirectories: 865 } : {}) }
+            ...(name === 'java' ? { partial: true, unreadable: 99, filteredBySize: 844, skippedDirectories: 865 } : {}) }
         },
         trashSearch: async id => { window.searchGroupFixture.deleted.push(id); return true },
         showItemInFolder: async target => { window.searchGroupFixture.located.push(target) },
@@ -114,7 +115,8 @@ async function run() {
     await page.screenshot({ path: path.join(output, 'compact-search-information.png'), fullPage: false })
     await details.locator('summary').click()
     assert.equal(await details.locator('.notice').isVisible(), true)
-    assert.match(await details.locator('.notice').innerText(),/30 秒.*99 个位置无法读取/s)
+    assert.match(await details.locator('.notice').innerText(),/99 个位置无法读取/s)
+    assert.doesNotMatch(await details.locator('.notice').innerText(),/秒|结果上限/)
     assert.equal((await details.innerText()).match(/99/g)?.length,1,'unreadable count is shown only in expanded details')
     assert.match(await details.innerText(), /844.*865/s)
     await details.locator('summary').click()

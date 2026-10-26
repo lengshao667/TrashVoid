@@ -5,7 +5,7 @@ const REVIEW_KINDS = new Set([
   'account-data', 'archive', 'backup-file', 'chat-data', 'cloud-data', 'database',
   'design-project', 'development-dependency', 'disk-image', 'document', 'executable',
   'game-save', 'installer', 'mail-data', 'media-file', 'partial-download', 'personal-data', 'program-resource',
-  'security-data', 'software-config', 'software-plugin', 'unknown', 'virtual-disk', 'development-data'
+  'security-data', 'software-config', 'software-plugin', 'system-data', 'unknown', 'virtual-disk', 'development-data'
 ])
 
 const REVIEW_EXTENSIONS = new Set([
@@ -21,6 +21,7 @@ function localReviewReason(item) {
   const kind = String(item?.explanationKind || '').toLowerCase()
   const extension = path.extname(String(item?.path || '')).toLowerCase()
   if (!kind || kind === 'unknown') return '用途仍不明确，需要先查看文件。'
+  if (kind === 'system-data') return '这是系统组件或维护数据，先保留，不当作普通缓存清理。'
   if (REVIEW_KINDS.has(kind)) return '本地识别为个人资料、项目、配置或其他需保留内容。'
   const verifiedExtensionException = extension === '.db' && kind === 'thumbnail-cache'
   if (REVIEW_EXTENSIONS.has(extension) && !verifiedExtensionException) {

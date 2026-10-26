@@ -8,21 +8,25 @@ import LocalExplainButton from '../components/LocalExplainButton.vue'
 import ApplicationUninstallButton from '../components/ApplicationUninstallButton.vue'
 import FileActionMenu from '../components/FileActionMenu.vue'
 import ScanProgress from '../components/ScanProgress.vue'
+import { scanRoot } from '../utils/scan-root.mjs'
 import { groupSearchResults } from '../utils/search-groups.mjs'
-defineProps({ drives: { type: Array, default: () => [] } })
+const props = defineProps({ drives: { type: Array, default: () => [] } })
 const emit = defineEmits(['daily-cleanup'])
 const api = window.trashVoidAPI
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
 const query = ref('')
 const searchedQuery = ref('')
-const drive = ref('all')
+const drive = ref(props.drives[0]?.letter || 'C:')
+const searchScope = ref(scanRoot(drive.value))
 const minFileMB = ref(100)
 const minSoftwareMB = ref(0)
 const busy = ref(false)
 const deleting = ref('')
 const result = ref(null)
 const status = ref('')
+const stopFileChanges = api?.onFilesChanged?.(() => { result.value = null; status.value = '文件记录已更新，请主动重新搜索所选范围。' })
+onBeforeUnmount(() => stopFileChanges?.())
 const detailsLabel = computed(() => {
   const value = result.value
   if (!value?.partial) return '搜索详情'
@@ -93,6 +97,9 @@ async function loadSearchPage(value = 1) {
   finally { pageLoading.value = false }
 }
 watch([kind, ascending], () => { if (result.value?.paged && !busy.value && !pageLoading.value) loadSearchPage(1) })
+watch(() => props.drives, value => { if (value.length && !value.some(item => item.letter === drive.value)) drive.value = value[0].letter })
+watch(drive, () => { searchScope.value = scanRoot(drive.value) })
+watch(searchScope, () => { result.value = null; status.value = ''; page.value = 1 })
 async function search() {
   if (busy.value || deleting.value) return
   busy.value = true; result.value = { items: [] }; page.value = 1
@@ -101,9 +108,11 @@ async function search() {
   status.value = '正在识别应用并搜索文件…'
   try {
     if (!api) throw new Error('请在桌面版使用搜索')
-    result.value = await api.searchLocal(query.value, drive.value === 'all' ? '' : drive.value, {
-      minFileMB: Number(minFileMB.value ?? 0), minSoftwareMB: Number(minSoftwareMB.value ?? 0), kind: kind.value
+    const loaded = await api.searchLocal(query.value, drive.value, {
+      root: searchScope.value.trim(), minFileMB: Number(minFileMB.value ?? 0), minSoftwareMB: Number(minSoftwareMB.value ?? 0), kind: kind.value
     })
+    if (disposed) return
+    result.value = loaded
     status.value = `${result.value.stopReason === 'cancelled' ? '已停止' : '搜索完成'}：找到 ${result.value.total ?? result.value.items.length} 项，检查 ${Number(result.value.checked || 0).toLocaleString()} 个文件`
   } catch (error) { result.value = null; status.value = error.message || '搜索失败，请重试' }
   finally { busy.value = false }
@@ -132,7 +141,7 @@ function locate(item) { return locatePath(item.path) }
     <header class="workspace-heading"><h1>搜索应用和文件</h1></header>
     <form @submit.prevent="search">
       <el-input v-model="query" maxlength="2000" placeholder="名称或完整路径；留空则按大小搜索" aria-label="搜索名称或路径" clearable :disabled="busy || !!deleting" />
-      <el-select v-model="drive" :disabled="busy || !!deleting" aria-label="搜索范围"><el-option label="所有磁盘" value="all" /><el-option v-for="d in drives" :key="d.letter" :label="d.letter" :value="d.letter" /></el-select>
+      <el-select v-model="drive" :disabled="busy || !!deleting" aria-label="范围所在磁盘"><el-option v-for="d in drives" :key="d.letter" :label="d.letter" :value="d.letter" /></el-select>
       <el-button type="primary" native-type="submit" :disabled="!!deleting" :loading="busy">搜索</el-button>
       <el-button v-if="busy" @click="api.cancelSearch()">停止</el-button>
     </form>
@@ -155,7 +164,7 @@ function locate(item) { return locatePath(item.path) }
       <span v-if="result.unreadable">{{ result.unreadable }} 个位置无法读取。</span>
       <span v-if="result.unknownSoftwareSizes">{{ result.unknownSoftwareSizes }} 个应用大小未知或尚未统计完整；选择“不限大小”可查看已匹配的应用。</span>
       <span v-if="result.incompleteSoftwareSizes">{{ result.incompleteSoftwareSizes }} 个应用文件夹仅完成部分统计，大小显示为已读到的容量。</span>
-      {{ result.softwareError }} 可选择单个磁盘、输入更具体的名称或完整路径后重试。
+      {{ result.softwareError }} 可缩小所选目录或核对读取权限后重试。
     </p>
     <p>{{ result.filteredBySize || 0 }} 项名称匹配但未达到大小要求。{{ result.skippedDirectories ? `已跳过 ${result.skippedDirectories} 个指向其他位置的入口或系统管理的文件夹。` : '' }}</p>
     <p v-if="groups.length">优先合并到搜索词命中的上层文件夹，点击标题展开或收起；同名文件夹按完整路径区分。文件合计只计算这次找到的文件，不加上应用大小。分组按组内最大文件或应用排序。</p>
@@ -172,7 +181,7 @@ function locate(item) { return locatePath(item.path) }
     <div v-if="expandedGroups.has(group.key)" class="search-results data-table readable-table">
       <div class="data-head"><span>名称、用途与位置</span><span>类型</span><span>占用空间</span><span>操作</span></div>
       <article v-for="item in group.items.slice(0, groupLimits[group.key] || 50)" :key="item.id" class="search-result data-row">
-        <div class="data-cell"><strong class="data-title">{{ item.name }}</strong><span class="data-subtitle" :title="purposeText(item)">{{ purposeText(item) }}</span><span v-if="item.path" class="data-path">{{ item.path }}</span></div>
+        <div class="data-cell"><strong v-if="item.kind === 'software'" class="data-title">{{ item.name }}</strong><LocalExplainButton v-else class="data-title" :path="item.path" :label="item.name" as-title /><span v-if="item.kind === 'software'" class="data-subtitle" :title="purposeText(item)">{{ purposeText(item) }}</span><span v-if="item.path" class="data-path">{{ item.path }}</span></div>
         <span class="data-cell data-ellipsis">{{ item.kind === 'software' ? (item.purposeLabel === '软件' ? '应用' : item.purposeLabel || '应用') : item.contentLabel || '文件' }}</span>
         <div class="data-cell search-size" :title="item.sizeScope === 'executable-only' ? '仅统计到启动文件，完整应用大小尚未确认' : ''"><strong class="data-size">{{ size(item.bytes) }}</strong><span v-if="sizeNote(item)" class="data-subtitle">{{ sizeNote(item) }}</span></div>
         <div class="actions data-actions"><FileActionMenu :context="item.name"><el-button size="small" @click="locate(item)">位置</el-button><LocalExplainButton v-if="item.path" :path="item.path" label="识别" /><ApplicationUninstallButton v-if="item.kind === 'software'" :name="item.name" :reference="{ source: 'search', id: item.id }" /><el-button v-else-if="item.canDelete" size="small" type="danger" plain :disabled="busy || !!deleting" :loading="deleting === item.id" @click="remove(item)">{{ FILE_TRASH_LABEL }}</el-button><el-button v-else-if="item.managementAction === 'daily-cleanup'" size="small" :disabled="busy" @click="emit('daily-cleanup')">日常清理</el-button><template v-else><el-button size="small" type="danger" plain disabled :title="item.reason || '先确认用途'">{{ FILE_TRASH_LABEL }}</el-button><span class="data-action-note" :title="item.reason">{{ item.actionLabel || '先确认用途' }}</span></template></FileActionMenu></div>

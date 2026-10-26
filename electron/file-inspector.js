@@ -11,9 +11,36 @@ const { fileIdentity } = require('./file-operation-guard')
 
 const EXPLANATION_VERSION = 11
 
-function createFileInspector({ trashItem, exclusions = async () => [], listRegisteredApps = async () => [], prepareRecognition = async () => {}, now = Date.now } = {}) {
+function createFileInspector({ trashItem, exclusions = async () => [], listRegisteredApps = async () => [], prepareRecognition = async () => {},
+  recognize = inspectRecognition, storageRoots = () => [], inspectionTimeoutMs = 15000, now = Date.now } = {}) {
   const records = new Map()
   const folderScans = new Map()
+  const inspections = new Map()
+  const reads = new Map()
+  function cancelInspection(ownerId, requestId) {
+    const current = inspections.get(ownerId)
+    if (!current || requestId && current.id !== requestId) return false
+    current.controller.abort(Object.assign(Error('已取消识别。'), { code: 'ABORT_ERR' }))
+    return true
+  }
+  async function inspect(input, ownerId, requestId = randomUUID()) {
+    if (typeof requestId !== 'string' || !/^[a-z0-9-]{1,80}$/i.test(requestId)) throw Error('识别请求无效。')
+    cancelInspection(ownerId)
+    const controller = new AbortController(), signal = controller.signal
+    const session = { id: requestId, controller }
+    inspections.set(ownerId, session)
+    let abort
+    const stopped = new Promise((_, reject) => {
+      abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+    })
+    const timer = setTimeout(() => controller.abort(Object.assign(Error('识别超时，已停止。请稍后重试。'), { code: 'ETIMEDOUT' })), inspectionTimeoutMs)
+    try { return await Promise.race([inspectCurrent(input, ownerId, signal), stopped]) }
+    finally {
+      clearTimeout(timer); signal.removeEventListener('abort', abort)
+      if (inspections.get(ownerId) === session) inspections.delete(ownerId)
+    }
+  }
   async function currentContext() {
     try {
       const [apps, ignored] = await Promise.all([listRegisteredApps(), exclusions()])
@@ -21,7 +48,7 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     }
     catch { return { apps: null, exclusions: null } }
   }
-  async function inspect(input, ownerId) {
+  async function inspectCurrent(input, ownerId, signal) {
     const raw = typeof input === 'string' ? input.trim().replace(/^"(.*)"$/, '$1') : ''
     if (!raw || !path.isAbsolute(raw) || raw.includes('\0') || /^\\\\/.test(raw)) {
       throw new Error('请粘贴本机文件或文件夹的完整路径。')
@@ -30,14 +57,21 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     let stat, exactStat
     try { exactStat = await fs.lstat(target, { bigint: true }); stat = await fs.lstat(target) }
     catch { throw new Error('找不到这个位置，或没有读取权限，请检查路径。') }
-    await prepareRecognition()
-    const recognized = await inspectRecognition(target, { expectedStat: stat, includeFolderBytes: stat.isDirectory() })
+    signal.throwIfAborted()
+    const installedSoftware = await prepareRecognition()
+    signal.throwIfAborted()
+    const reading = Promise.resolve(recognize(target, { expectedStat: stat, includeFolderBytes: stat.isDirectory(), installedSoftware, storageRoots: storageRoots(), signal }))
+    reads.set(reading, ownerId)
+    let recognized
+    try { recognized = await reading } finally { reads.delete(reading) }
+    signal.throwIfAborted()
     target = recognized.target || target
     const { type, explanation, signature, folderOverview } = recognized
     const extension = path.extname(target).toLowerCase()
     const isProgram = stat.isFile() && extension === '.exe' && (!signature.formatKind || signature.formatKind === 'executable')
     const purpose = isProgram ? describeSoftwarePurpose({ name: path.basename(target, '.exe'), executablePath: target }) : null
     const context = await currentContext()
+    signal.throwIfAborted()
     const decision = fileActionPolicy({ path: target, kind: type, bytes: stat.isFile() ? stat.size : null, mtimeMs: stat.mtimeMs,
       roleKind: explanation.kind, formatKind: signature.formatKind, preserve: explanation.preserve || stat.isSymbolicLink() }, context)
     const risk = decision.canDelete ? 'caution' : 'forbidden'
@@ -72,6 +106,7 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
       catch (error) { item.canDelete = false; item.actionReason = error.message; item.risk = 'forbidden'; item.recommendation = '建议保留'; validationStatus = 'failed' }
     }
     item.recognitionTrace = { ...recognized.recognitionTrace, action: { canDelete: item.canDelete, validationStatus } }
+    signal.throwIfAborted()
     for (const [id, record] of records) {
       if (record.expires <= now() || record.ownerId === ownerId) {
         folderScans.get(id)?.controller.abort()
@@ -124,10 +159,16 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     return { ...record.item }
   }
   function releaseOwner(ownerId) {
+    cancelInspection(ownerId)
     for (const [id, session] of folderScans) if (session.ownerId === ownerId) { session.controller.abort(); folderScans.delete(id) }
     for (const [id, record] of records) if (record.ownerId === ownerId) records.delete(id)
+    return Promise.allSettled([...reads].filter(([, owner]) => owner === ownerId).map(([reading]) => reading))
   }
-  return { inspect, trash, inspectionSnapshot, measureFolderSize, cancelFolderSize, releaseOwner }
+  async function dispose() {
+    const owners = new Set([...inspections.keys(), ...reads.values(), ...[...records.values()].map(record => record.ownerId)])
+    await Promise.all([...owners].map(releaseOwner))
+  }
+  return { inspect, cancelInspection, trash, inspectionSnapshot, measureFolderSize, cancelFolderSize, releaseOwner, dispose }
 }
 
 module.exports = { createFileInspector, EXPLANATION_VERSION }

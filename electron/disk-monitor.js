@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { Worker } = require('node:worker_threads')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, createHash } = require('node:crypto')
 const { queryOptions } = require('./disk-monitor-store')
 
 function monitorDrive(value) {
@@ -23,7 +23,7 @@ async function plainPath(target) {
   }
 }
 function createDiskMonitor({ directory, validateDrive, getStorageRoots = async () => [], isBusy = () => false,
-  onChange = () => {}, intervalMs = 30 * 60 * 1000, clock = Date.now, workerPath = path.join(__dirname, 'disk-monitor-worker.js'), scanIndex = null }) {
+  onChange = () => {}, intervalMs = 30 * 60 * 1000, clock = Date.now, workerPath = path.join(__dirname, 'disk-monitor-worker.js'), scanIndex = null, automaticScanning = true }) {
   const jobs = new Map(), workers = new Set(), states = new Map(), attempted = new Map()
   let timer, disposed = false, configQueue = Promise.resolve()
   const folder = () => path.join(typeof directory === 'function' ? directory() : directory, 'disk-monitor')
@@ -54,9 +54,18 @@ function createDiskMonitor({ directory, validateDrive, getStorageRoots = async (
     } catch (error) { if (error.code === 'ENOENT') return { version: 1, drives: {} }; throw Error('磁盘监管设置无法读取，原文件已保留。') }
   }
   const setting = (config, drive) => ({ enabled: false, minimumMb: 100, intervalMinutes: intervalMs / 60000, ...config.drives[drive] })
-  async function database(drive) {
+  function scopePath(value, drive) {
+    if (value == null || value === '') return null
+    if (typeof value !== 'string' || !path.isAbsolute(value) || /[\0\r\n]/.test(value)) throw Error('检查范围无效，请重新选择。')
+    const root = path.resolve(value)
+    if (path.parse(root).root.slice(0, 2).toUpperCase() !== drive) throw Error('检查范围不在当前磁盘。')
+    return root
+  }
+  async function database(drive, scopeRoot = null) {
     await prepare()
-    const target = path.join(folder(), drive[0] + '.sqlite')
+    const root = scopePath(scopeRoot, drive)
+    const suffix = root ? '-scope-' + createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 24) : ''
+    const target = path.join(folder(), drive[0] + suffix + '.sqlite')
     await plainPath(target)
     return target
   }
@@ -71,8 +80,7 @@ function createDiskMonitor({ directory, validateDrive, getStorageRoots = async (
       function finish(error, result) {
         if (done) return
         done = true; clearTimeout(deadline); clearTimeout(stopTimer); signal?.removeEventListener('abort', cancel)
-        workers.delete(worker); worker.terminate().catch(() => {})
-        if (error) reject(error); else resolve(result)
+        worker.terminate().then(() => { if (error) reject(error); else resolve(result) }, reject).finally(() => workers.delete(worker))
       }
       function cancel() {
         Atomics.store(cancellation, 0, 1)
@@ -93,20 +101,25 @@ function createDiskMonitor({ directory, validateDrive, getStorageRoots = async (
   async function report(input = {}) {
     const drive = monitorDrive(input.drive), config = await readConfig(), options = { ...input, minimumMb: input.minimumMb ?? setting(config, drive).minimumMb }
     queryOptions(options)
-    const result = await workerTask({ operation: 'report', database: await database(drive), input: options })
-    return { ...setting(config, drive), ...result, drive, ...runtime(drive), at: result.at, paused: config.paused === true, runInBackground: config.runInBackground !== false }
+    const scopeRoot = scopePath(input.scopeRoot, drive)
+    const result = await workerTask({ operation: 'report', database: await database(drive, scopeRoot), input: options })
+    return { ...setting(config, drive), ...result, drive, ...runtime(drive), scopeRoot, legacyHistory: !scopeRoot, automaticScanningAvailable: automaticScanning,
+      at: result.at, paused: config.paused === true, runInBackground: config.runInBackground !== false }
   }
   async function details(input = {}) {
     const drive = monitorDrive(input.drive), config = await readConfig()
     const options = { ...input, minimumMb: input.minimumMb ?? setting(config, drive).minimumMb }
     queryOptions(options)
-    return workerTask({ operation: 'details', database: await database(drive), input: options })
+    return workerTask({ operation: 'details', database: await database(drive, scopePath(input.scopeRoot, drive)), input: options })
   }
-  async function check(value, automatic = false) {
+  async function check(value, automatic = false, scopeRoot = null) {
+    if (automatic && !automaticScanning) return
     const drive = monitorDrive(value)
+    scopeRoot = scopePath(scopeRoot, drive)
     if (disposed) throw Error('磁盘监管已停止。')
     if (jobs.has(drive)) return jobs.get(drive).promise
     let config = await readConfig()
+    if (disposed) throw Error('磁盘监管已停止。')
     if (jobs.has(drive)) return jobs.get(drive).promise
     if (automatic && (!setting(config, drive).enabled || config.paused === true)) return
     if (automatic) {
@@ -136,15 +149,19 @@ function createDiskMonitor({ directory, validateDrive, getStorageRoots = async (
     job.promise = (async () => {
       let busyTimer
       try {
-        const root = await validateDrive(drive)
+        const root = scopeRoot ? await require('./scoped-index-scan').selectedScanRoot(scopeRoot, drive) : await validateDrive(drive)
         const storageRoots = await getStorageRoots()
         if (isBusy()) { job.reason = 'waiting'; job.controller.abort() }
         if (disposed || job.controller.signal.aborted) throw Error('磁盘检查已停止。')
         attempted.set(drive, clock())
         emit(drive, { phase: 'checking', message: '', files: 0 })
         busyTimer = setInterval(() => { if (isBusy()) { job.reason = 'waiting'; job.controller.abort() } }, 1000)
-        const input = { operation: 'scan', root, database: await database(drive), excluded: [folder()], storageRoots }
-        const onProgress = progress => emit(drive, { phase: 'checking', message: '', ...progress })
+        const input = { operation: 'scan', root, database: await database(drive, scopeRoot), excluded: [folder()], storageRoots }
+        const onProgress = progress => {
+          if (disposed || job.controller.signal.aborted) return
+          const { phase: scanPhase, ...value } = progress
+          emit(drive, { ...value, phase: 'checking', scanPhase, message: value.message || '' })
+        }
         const result = scanIndex ? await scanIndex(input, { onProgress, signal: job.controller.signal, automatic }) : await workerTask(input, onProgress, job.controller.signal)
         emit(drive, { phase: 'idle', message: result.baseline ? '已建立首次记录。' : '', files: result.files, at: result.at })
       } catch (error) {
@@ -191,7 +208,8 @@ function createDiskMonitor({ directory, validateDrive, getStorageRoots = async (
   }
   async function status() {
     const config = await readConfig()
-    return { paused: config.paused === true, enabledDrives: Object.keys(config.drives).filter(drive => config.drives[drive].enabled), checking: jobs.size > 0, runInBackground: config.runInBackground !== false }
+    return { paused: config.paused === true, enabledDrives: automaticScanning ? Object.keys(config.drives).filter(drive => config.drives[drive].enabled) : [],
+      automaticScanningAvailable: automaticScanning, checking: jobs.size > 0, runInBackground: config.runInBackground !== false }
   }
   async function setPaused(paused) {
     if (typeof paused !== 'boolean') throw Error('暂停设置无效。')
@@ -208,7 +226,7 @@ function createDiskMonitor({ directory, validateDrive, getStorageRoots = async (
     return result
   }
   async function tick() {
-    if (disposed || isBusy() || jobs.size) return
+    if (!automaticScanning || disposed || isBusy() || jobs.size) return
     try {
       const config = await readConfig()
       if (config.paused === true) return
@@ -218,12 +236,22 @@ function createDiskMonitor({ directory, validateDrive, getStorageRoots = async (
     } catch {} // A corrupt configuration never enables background access.
   }
   function start() {
-    if (disposed || timer) return
+    if (!automaticScanning || disposed || timer) return
     timer = setInterval(() => tick().catch(() => {}), 60000); timer.unref()
     const warmup = setTimeout(() => tick().catch(() => {}), 5000); warmup.unref()
   }
-  function cancel(value) { const drive = monitorDrive(value), job = jobs.get(drive); if (job) { job.reason = 'cancelled'; job.controller.abort() }; return { stopped: Boolean(job) } }
-  function dispose() { disposed = true; clearInterval(timer); for (const job of jobs.values()) job.controller.abort(); for (const worker of workers) worker.terminate().catch(() => {}) }
+  function cancel(value) {
+    const drive = monitorDrive(value), job = jobs.get(drive)
+    if (job) { job.reason = 'cancelled'; job.controller.abort(); emit(drive, { ...runtime(drive), phase: 'stopping', message: '正在停止检查…' }) }
+    return { stopped: Boolean(job) }
+  }
+  async function dispose() {
+    disposed = true; clearInterval(timer)
+    const pending = [...jobs.values()]
+    for (const job of pending) job.controller.abort()
+    await Promise.allSettled([...workers].map(worker => worker.terminate()))
+    await Promise.allSettled([...pending.map(job => job.promise), configQueue])
+  }
   return { report, details, check, configure, cancel, start, dispose, status, setPaused }
 }
 module.exports = { createDiskMonitor, monitorDrive, plainPath }

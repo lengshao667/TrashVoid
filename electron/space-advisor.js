@@ -81,7 +81,7 @@ function candidateId(target) {
 }
 
 function keepLargest(rows, candidate, limit) {
-  if (!candidate || candidate.bytes < 0) return
+  if (limit < 1 || !candidate || candidate.bytes < 0) return
   if (rows.length < limit) {
     rows.push(candidate)
     rows.sort((a, b) => a.bytes - b.bytes || a.path.localeCompare(b.path))
@@ -100,15 +100,19 @@ function createAdviceCollector({ largeLimit = 160, installerLimit = 120, reviewL
   const largest = []
   const kept = new Set(keptKeys)
   let observedFiles = 0, largeMatches = 0, installerMatches = 0
-  return {
-    record(target, stat) {
-      const bytes = Math.max(0, Number(stat?.size) || 0)
+  const canEnter = (rows, limit, bytes) => limit > 0 && (rows.length < limit || bytes > rows[0].bytes)
+  function consider(name, bytes) {
+    const installer = looksLikeInstaller(name)
+    observedFiles++
+    if (bytes >= minLargeBytes) largeMatches++
+    if (installer) installerMatches++
+    return canEnter(largest, topLimit, bytes) ||
+      bytes >= minLargeBytes && (canEnter(large, largeLimit, bytes) || canEnter(review, reviewLimit, bytes)) ||
+      installer && (canEnter(installers, installerLimit, bytes) || canEnter(review, reviewLimit, bytes))
+  }
+  function addCandidate(target, stat, bytes) {
       const installer = looksLikeInstaller(target)
-      observedFiles++
-      if (bytes >= minLargeBytes) largeMatches++
-      if (installer) installerMatches++
       const topCandidate = largest.length < topLimit || bytes > (largest[0]?.bytes ?? Infinity)
-      if (bytes < minLargeBytes && !installer && !topCandidate) return
       const candidate = {
         id: candidateId(target),
         name: path.basename(target),
@@ -128,6 +132,19 @@ function createAdviceCollector({ largeLimit = 160, installerLimit = 120, reviewL
       }
       if (bytes >= minLargeBytes) keepLargest(large, candidate, largeLimit)
       if (installer) keepLargest(installers, candidate, installerLimit)
+  }
+  return {
+    record(target, stat, loadDetails) {
+      const bytes = Math.max(0, Number(stat?.size) || 0)
+      if (!consider(target, bytes)) return
+      if (loadDetails) stat = { ...stat, ...loadDetails() }
+      addCandidate(target, stat, bytes)
+    },
+    recordLazy(name, size, loadCandidate) {
+      const bytes = Math.max(0, Number(size) || 0)
+      if (!consider(name, bytes)) return
+      const candidate = loadCandidate()
+      addCandidate(candidate.target, candidate.stat, bytes)
     },
     largestFiles() { return [...largest].sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path)) },
     stats() { return { observedFiles, largeMatches, installerMatches, topLimit, largeLimit, installerLimit } },
@@ -328,11 +345,13 @@ async function validateAdviceDeletion(item, exclusions = [], apps) {
     if (!decision.canDelete) throw new Error(decision.reason)
   }
   const context = await require('./file-action-context').canonicalActionContext({ apps, exclusions })
-  const { target } = await validateFileSnapshot(item, context.exclusions, { mtimeToleranceMs: 1 })
+  const { target, stat } = await validateFileSnapshot(item, context.exclusions, { mtimeToleranceMs: 1 })
   if (isProtectedPath(target) || isApplicationArea(target)) throw new Error('受保护位置不能直接删除')
   if (apps !== undefined) {
     const decision = fileActionPolicy({ ...item, path: target }, context)
     if (!decision.canDelete) throw new Error(decision.reason)
+    await require('./file-list-row').assertDeletionRecognition({ ...item, path: target }, context, stat)
+    await validateFileSnapshot({ ...item, path: target }, context.exclusions, { mtimeToleranceMs: 1 })
   }
   return target
 }

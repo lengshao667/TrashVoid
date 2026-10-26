@@ -3,22 +3,29 @@ const { createWriteStream } = require('node:fs')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
 const path = require('node:path')
-const os = require('node:os')
+const { createArtifact, retireArtifacts } = require('./temp-artifacts.cjs')
 const root = path.resolve(__dirname, '..')
 const bin = (name, filename) => path.join(path.dirname(require.resolve(name + '/package.json')), filename)
-const CHECK_STEPS = ['backend', 'dependency-proxy', 'build', 'unified-scan-ui', 'unified-index-performance', 'readable-lists', 'drive-state', 'update-state', 'file-menus', 'file-workflows', 'scan-progress-ui', 'cleanup-confirmation', 'cleanup-completeness', 'cleanup-gaps', 'residue-pagination',
+const CHECK_STEPS = ['backend', 'dependency-proxy', 'build', 'unified-scan-ui', 'scan-dialog-game-ui', 'unified-index-performance', 'readable-lists', 'drive-state', 'update-state', 'file-menus', 'file-workflows', 'scan-progress-ui', 'cleanup-confirmation', 'cleanup-completeness', 'cleanup-gaps', 'residue-pagination',
   'understand-flow', 'inspector-delete', 'search-groups', 'disk-monitor-ui', 'background-monitor', 'onboarding', 'guide-capacity', 'storage-tips-ui', 'ai-flow', 'product-identity-ui', 'residue-workspace', 'duplicate-actions', 'advice-restore-ui',
   'native-uninstall-recovery', 'desktop-ipc', 'capacity-performance', 'package', 'package-content', 'packaged-runtime-integrity', 'packaged-cache-version',
   'packaged-unified-ipc', 'packaged-capacity-ipc', 'packaged-advice-ipc', 'packaged-residue-ipc', 'packaged-operation-ipc', 'packaged-disk-monitor-ipc', 'packaged-background-monitor']
-const RUNNER_CHECK_STEPS = ['runner-backend', 'build', 'loading-runner-ui', 'scan-progress-ui', 'onboarding', 'package', 'package-content', 'packaged-runtime-integrity', 'packaged-cache-version']
+const RUNNER_CHECK_STEPS = ['runner-backend', 'build', 'loading-runner-ui', 'unified-scan-ui', 'scan-dialog-game-ui', 'scan-progress-ui', 'onboarding', 'package', 'package-content', 'packaged-runtime-integrity', 'packaged-cache-version']
 function requiredCheckSteps(profile = 'full') {
   if (profile === 'full') return CHECK_STEPS
   if (profile === 'loading-runner') return RUNNER_CHECK_STEPS
   throw Error('未知交付检查范围：' + profile)
 }
-async function runReleaseChecks({ assertCurrent = async () => {}, profile = 'full' } = {}) {
+async function runReleaseChecks({ assertCurrent = async () => {}, assertHeld, profile = 'full', createInstaller = false } = {}) {
   requiredCheckSteps(profile)
-  const output = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-release-check-'))
+  await assertCurrent()
+  if (assertHeld) {
+    try {
+      const retired = await retireArtifacts(root, { assertHeld })
+      for (const item of retired) console.log(item.recycled ? '旧验收产物已移入回收站：' + item.output : '旧验收产物已保留：' + item.error)
+    } catch (error) { console.warn('未回收旧验收产物：' + error.message) }
+  }
+  const artifact = await createArtifact(root), { output } = artifact
   const report = { startedAt: new Date().toISOString(), output, profile, passed: false, steps: [] }
   console.log('验证目录：' + output)
   async function run(name, args, timeoutMs = 180000) {
@@ -26,7 +33,7 @@ async function runReleaseChecks({ assertCurrent = async () => {}, profile = 'ful
     const log = path.join(output, name + '.log'), stream = createWriteStream(log)
     const started = Date.now()
     console.log('开始：' + name)
-    const child = spawn(process.execPath, args, { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: process.env })
+    const child = spawn(process.execPath, args, { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: artifact.env })
     child.stdout.pipe(stream, { end: false }); child.stderr.pipe(stream, { end: false })
     let timedOut = false
     const timer = setTimeout(() => {
@@ -52,10 +59,13 @@ async function runReleaseChecks({ assertCurrent = async () => {}, profile = 'ful
     await run('build', [bin('vite', 'bin/vite.js'), 'build'])
     if (profile === 'loading-runner') {
       await run('loading-runner-ui', ['scripts/verify-loading-runner.cjs'])
+      await run('unified-scan-ui', ['scripts/verify-unified-scan-ui.cjs'])
+      await run('scan-dialog-game-ui', ['scripts/verify-scan-dialog-game.cjs'])
       await run('scan-progress-ui', ['scripts/verify-scan-progress.cjs'])
       await run('onboarding', ['scripts/verify-onboarding.cjs'])
     } else {
     await run('unified-scan-ui', ['scripts/verify-unified-scan-ui.cjs'])
+    await run('scan-dialog-game-ui', ['scripts/verify-scan-dialog-game.cjs'])
     await run('unified-index-performance', ['scripts/benchmark-unified-index.cjs', '1000000'])
     await run('readable-lists', ['scripts/verify-readable-lists.cjs'])
     await run('drive-state', ['scripts/verify-drive-state.cjs'])
@@ -84,8 +94,13 @@ async function runReleaseChecks({ assertCurrent = async () => {}, profile = 'ful
     await run('desktop-ipc', ['scripts/verify-uninstall-ipc.cjs', '--production'], 240000)
     await run('capacity-performance', ['--expose-gc', 'scripts/benchmark-capacity.cjs', '--worker'])
     }
-    await run('package', [bin('electron-builder', 'cli.js'), '--dir', '--win', '--x64', '--publish', 'never', '--config.directories.output=' + path.join(output, 'package')], 240000)
+    await run('package', [bin('electron-builder', 'cli.js'), ...(createInstaller ? [] : ['--dir']), '--win', '--x64', '--publish', 'never', '--config.directories.output=' + path.join(output, 'package')], 240000)
     report.archive = path.join(output, 'package/win-unpacked/resources/app.asar')
+    if (createInstaller) report.installer = path.join(output, 'package', 'TrashVoid Setup ' + require('../package.json').version + '.exe')
+    const deliveryState = require('./delivery-state.cjs')
+    report.archiveHash = await deliveryState.hashFile(report.archive)
+    if (createInstaller) report.installerHash = await deliveryState.hashFile(report.installer)
+    report.runtimeFiles = await deliveryState.directoryManifest(path.dirname(path.dirname(report.archive)))
     await run('package-content', ['scripts/verify-package-content.cjs', report.archive])
     await run('packaged-runtime-integrity', ['scripts/verify-runtime-integrity.cjs', path.dirname(path.dirname(report.archive))])
     await run('packaged-cache-version', ['scripts/verify-cache-production.cjs', report.archive], 120000)
@@ -99,11 +114,15 @@ async function runReleaseChecks({ assertCurrent = async () => {}, profile = 'ful
     await run('packaged-background-monitor', ['scripts/verify-background-monitor.cjs', report.archive])
     }
     await assertCurrent()
+    if (createInstaller) await require('./deliver.cjs').assertVerifiedRuntime(report)
+    else if (await deliveryState.hashFile(report.archive) !== report.archiveHash || JSON.stringify(await deliveryState.directoryManifest(path.dirname(path.dirname(report.archive)))) !== JSON.stringify(report.runtimeFiles)) throw Error('验收期间运行组件发生变化。')
     report.passed = true
     console.log('交付检查通过（' + profile + '）；尚未替换安装版。报告：' + path.join(output, 'report.json'))
   } finally {
     report.completedAt = new Date().toISOString()
     await fs.writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2))
+    try { await artifact.seal(report.passed) }
+    catch (error) { console.warn('验收临时产物未完成归属核验，保持原样：' + error.message) }
   }
   return report
 }

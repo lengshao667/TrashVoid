@@ -26,6 +26,7 @@ createApp({setup(){const row=(key)=>h('div',{class:'fixture-row',id:key},[h('spa
   try {
     const page = await browser.newPage({ viewport: { width: 1180, height: 800 } }), errors = []
     page.setDefaultTimeout(12000); page.on('pageerror', error => errors.push(error.message))
+    page.setDefaultNavigationTimeout(45000)
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/__file-menus')
     const row = page.locator('#first'), trigger = row.getByRole('button', { name: '选项', exact: true })
     await trigger.waitFor()

@@ -17,6 +17,31 @@ test('Cleanup summary separates retention, filename scope, unreadable paths and 
   assert.deepEqual(cleanupScanNotes([{ matchedFiles: 0, softwareRunning: true, ruleCompatibilityStatus: 'unknown' }]), [])
 })
 
+test('Grouped scan explanation keeps reasons separate and never sums overlapping checks into file totals', async () => {
+  const { cleanupScanReport } = await import('../src/utils/cleanup-scan-summary.mjs')
+  const report = cleanupScanReport({ candidateCount: 4, selectedCount: 2, readStatus: { unreadable: 3, permissions: 2 },
+    rows: [{ ruleLabel: '缓存甲', preservedFiles: 3, ignoredFiles: 1, ignoredLocations: 1, tooNewFiles: 2, excludedByPattern: 3, unreadableCount: 2, matchedFiles: 4, softwareRunning: true },
+      { ruleLabel: '缓存乙', unreadableCount: 2, matchedFiles: 4, servicesRunning: true, ruleCompatibilityStatus: 'unknown' }],
+    truncations: [{ ruleLabel: '缓存甲', reason: 'unreadable', unreadableCount: 2 }] })
+  assert.equal(report.hasUnreadable, true)
+  assert.deepEqual(report.sections.map(section => section.key), ['candidates', 'preserved', 'outside', 'unreadable'])
+  const text = JSON.stringify(report)
+  assert.match(text, /有 4 个通过规则和用途检查的候选，当前选择 2 个/)
+  assert.match(text, /整个扫描范围有 3 个位置未读取，其中 2 个是权限受限/)
+  assert.doesNotMatch(text, /整个扫描范围有 4 个/)
+  assert.match(text, /2 个用途需要保留/)
+  assert.equal(report.sections.find(section => section.key === 'unreadable').items.length, 3, 'one whole-scope message and two per-rule messages, no duplicate truncation message')
+})
+
+test('Unknown or partial scope never claims an empty disk or a complete permission scan', async () => {
+  const { cleanupScanReport } = await import('../src/utils/cleanup-scan-summary.mjs')
+  const report = cleanupScanReport({ partial: true, candidateCount: 0, selectedCount: 0, rows: [{ unreadableCount: -1, tooNewFiles: NaN }] })
+  assert.match(JSON.stringify(report), /不代表磁盘没有其他文件/)
+  assert.match(JSON.stringify(report), /未完成的读取/)
+  assert.equal(report.hasUnreadable, true)
+  assert.deepEqual(cleanupScanReport().sections, [])
+})
+
 test('Real traversal counts new and out-of-pattern files without adding them to the manifest', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-cleanup-summary-'))
   t.after(async () => {
@@ -35,4 +60,19 @@ test('Real traversal counts new and out-of-pattern files without adding them to 
   assert.equal(result.statistics[0].softwareRunning, true)
   assert.equal(result.statistics[0].servicesRunning, true)
   assert.equal(result.statistics[0].ruleCompatibilityStatus, 'unknown')
+})
+
+test('Ordinary scanning records ignored locations without reading them and separates preserved files', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qa-scan-reasons-')), ignored = path.join(root, 'ignored')
+  t.after(async () => { assert.equal(path.dirname(root), os.tmpdir()); await fs.rm(root, { recursive: true, force: true }) })
+  await fs.mkdir(ignored); await fs.writeFile(path.join(ignored, 'private.tmp'), 'private fixture')
+  for (const name of ['old.tmp', 'photo.jpg']) { const target = path.join(root, name), old = new Date(Date.now() - 10 * 86400000); await fs.writeFile(target, 'fixture'); await fs.utimes(target, old, old) }
+  const measurement = { id: 'fixture', root, name: '测试缓存', type: 'cache', cleanupCandidate: true, risk: 'safe', ruleRisk: 'safe', ruleId: 'fixture', ruleMinAgeHours: 24 }
+  const result = await collectCleanupEntries([measurement], { safeRoots: [root], protectedRoots: [] }, null, null, { exclusions: [{ path: ignored }], fs: { lstat: fs.lstat, readdir: async (target, options) => { assert.notEqual(target, ignored); return fs.readdir(target, options) } } })
+  assert.equal(result.statistics[0].ignoredLocations, 1)
+  assert.equal(result.statistics[0].preservedFiles, 1)
+  assert.equal(result.statistics[0].eligibleFiles, 1)
+  const skipped = await collectCleanupEntries([measurement], {}, null, null, { exclusions: [{ path: root }], fs: { readdir: async () => { throw Error('ignored root must not be read') } } })
+  assert.equal(skipped.statistics[0].ignoredLocations, 1)
+  assert.equal(skipped.statistics[0].scannedFiles, 0)
 })

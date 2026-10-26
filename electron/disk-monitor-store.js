@@ -5,7 +5,7 @@ const { DatabaseSync } = require('node:sqlite')
 const MB = 1024 ** 2
 const DAY = 86400000
 const normalized = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
-const inside = (target, root) => normalized(target) === normalized(root) || normalized(target).startsWith(normalized(root) + path.sep)
+const inside = (target, root) => normalized(target) === normalized(root) || normalized(target).startsWith(normalized(root).replace(/[\\/]$/, '') + path.sep)
 function coverageChecker(prefixes) {
   const blocked = new Set(prefixes.map(normalized))
   return target => {
@@ -50,14 +50,18 @@ function openMonitorDatabase(filename, { readOnly = false } = {}) {
 }
 function hasEventIdentity(db) { return db.prepare('PRAGMA table_info(events)').all().some(row => row.name === 'file_key') }
 
+function validateState(value, message = '磁盘监管记录格式异常，原记录已保留。') {
+  if (!value || typeof value.root !== 'string' || !path.isAbsolute(value.root) || typeof value.rootIdentity !== 'string' ||
+      !Number.isFinite(value.at) || !Array.isArray(value.uncertain) || value.uncertain.length > 2000 ||
+      !value.uncertain.every(target => typeof target === 'string' && path.isAbsolute(target) && inside(target, value.root))) throw Error(message)
+  return value
+}
 function stateOf(db) {
   const row = db?.prepare("SELECT value FROM meta WHERE key='state'").get()
   if (!row) return null
-  const value = JSON.parse(row.value)
-  if (typeof value.root !== 'string' || !path.isAbsolute(value.root) || typeof value.rootIdentity !== 'string' ||
-      !Number.isFinite(value.at) || !Array.isArray(value.uncertain) || value.uncertain.length > 2000 ||
-      !value.uncertain.every(target => typeof target === 'string' && path.isAbsolute(target) && inside(target, value.root))) throw Error('磁盘记录损坏，原文件已保留。')
-  return value
+  let value
+  try { value = JSON.parse(row.value) } catch { throw Error('磁盘监管记录格式异常，原记录已保留。') }
+  return validateState(value)
 }
 
 function beginSnapshot(db) {
@@ -77,6 +81,7 @@ function beginSnapshot(db) {
 }
 
 function finishSnapshot(db, { root, rootIdentity, at = Date.now(), usedBytes = null, uncertain = [], signal, isCancelled = () => false }) {
+  validateState({ root, rootIdentity, at, uncertain }, '本次磁盘检查记录不完整，未保存，原记录已保留。')
   const previous = stateOf(db)
   const baseline = !previous || previous.rootIdentity !== rootIdentity
   const currentUnknown = coverageChecker(uncertain)
@@ -140,6 +145,7 @@ function queryOptions(input = {}) {
 }
 function fileTotals(db, where, since) {
   const state = stateOf(db), blocked = coverageChecker(state.uncertain), dates = new Map()
+  db.function('monitor_root', () => state.root)
   db.function('current_known', target => blocked(target) ? 0 : 1)
   db.function('date_unknown', (from, to) => {
     const key = `${from}:${to}`
@@ -148,16 +154,21 @@ function fileTotals(db, where, since) {
     return dates.get(key)
   })
   const separator = path.sep
-  return `WITH changes AS(SELECT events.path,group_path,is_file,events.file_key fileKey,MAX(current.bytes) currentBytes,
-    SUM(added) added,SUM(removed) removed,MIN(events.id) first_id,MAX(events.id) last_id,
-    MIN(CASE WHEN added>0 THEN events.id END) first_growth_id,MAX(CASE WHEN added>0 THEN events.id END) last_growth_id,
-    MIN(CASE WHEN added>0 THEN checks.from_at END) fromAt,MAX(CASE WHEN added>0 THEN events.at END) toAt,
-    CASE WHEN MAX(CASE WHEN added>0 THEN date_unknown(checks.from_at,events.at) ELSE 0 END)=1 THEN 'uncertain' ELSE 'known' END dateCategory
+  const currentPath = `rtrim(location.path,'\\/')||'${separator}'||current.name`
+  return `WITH observations AS(SELECT ${currentPath} path,
+    CASE WHEN location.path=monitor_root() THEN ${currentPath} ELSE location.path END group_path,
+    location.path=monitor_root() is_file,events.file_key fileKey,MAX(current.bytes) currentBytes,
+    SUM(removed) removed,MIN(events.id) first_id,MAX(events.id) last_id,
+    MIN(checks.from_at) fromAt,MAX(events.at) toAt,
+    CASE WHEN MAX(date_unknown(checks.from_at,events.at))=1 THEN 'uncertain' ELSE 'known' END dateCategory
     FROM events JOIN checks ON checks.id=events.check_id JOIN files current ON current.key=events.file_key
     JOIN folders location ON location.id=current.folder
-    WHERE ${where} AND current.bytes>0 AND events.file_key NOT LIKE 'path:%' AND events.path=rtrim(location.path,'\\/')||'${separator}'||current.name
-    ${state.uncertain.length ? 'AND current_known(events.path)=1' : ''}
-    GROUP BY events.path,group_path,is_file,events.file_key)`
+    WHERE ${where} AND current.bytes>0 AND events.file_key NOT LIKE 'path:%'
+    ${state.uncertain.length ? `AND current_known(${currentPath})=1` : ''}
+    GROUP BY events.file_key,location.path,current.name),
+    changes AS(SELECT c.*,MIN(c.currentBytes,last.after_bytes) afterBytes,
+      MAX(0,MIN(c.currentBytes,last.after_bytes)-first.before_bytes) added
+      FROM observations c JOIN events first ON first.id=c.first_id JOIN events last ON last.id=c.last_id)`
 }
 function monitorReport(db, input = {}, now = Date.now()) {
   const { period, threshold, offset } = queryOptions(input)
@@ -201,8 +212,8 @@ function monitorDetails(db, input, now = Date.now()) {
   const choice = db && selection(db, period, now)
   if (!choice) return { items: [], total: 0 }
   if (!hasEventIdentity(db)) return { at: stateOf(db).at, items: [], total: 0, nextOffset: offset, legacyUnverified: true }
-  const sql = `${fileTotals(db, choice.where, period === 0 ? null : choice.since)} SELECT c.path,c.fileKey,c.dateCategory,c.currentBytes,c.added,c.removed,first.before_bytes beforeBytes,growth.after_bytes afterBytes,1 present,c.fromAt,c.toAt
-    FROM changes c JOIN events first ON first.id=c.first_growth_id JOIN events growth ON growth.id=c.last_growth_id JOIN events last ON last.id=c.last_id
+  const sql = `${fileTotals(db, choice.where, period === 0 ? null : choice.since)} SELECT c.path,c.fileKey,c.dateCategory,c.currentBytes,c.added,c.removed,first.before_bytes beforeBytes,c.afterBytes,1 present,c.fromAt,c.toAt
+    FROM changes c JOIN events first ON first.id=c.first_id
     WHERE c.group_path=? AND c.added>0 AND c.added>=? ${dateCategory ? 'AND c.dateCategory=?' : ''}`
   const args = [...choice.args, input.groupPath, threshold, ...(dateCategory ? [dateCategory] : [])]
   const page = db.prepare(`SELECT d.*,COUNT(*) OVER() total FROM(${sql}) d ORDER BY added DESC,path LIMIT 30 OFFSET ?`).all(...args, offset)

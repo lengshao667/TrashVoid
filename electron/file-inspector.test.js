@@ -77,3 +77,67 @@ test('Grouping retains every item and never merges different safety levels', asy
   assert.equal(software.name, 'Steam')
   assert.equal(software.summary, 'Steam 是游戏平台。')
 })
+
+test('Inspection timeout covers preparation without publishing a late result', async t => {
+  const { root } = await fixture(t)
+  let release, recognized = 0
+  const gate = new Promise(resolve => { release = resolve })
+  const inspector = createFileInspector({ inspectionTimeoutMs: 100, prepareRecognition: () => gate,
+    recognize: async () => { recognized++; throw Error('must not start after timeout') } })
+  await assert.rejects(inspector.inspect(root, 1, 'timeout-request'), { code: 'ETIMEDOUT' })
+  release(); await new Promise(resolve => setImmediate(resolve))
+  assert.equal(recognized, 0)
+  assert.equal(inspector.cancelInspection(1), false)
+})
+
+test('Only the matching owner and request can cancel; releasing an owner cancels pending inspection', async t => {
+  const { root } = await fixture(t)
+  let entered
+  const started = new Promise(resolve => { entered = resolve })
+  const inspector = createFileInspector({ prepareRecognition: async () => { entered(); return new Promise(() => {}) } })
+  const pending = assert.rejects(inspector.inspect(root, 1, 'request-a'), { code: 'ABORT_ERR' })
+  await started
+  assert.equal(inspector.cancelInspection(2, 'request-a'), false)
+  assert.equal(inspector.cancelInspection(1, 'other-request'), false)
+  inspector.releaseOwner(1)
+  await pending
+})
+
+test('Cancelled recognition cannot overwrite a newer result or acquire a deletion token', async t => {
+  const { root } = await fixture(t)
+  let release, oldResult, entered
+  const started = new Promise(resolve => { entered = resolve })
+  const inspector = createFileInspector({ recognize: async (target, options) => {
+    const result = await require('./recognition-engine').inspectRecognition(target, options)
+    if (!oldResult) { oldResult = result; entered(); await new Promise(resolve => { release = resolve }) }
+    return result
+  } })
+  const old = assert.rejects(inspector.inspect(root, 1, 'request-old'), { code: 'ABORT_ERR' })
+  await started
+  const current = await inspector.inspect(root, 1, 'request-new')
+  await old; release(); await new Promise(resolve => setImmediate(resolve))
+  assert.equal(inspector.inspectionSnapshot(current.id, 1).id, current.id)
+  assert.equal(current.canDelete, false)
+})
+
+test('Shutdown waits for recognition cleanup even after its request was already cancelled', async t => {
+  const { root } = await fixture(t)
+  let entered, finishCleanup
+  const started = new Promise(resolve => { entered = resolve })
+  const cleanup = new Promise(resolve => { finishCleanup = resolve })
+  const inspector = createFileInspector({ recognize: async (_target, { signal }) => {
+    entered()
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    await cleanup
+    signal.throwIfAborted()
+  } })
+  const pending = assert.rejects(inspector.inspect(root, 1, 'shutdown-read'), { code: 'ABORT_ERR' })
+  await started
+  inspector.cancelInspection(1, 'shutdown-read'); await pending
+  let closed = false
+  const closing = inspector.dispose().then(() => { closed = true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(closed, false)
+  finishCleanup(); await closing
+  assert.equal(closed, true)
+})

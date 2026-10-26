@@ -5,7 +5,8 @@ import FileActionMenu from '../components/FileActionMenu.vue'
 import LocalExplainButton from '../components/LocalExplainButton.vue'
 import { locatePath } from '../utils/file-actions.mjs'
 import { formatBytes } from '../utils/space-summary.mjs'
-const props = defineProps({ token: String, initialSummary: { type: Object, required: true } })
+import { cleanupGroupReason } from '../utils/cleanup-scan-summary.mjs'
+const props = defineProps({ token: String, initialSummary: { type: Object, required: true }, scanStats: { type: Array, default: () => [] }, scanTruncations: { type: Array, default: () => [] }, readStatus: { type: Object, default: null }, ruleAudit: { type: Object, default: null }, partial: Boolean })
 const emit = defineEmits(['done', 'back', 'busy-change'])
 const api = window.trashVoidAPI
 const summary = ref(props.initialSummary), selection = ref({ groups: props.initialSummary.groups.filter(group => group.risk === 'safe').map(group => group.key), included: [], excluded: [] })
@@ -16,6 +17,19 @@ const ignoredFiles = new Map(), exclusions = ref([]), exclusionDialog = ref(fals
 const selectionCopy = () => ({ ...JSON.parse(JSON.stringify(selection.value)), excluded: [...new Set([...selection.value.excluded, ...ignoredFiles.keys()])] })
 const locked = computed(() => cleaning.value || confirming.value)
 const selectedGroups = computed(() => summary.value.groups.filter(group => group.selectedCount > 0))
+// Group labels come from the same rule table as the scan rows, so the reason can
+// sit directly under the group while choosing instead of hiding in the scan details.
+const groupReasons = computed(() => {
+  const map = new Map()
+  for (const row of props.scanStats || []) {
+    const key = row.ruleLabel || row.ruleId
+    if (!key || map.has(key)) continue
+    const reason = cleanupGroupReason(row)
+    if (reason) map.set(key, reason)
+  }
+  return map
+})
+const reasonFor = group => groupReasons.value.get(group.label) || ''
 const stop = api?.onCleanupProgress?.(value => { if (cleaning.value) progress.value = value })
 onBeforeUnmount(() => { disposed = true; stop?.() })
 function selected(item) { return !ignoredFiles.has(item.id) && !selection.value.excluded.includes(item.id) && (selection.value.groups.includes(item.bucket) || selection.value.included.includes(item.id)) }
@@ -107,7 +121,7 @@ async function clean() {
         <div v-if="expanded.has('main:' + group.key)" class="data-table readable-table plan-files">
           <div class="data-head"><span>文件名及位置</span><span>大小</span><span>操作</span></div>
           <div v-for="item in rows['main:' + group.key] || []" :key="item.id" class="cleanup-item data-row">
-            <div class="data-cell"><strong class="data-title">{{ item.name }}</strong><span class="data-path">{{ item.path }}</span></div><strong class="data-size">{{ formatBytes(item.bytes) }}</strong>
+            <div class="data-cell"><LocalExplainButton class="data-title" :path="item.path" :label="item.name" as-title /><span class="data-path">{{ item.path }}</span></div><strong class="data-size">{{ formatBytes(item.bytes) }}</strong>
             <div class="data-actions"><FileActionMenu :context="item.name"><el-button :disabled="locked" @click="chooseFile(item, false)">本次保留</el-button><el-button @click="locatePath(item.path)">位置</el-button><LocalExplainButton :path="item.path" label="识别" /><el-button v-if="api?.addCleanupExclusion" :disabled="locked" @click="ignore(item)">以后忽略</el-button></FileActionMenu></div>
           </div>
           <el-pagination v-if="group.selectedCount > 40" :current-page="pages['main:' + group.key] || 1" small :page-size="40" :total="group.selectedCount" layout="prev, pager, next" :disabled="locked" @current-change="fetchPage(group, 'main', $event)" />
@@ -118,8 +132,10 @@ async function clean() {
     <footer class="cleanup-bar"><div><strong>将处理 {{ summary.total }} 个文件 · {{ formatBytes(summary.bytes) }}</strong><small>文件将移入回收站，清空后才会释放相应空间。</small><span v-if="cleaning">正在处理 {{ progress.completed }} / {{ progress.total }}</span></div><el-button type="primary" :disabled="!summary.total || locked || refreshing" :loading="cleaning" @click="clean">确认清理</el-button></footer>
     <el-dialog v-model="dialog" title="调整本次清理" width="min(920px, 94vw)" :close-on-click-modal="!locked" :show-close="!locked">
       <div class="choice-tools"><el-button :disabled="locked" @click="preset(true)">只选低风险</el-button><el-button :disabled="locked" @click="preset(false)">清空选择</el-button><el-button v-if="api?.listCleanupExclusions" :disabled="locked" @click="manageIgnored">管理忽略项</el-button></div>
+      <p class="choice-note">勾选的项目在确认清理后会移入回收站，随时可以从回收站恢复；清空回收站之后才真正释放磁盘空间。没有勾选的项目不会被处理。</p>
       <section v-for="group in summary.groups" :key="group.key" class="choice-bucket">
         <div class="choice-bucket-head"><el-checkbox :model-value="selection.groups.includes(group.key)" :disabled="locked" @change="chooseGroup(group, $event)">选择本组</el-checkbox><strong>{{ group.label }}</strong><span>{{ group.risk === 'caution' ? '需确认' : '低风险缓存' }} · {{ group.count }} 个文件</span><el-button size="small" text @click="toggle(group, 'choice')">查看文件</el-button></div>
+        <p v-if="reasonFor(group)" class="choice-reason">{{ reasonFor(group) }}</p>
         <template v-if="expanded.has('choice:' + group.key)"><div v-for="item in rows['choice:' + group.key] || []" :key="item.id" class="choice-file"><el-checkbox :model-value="selected(item)" :disabled="locked" :aria-label="'选择 ' + item.name" @change="chooseFile(item, $event)"/><div><strong>{{ item.name }}</strong><small>{{ item.path }}</small></div><span>{{ formatBytes(item.bytes) }}</span></div><el-pagination v-if="group.count > 40" :current-page="pages['choice:' + group.key] || 1" small :page-size="40" :total="group.count" layout="prev, pager, next" :disabled="locked" @current-change="fetchPage(group, 'choice', $event)" /></template>
       </section>
       <template #footer><el-button type="primary" :disabled="refreshing || locked" @click="dialog = false">完成调整</el-button></template>
@@ -131,5 +147,6 @@ async function clean() {
   </main>
 </template>
 <style scoped>
-.cleanup-plan{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel);margin-bottom:20px}.cleanup-plan-bucket+.cleanup-plan-bucket{border-top:1px solid var(--line)}.plan-bucket-head{padding:12px 16px;background:var(--panel-2);display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px}.plan-toggle{flex:1;min-width:180px;border:0;background:none;text-align:left;font:inherit;font-weight:600;color:var(--text);cursor:pointer}.plan-files{--data-columns:minmax(240px,1fr) 100px 140px;--data-min-width:500px;border:0;border-radius:0}.cleanup-bar{position:sticky;bottom:12px;margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:6px;font-size:13px}.cleanup-bar small,.cleanup-bar span{display:block;font-size:12px;line-height:1.7;color:var(--muted)}.cleanup-error{font-size:13px;color:var(--red);overflow-wrap:anywhere}.choice-tools{display:flex;gap:8px}.choice-bucket{padding:14px 0;border-top:1px solid var(--line);margin-top:10px}.choice-bucket-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}.choice-bucket-head strong{flex:1}.choice-bucket-head>span{font-size:12px;color:var(--muted)}.choice-file{display:grid;grid-template-columns:24px minmax(0,1fr) 80px;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:13px;align-items:start}.choice-file strong,.choice-file small{display:block;line-height:1.6;overflow-wrap:anywhere}.choice-file small{font-size:11px;color:var(--muted)}.plan-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.el-pagination{padding:10px 12px}
+.choice-file{line-height:1.6}
+.cleanup-plan{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel);margin-bottom:20px}.cleanup-plan-bucket+.cleanup-plan-bucket{border-top:1px solid var(--line)}.plan-bucket-head{padding:12px 16px;background:var(--panel-2);display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px}.plan-toggle{flex:1;min-width:180px;border:0;background:none;text-align:left;font:inherit;font-weight:600;color:var(--text);cursor:pointer}.plan-files{--data-columns:minmax(240px,1fr) 100px 140px;--data-min-width:500px;border:0;border-radius:0}.cleanup-bar{position:sticky;bottom:12px;margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 18px;background:var(--panel);border:1px solid var(--line);border-radius:6px;font-size:13px}.cleanup-bar small,.cleanup-bar span{display:block;font-size:12px;line-height:1.7;color:var(--muted)}.cleanup-error{font-size:13px;color:var(--red);overflow-wrap:anywhere}.choice-tools{display:flex;gap:8px}.choice-note{margin:10px 0 0;font-size:12px;line-height:1.7;color:var(--muted);overflow-wrap:anywhere}.choice-bucket{padding:14px 0;border-top:1px solid var(--line);margin-top:10px}.choice-bucket-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}.choice-bucket-head strong{flex:1}.choice-bucket-head>span{font-size:12px;color:var(--muted)}.choice-reason{margin:6px 0 0;padding-left:28px;font-size:12px;line-height:1.7;color:var(--muted);overflow-wrap:anywhere}.choice-file{display:grid;grid-template-columns:24px minmax(0,1fr) 80px;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:13px;align-items:start}.choice-file strong,.choice-file small{display:block;line-height:1.6;overflow-wrap:anywhere}.choice-file small{font-size:11px;color:var(--muted)}.plan-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.el-pagination{padding:10px 12px}
 </style>

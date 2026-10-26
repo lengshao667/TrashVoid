@@ -36,4 +36,7 @@ test('Space UI explicitly distinguishes directory file size from actual disk usa
   assert.match(source, /文件大小合计/)
   assert.match(source, /目录按文件大小统计，不等于实际占用/)
   assert.match(source, /<span>文件大小<\/span>/)
+  assert.match(source, /所选范围文件大小合计/)
+  assert.match(source, /v-if="capacitySnapshot\.wholeDrive"/)
+  assert.match(source, /root: scanScope\.value\.trim\(\)/)
 })

@@ -3,6 +3,7 @@ const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const state = require('./delivery-state.cjs')
+const { retainReport } = require('./temp-artifacts.cjs')
 const { runReleaseChecks, requiredCheckSteps } = require('./release-check.cjs')
 const root = path.resolve(__dirname, '..')
 const bin = (name, filename) => path.join(path.dirname(require.resolve(name + '/package.json')), filename)
@@ -39,6 +40,22 @@ async function assertSnapshot(expected, lease, fingerprint = () => state.inputFi
   lease.assertHeld()
   if (await fingerprint() !== expected) throw Error('源码在验收或打包期间发生变化，已停止。请完成修改后重新运行 pnpm deliver。')
 }
+function installerPlan(report) {
+  if (!path.isAbsolute(report.output || '')) throw Error('验收产物目录无效。')
+  const output = path.resolve(report.output)
+  if (output === path.parse(output).root || output === root) throw Error('验收产物目录不能是磁盘或项目根目录。')
+  const archive = path.join(output, 'package/win-unpacked/resources/app.asar')
+  if (path.resolve(report.archive || '') !== archive) throw Error('安装包输入不是本轮已验收的运行目录。')
+  const runtime = path.dirname(path.dirname(archive)), installer = path.join(output, 'package', 'TrashVoid Setup ' + require('../package.json').version + '.exe')
+  if (path.resolve(report.installer || '') !== installer) throw Error('安装程序不是本轮验收产物。')
+  return { archive, runtime, installer }
+}
+async function assertVerifiedRuntime(report) {
+  const plan = installerPlan(report)
+  if (!report.archiveHash || !report.installerHash || !report.runtimeFiles) throw Error('缺少已验收运行组件的校验记录，请重新完整验收。')
+  if (await state.hashFile(plan.archive) !== report.archiveHash || await state.hashFile(plan.installer) !== report.installerHash || JSON.stringify(await state.directoryManifest(plan.runtime)) !== JSON.stringify(report.runtimeFiles)) throw Error('已验收运行组件发生变化，未生成或更新安装包。')
+  return plan
+}
 async function prepareDelivery(options, { lock = task => state.withDeliveryLock(root, task),
   runChecks = runReleaseChecks, run = runCommand, fingerprint = () => state.inputFingerprint(root) } = {}) {
   const profile = options.profile || 'full'
@@ -48,17 +65,16 @@ async function prepareDelivery(options, { lock = task => state.withDeliveryLock(
     const powershell = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
     await run(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts/generate-icon.ps1')])
     const sourceHash = await fingerprint(), assertCurrent = () => assertSnapshot(sourceHash, lease, fingerprint)
-    const report = await runChecks({ assertCurrent, profile })
+    const report = await runChecks({ assertCurrent, assertHeld: () => lease.assertHeld(), profile, createInstaller: !options['check-only'] })
     if (!report.passed) throw Error('交付检查未通过，已停止交付。')
     await assertCurrent()
     if (options['check-only']) return { status: 'checked', report: path.join(report.output, 'report.json') }
-    await run(process.execPath, [bin('electron-builder', 'cli.js'), '--win', '--x64', '--publish', 'never'])
+    const plan = await assertVerifiedRuntime(report)
     await assertCurrent()
-    const archive = path.join(root, 'release/win-unpacked/resources/app.asar')
-    const installer = path.join(root, 'release/TrashVoid Setup ' + require('../package.json').version + '.exe')
-    await run(process.execPath, [path.join(root, 'scripts/verify-setup-content.cjs'), installer, path.join(root, 'release/win-unpacked')])
-    await run(process.execPath, [path.join(root, 'scripts/verify-runtime-integrity.cjs'), path.join(root, 'release/win-unpacked')])
-    if (await state.hashFile(archive) !== await state.hashFile(report.archive)) throw Error('最终安装包与已检查版本不同，未更新。')
+    const { archive, installer } = plan
+    await run(process.execPath, [path.join(root, 'scripts/verify-setup-content.cjs'), installer, plan.runtime])
+    await run(process.execPath, [path.join(root, 'scripts/verify-runtime-integrity.cjs'), plan.runtime])
+    await assertVerifiedRuntime(report)
     await assertCurrent()
     const receipt = { kind: 'TV-verified-delivery-v1', id: randomUUID(), createdAt: new Date().toISOString(), sourceHash,
       report: path.join(report.output, 'report.json'), archive, installer, verificationProfile: profile,
@@ -66,6 +82,8 @@ async function prepareDelivery(options, { lock = task => state.withDeliveryLock(
       archiveHash: await state.hashFile(archive), installerHash: await state.hashFile(installer) }
     receipt.reportHash = await state.hashFile(receipt.report)
     await assertCurrent()
+    // Save the previous report reference before replacing the current receipt.
+    await retainReport(root, receipt.report)
     await state.writeState(state.receiptPath(root), receipt, receipt.kind)
     console.log('已验收安装包：' + installer)
     return { status: 'ready', receipt }
@@ -111,5 +129,5 @@ async function main(args = process.argv.slice(2)) {
     catch (error) { console.error('安装包已保留；退出 TV 或排除问题后可使用 pnpm deliver --resume --install-dir "' + options['install-dir'] + '"。'); throw error }
   } else console.log(JSON.stringify({ status: result.status, sourceHash: result.receipt?.sourceHash, archiveHash: result.receipt?.archiveHash, report: result.receipt?.report || result.report }))
 }
-module.exports = { main, optionsFrom, assertSnapshot, prepareDelivery, applyDelivery }
+module.exports = { main, optionsFrom, assertSnapshot, installerPlan, assertVerifiedRuntime, prepareDelivery, applyDelivery }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1 })

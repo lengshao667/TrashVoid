@@ -19,7 +19,7 @@ async function scanIndexedMonitor(index, { root, database, excluded = [], signal
       if (inside(row.path, internalRecords) || excluded.some(prefix => inside(row.path, prefix))) continue
       const identity = row.fileIdentity.ino !== '0' ? `${row.fileIdentity.dev}:${row.fileIdentity.ino}:${row.birthtimeNs}` : 'path:' + row.path.toLowerCase()
       record(row.path, row.bytes, identity)
-      if (++files % 256 === 0) onProgress({ files, directories, unreadable: unknown.length })
+      if (++files % 256 === 0) onProgress({ phase: '正在比较上次记录', files, directories, unreadable: unknown.length })
     }
     if (signal?.aborted) throw Error('磁盘检查已停止，原记录未改变。')
     let usedBytes = null

@@ -185,14 +185,24 @@ test('A newer automatic explanation cancels and replaces the active automatic re
 
 test('Automatic explanation releases the busy state when the overall request times out', async t => {
   let calls = 0
+  const entered = Promise.withResolvers()
   const { service } = await aiFixture(t, async (_config, _key, _body, _mode, signal) => {
     calls++
-    if (calls === 1) return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    if (calls === 1) {
+      const pending = new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+      entered.resolve(); return pending
+    }
     return { choices: [{ message: { content: '恢复成功' } }] }
   }, undefined, { analysisTimeoutMs: 20 })
   await service.setEnabled(true, (await service.settings()).consentScope)
-  await assert.rejects(service.analyzeAutomatic('C:\\slow.txt'), error => error.code === 'AI_REQUEST_TIMEOUT')
+  // Real filesystem setup can exceed 20 ms under parallel load. Advance the
+  // deadline only after the intended first request has actually been reached.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pending = service.analyzeAutomatic('C:\\slow.txt')
+  const rejected = assert.rejects(pending, error => error.code === 'AI_REQUEST_TIMEOUT')
+  await entered.promise; t.mock.timers.tick(20); await rejected
   assert.equal((await service.analyzeAutomatic('C:\\next.txt')).text, '恢复成功')
+  assert.equal(calls, 2)
 })
 
 test('The built-in AI HTTP request closes when its signal is aborted', async t => {

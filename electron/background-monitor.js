@@ -10,14 +10,15 @@ function createBackgroundMonitor({ app, createTray, buildMenu, monitor, openWind
   }
   function render(message) {
     if (!available()) return
-    const state = message || (status.paused ? '自动检查已暂停' : status.checking ? '正在检查磁盘' : status.enabledDrives.length ? '后台监控中' : '未开启自动检查')
+    const automatic = status.automaticScanningAvailable !== false
+    const state = message || (status.checking ? '正在检查所选范围' : !automatic ? '自动全盘监管已停用' : status.paused ? '自动检查已暂停' : status.enabledDrives.length ? '后台监控中' : '未开启自动检查')
     tray.setToolTip('TrashVoid · ' + state)
     tray.setContextMenu(buildMenu([
       { label: state, enabled: false },
       { type: 'separator' },
       { label: '打开 TV', click: open },
-      { label: status.paused ? '继续自动检查' : '暂停自动检查', enabled: status.enabledDrives.length > 0,
-        click: () => action(async () => { const current = await monitor.status(); await monitor.setPaused(!current.paused) }) },
+      ...(automatic ? [{ label: status.paused ? '继续自动检查' : '暂停自动检查', enabled: status.enabledDrives.length > 0,
+        click: () => action(async () => { const current = await monitor.status(); if (current.automaticScanningAvailable !== false) await monitor.setPaused(!current.paused) }) }] : []),
       { type: 'separator' },
       { label: '彻底退出', click: requestQuit }
     ]))
@@ -58,6 +59,7 @@ function createBackgroundMonitor({ app, createTray, buildMenu, monitor, openWind
   }
   function dispose() { disposed = true; tray?.destroy?.(); tray = null }
   return { start, refresh, requestQuit, beforeQuit, dispose, available,
-    keepAlive: () => available() && !quitting && status.runInBackground !== false, isQuitting: () => quitting, open }
+    keepAlive: () => available() && !quitting && status.runInBackground !== false, isQuitting: () => quitting,
+    cancelQuit: () => { quitting = false }, open }
 }
 module.exports = { createBackgroundMonitor }

@@ -24,14 +24,11 @@ function openIndex(filename, { create = false, readOnly = !create } = {}) {
   try {
     db.function('casefold', value => String(value ?? '').toLowerCase())
     if (create) {
-      db.exec(`PRAGMA journal_mode=DELETE; PRAGMA temp_store=FILE; PRAGMA cache_size=-8192;
+      db.exec(`PRAGMA journal_mode=DELETE; PRAGMA temp_store=FILE; PRAGMA cache_size=-65536;
         CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE folders(id INTEGER PRIMARY KEY AUTOINCREMENT,path TEXT NOT NULL UNIQUE,k TEXT NOT NULL,parent INTEGER,mtime BLOB,ctime BLOB,birth BLOB,dev TEXT,ino TEXT);
-        CREATE INDEX folder_lookup ON folders(k);
-        CREATE INDEX folder_parent ON folders(parent);
         CREATE TABLE files(id INTEGER PRIMARY KEY AUTOINCREMENT,folder INTEGER NOT NULL,name TEXT NOT NULL,bytes INTEGER NOT NULL,mtime BLOB NOT NULL,ctime BLOB NOT NULL,birth BLOB NOT NULL,dev TEXT NOT NULL,ino TEXT NOT NULL,links INTEGER NOT NULL);
         CREATE UNIQUE INDEX file_path ON files(folder,name);
-        CREATE INDEX file_size ON files(bytes DESC,id);
         CREATE TABLE issues(path TEXT PRIMARY KEY,code TEXT NOT NULL);
         PRAGMA user_version=1;`)
       db.prepare('INSERT INTO meta VALUES(?,?)').run('kind', 'TV-unified-index-v1')
@@ -45,29 +42,114 @@ function indexWriter(filename, { append = false } = {}) {
   const addFolder = db.prepare('INSERT OR IGNORE INTO folders(path,k,parent,mtime,ctime,birth,dev,ino) VALUES(?,?,?,?,?,?,?,?)')
   const folderId = db.prepare('SELECT id FROM folders WHERE path=?')
   const updateFolder = db.prepare('UPDATE folders SET mtime=?,ctime=?,birth=?,dev=?,ino=? WHERE id=?')
-  const addFile = db.prepare('INSERT OR REPLACE INTO files(folder,name,bytes,mtime,ctime,birth,dev,ino,links) VALUES(?,?,?,?,?,?,?,?,?)')
-  let operations = 0, transaction = false
-  function flush() { if (transaction) { db.exec('COMMIT'); transaction = false }; operations = 0 }
-  function begin() { if (!transaction) { db.exec('BEGIN'); transaction = true }; if (++operations > 2000) { flush(); db.exec('BEGIN'); transaction = true } }
+  const insertFiles = 'INSERT OR REPLACE INTO files(folder,name,bytes,mtime,ctime,birth,dev,ino,links) VALUES'
+  const addFile = db.prepare(insertFiles + '(?,?,?,?,?,?,?,?,?)')
+  const batchSize = 50, pendingFiles = []
+  const addFileBatch = append ? null : db.prepare(insertFiles + Array(batchSize).fill('(?,?,?,?,?,?,?,?,?)').join(','))
+  let operations = 0, transaction = false, repairSeenFolder, repairIssue
+  function flushFiles() {
+    if (!pendingFiles.length) return
+    if (pendingFiles.length === batchSize * 9) addFileBatch.run(...pendingFiles)
+    else for (let offset = 0; offset < pendingFiles.length; offset += 9) addFile.run(...pendingFiles.slice(offset, offset + 9))
+    pendingFiles.length = 0
+  }
+  function flush() { flushFiles(); if (transaction) { db.exec('COMMIT'); transaction = false }; operations = 0 }
+  function begin() { if (!transaction) { db.exec('BEGIN'); transaction = true }; if (++operations > 10000) { flush(); db.exec('BEGIN'); transaction = true } }
   function directory(target, stat, parent = null) {
     begin()
+    const resolved = path.resolve(target), normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved
     const values = stat ? [timeBinding(ns(stat, 'mtime')), timeBinding(ns(stat, 'ctime')), timeBinding(ns(stat, 'birthtime')), String(stat.dev), identityBinding(stat.ino)] : [null, null, null, null, null]
-    addFolder.run(path.resolve(target), key(target), parent, ...values)
-    const id = folderId.get(path.resolve(target)).id
-    if (stat) updateFolder.run(...values, id)
+    const inserted = addFolder.run(resolved, normalized, parent, ...values).changes
+    const id = folderId.get(resolved).id
+    // A freshly inserted row already holds these values; only an existing row (append
+    // or permission repair) needs the refresh, which is the whole of a first scan.
+    if (stat && !inserted) updateFolder.run(...values, id)
+    if (stat && repairSeenFolder) repairSeenFolder.run(id)
     return id
   }
   return {
     directory,
+    beginPermissionRepair(targets) {
+      if (!append || repairSeenFolder) throw Error('补扫记录状态无效。')
+      begin()
+      db.exec(`CREATE TEMP TABLE repair_old_files(id INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE repair_old_folders(id INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE repair_seen_folders(id INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE repair_issues(path TEXT PRIMARY KEY);`)
+      repairSeenFolder = db.prepare('INSERT OR IGNORE INTO repair_seen_folders VALUES(?)')
+      repairIssue = db.prepare('INSERT OR IGNORE INTO repair_issues VALUES(?)')
+      for (const value of targets) {
+        const target = path.resolve(value), prefix = target.replace(/[\\/]$/, '') + path.sep
+        const end = target.replace(/[\\/]$/, '') + String.fromCharCode(path.sep.charCodeAt(0) + 1)
+        db.prepare('INSERT OR IGNORE INTO repair_old_files SELECT f.id FROM files f JOIN folders d ON d.id=f.folder WHERE d.path=? AND f.name=?').run(path.dirname(target), path.basename(target))
+        db.prepare('INSERT OR IGNORE INTO repair_old_files SELECT f.id FROM files f JOIN folders d ON d.id=f.folder WHERE d.path=? OR (d.path>=? AND d.path<?)').run(target, prefix, end)
+        db.prepare('INSERT OR IGNORE INTO repair_old_folders SELECT id FROM folders WHERE path=? OR (path>=? AND path<?)').run(target, prefix, end)
+      }
+    },
+    finishPermissionRepair() {
+      if (!repairSeenFolder) throw Error('补扫记录尚未初始化。')
+      begin()
+      // Refreshed files receive new ids via INSERT OR REPLACE. Old ids not seen
+      // again are gone, unless a fresh issue prevents checking their subtree.
+      const separator = "'" + path.sep + "'", full = '(d.path || ' + separator + ' || f.name)'
+      db.exec(`DELETE FROM files AS f WHERE id IN(SELECT id FROM repair_old_files)
+        AND NOT EXISTS(SELECT 1 FROM folders d JOIN repair_issues i ON
+          ${full}=i.path OR substr(${full},1,length(i.path)+1)=i.path || ${separator}
+          WHERE d.id=f.folder);
+        DELETE FROM folders AS d WHERE id IN(SELECT id FROM repair_old_folders)
+          AND id NOT IN(SELECT id FROM repair_seen_folders)
+          AND NOT EXISTS(SELECT 1 FROM repair_issues i WHERE d.path=i.path OR substr(d.path,1,length(i.path)+1)=i.path || ${separator});`)
+      repairSeenFolder = null; repairIssue = null
+    },
     file(target, stat, folder) {
       begin()
-      addFile.run(folder, path.basename(target), BigInt(stat.size), timeBinding(ns(stat, 'mtime')), timeBinding(ns(stat, 'ctime')), timeBinding(ns(stat, 'birthtime')), String(stat.dev), identityBinding(stat.ino), Number(stat.nlink))
+      const values = [folder, path.basename(target), BigInt(stat.size), timeBinding(ns(stat, 'mtime')), timeBinding(ns(stat, 'ctime')), timeBinding(ns(stat, 'birthtime')), String(stat.dev), identityBinding(stat.ino), Number(stat.nlink)]
+      // Append and permission repair must remain immediately visible to ordered mutations.
+      if (append) addFile.run(...values)
+      else { pendingFiles.push(...values); if (pendingFiles.length === batchSize * 9) flushFiles() }
     },
-    issue(target, code) { begin(); db.prepare('INSERT OR REPLACE INTO issues VALUES(?,?)').run(path.resolve(target), String(code)) },
-    clearIssues(target) { begin(); const prefix = path.resolve(target).replace(/[\\/]$/, '') + path.sep; db.prepare('DELETE FROM issues WHERE path=? OR substr(path,1,?)=?').run(path.resolve(target), prefix.length, prefix) },
+    issue(target, code) { begin(); const resolved = path.resolve(target); db.prepare('INSERT OR REPLACE INTO issues VALUES(?,?)').run(resolved, String(code)); if (repairIssue) repairIssue.run(resolved) },
+    clearIssues(target, recursive = true) { begin(); const prefix = path.resolve(target).replace(/[\\/]$/, '') + path.sep; if (recursive) db.prepare('DELETE FROM issues WHERE path=? OR substr(path,1,?)=?').run(path.resolve(target), prefix.length, prefix); else db.prepare('DELETE FROM issues WHERE path=?').run(path.resolve(target)) },
+    removeFile(target) { begin(); flushFiles(); const parent = folderId.get(path.dirname(path.resolve(target))); if (parent) db.prepare('DELETE FROM files WHERE folder=? AND name=?').run(parent.id, path.basename(target)) },
+    remove(target) {
+      begin()
+      flushFiles()
+      target = path.resolve(target)
+      const parent = folderId.get(path.dirname(target))
+      if (parent) db.prepare('DELETE FROM files WHERE folder=? AND name=?').run(parent.id, path.basename(target))
+      const value = target.replace(/[\\/]$/, ''), prefix = value + path.sep, end = value + String.fromCharCode(path.sep.charCodeAt(0) + 1)
+      const where = 'path=? OR (path>=? AND path<?)', args = [target, prefix, end]
+      db.prepare(`DELETE FROM files WHERE folder IN(SELECT id FROM folders WHERE ${where})`).run(...args)
+      db.prepare(`DELETE FROM folders WHERE ${where}`).run(...args)
+      const issuePrefix = target.replace(/[\\/]$/, '') + path.sep
+      db.prepare('DELETE FROM issues WHERE path=? OR substr(path,1,?)=?').run(target, issuePrefix.length, issuePrefix)
+    },
     counts() { flush(); return { files: db.prepare('SELECT count(*) AS n FROM files').get().n, directories: db.prepare('SELECT count(*) AS n FROM folders').get().n, unreadable: db.prepare('SELECT count(*) AS n FROM issues').get().n, permissions: db.prepare("SELECT count(*) AS n FROM issues WHERE code IN ('EACCES','EPERM')").get().n } },
-    finish(state) { flush(); db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('state', JSON.stringify(state)); db.close() },
-    close() { try { if (transaction) db.exec('ROLLBACK') } finally { db.close() } }
+    finish(state) {
+      flush()
+      // These indexes serve readers only. Build once after bulk insertion rather
+      // than maintaining three extra trees for every scanned metadata row.
+      db.exec('CREATE INDEX IF NOT EXISTS folder_lookup ON folders(k); CREATE INDEX IF NOT EXISTS folder_parent ON folders(parent); CREATE INDEX IF NOT EXISTS folder_identity ON folders(ino); CREATE INDEX IF NOT EXISTS file_identity ON files(ino); CREATE INDEX IF NOT EXISTS file_size ON files(bytes DESC,id)')
+      if (state.linksDerived) {
+        // Records built from directory listings hold no link count. Every name in the
+        // record was enumerated, so names sharing an identity are one hardlink group
+        // and their number is the count readers compare against. Deleting re-reads the
+        // live count, so an undercount can only hide a shared file from a list, never
+        // let a shared file reach a delete path as if it were exclusive.
+        db.exec(`CREATE TEMP TABLE dup_links AS SELECT dev,ino,count(*) AS total FROM files GROUP BY dev,ino HAVING count(*)>1;
+          CREATE INDEX dup_links_key ON dup_links(dev,ino);`)
+        // One transaction: a system volume has tens of thousands of hardlink groups and
+        // an autocommitted statement each costs a journal flush per group.
+        const update = db.prepare('UPDATE files SET links=? WHERE dev=? AND ino=?')
+        db.exec('BEGIN')
+        try {
+          for (const row of db.prepare('SELECT dev,ino,total FROM dup_links').iterate()) update.run(row.total, row.dev, row.ino)
+          db.exec('COMMIT')
+        } catch (error) { db.exec('ROLLBACK'); throw error }
+      }
+      db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('state', JSON.stringify(state)); db.close()
+    },
+    close() { pendingFiles.length = 0; try { if (transaction) db.exec('ROLLBACK') } finally { db.close() } }
   }
 }
 
@@ -122,6 +204,22 @@ function indexReader(filename) {
     const row = db.prepare(`SELECT ${columns} FROM files f JOIN folders d ON d.id=f.folder WHERE f.id=?`).get(id)
     return row ? publicFile(row) : null
   }
+  function folderByIdentity(id) {
+    const rows = db.prepare('SELECT path,dev,ino FROM folders WHERE ino=? LIMIT 2').all(identityBinding(id))
+    return rows.length === 1 ? { ...rows[0], ino: identityText(rows[0].ino) } : null
+  }
+  function filesByIdentity(id) {
+    return db.prepare(`SELECT ${columns} FROM files f JOIN folders d ON d.id=f.folder WHERE f.ino=?`).all(identityBinding(id)).map(publicFile)
+  }
+  function *capacityFolders() { yield *db.prepare('SELECT id,parent,path,CAST(mtime AS TEXT) AS mtime FROM folders ORDER BY id').iterate() }
+  function *capacityFiles() { yield *db.prepare('SELECT id,folder,name,bytes,links,CASE WHEN links>1 THEN dev END AS dev,CASE WHEN links>1 THEN ino END AS ino FROM files ORDER BY id').iterate() }
+  let capacityDetails
+  function capacityFileDetails(id) {
+    capacityDetails ||= db.prepare('SELECT CAST(mtime AS TEXT) AS mtime,CAST(ctime AS TEXT) AS ctime,dev,ino FROM files WHERE id=?')
+    const row = capacityDetails.get(id)
+    if (!row) throw Error('文件记录缺少详细信息，请重新检查。')
+    return row
+  }
   function *references(target = state.root, options = {}) {
     const where = selection(target, options)
     for (const row of db.prepare(`SELECT f.id,f.bytes FROM files f JOIN folders d ON d.id=f.folder WHERE ${where.sql} ORDER BY f.id`).iterate(...where.args)) yield row
@@ -162,7 +260,7 @@ function indexReader(filename) {
       dev: BigInt(value.fileIdentity.dev || 0), ino: BigInt(value.fileIdentity.ino || 0), nlink: BigInt(value.links),
       isFile: () => Boolean(row), isDirectory: () => !row, isSymbolicLink: () => false }
   }
-  return { state, files, file, fileById, references, page, children, measure, stat, issues: () => db.prepare('SELECT path,code FROM issues ORDER BY path').all(), close: () => db.close() }
+  return { state, files, file, fileById, folderByIdentity, filesByIdentity, capacityFolders, capacityFiles, capacityFileDetails, references, page, children, measure, stat, issues: () => db.prepare('SELECT path,code FROM issues ORDER BY path').all(), close: () => db.close() }
 }
 
 module.exports = { indexWriter, indexReader, openIndex, inside, key, stamp, milliseconds }

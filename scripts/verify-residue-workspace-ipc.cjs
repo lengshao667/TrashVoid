@@ -8,6 +8,7 @@ const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.
 async function run() {
   const archive = process.argv[2]
   if (!path.isAbsolute(archive || '')) throw Error('Pass an absolute verified app.asar path')
+  const packaged = (await fs.stat(archive)).isFile() && path.extname(archive) === '.asar'
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-residue-ipc-'))
   const env = { ...process.env, TV_RESIDUE_TEST_ROOT: root, TV_RESIDUE_TEST_ASAR: archive }
   delete env.ELECTRON_RUN_AS_NODE
@@ -49,7 +50,7 @@ async function run() {
     assert.ok(reopened.items.find(item => item.name === 'engine.dll').selectable)
     assert.equal(createHash('sha256').update(await fs.readFile(source)).digest('hex'), hash)
     assert.equal(await fs.readFile(path.join(root, 'Program/settings.json'), 'utf8'), '{"preserve":"personal fixture data"}')
-    console.log(JSON.stringify({ checks: 11, passed: true, realPackagedMainAndPreload: true, actualOsEncryption: true, restartPersisted: true, fileOrRegistryMutations: 0, isolatedOutput: root }))
+    console.log(JSON.stringify({ checks: 11, passed: true, artifactKind: packaged ? 'asar' : 'source-directory', realPackagedMainAndPreload: packaged, realMainAndPreload: true, actualOsEncryption: true, restartPersisted: true, fileOrRegistryMutations: 0, isolatedOutput: root }))
   } finally { if (electron) await electron.close() }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })
