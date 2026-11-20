@@ -1,6 +1,14 @@
 const { reviewCleanupCandidates, partitionCleanupCandidates } = require('./cleanup-semantic-guard')
 
-async function trashReviewedItems(items, deps, { allowCaution = false, onProgress, shouldContinue, exclusions = [] } = {}) {
+async function deferCleanupIndexUpdate(index, action, { background = false } = {}) {
+  const paths = []
+  try { return await action(moved => { for (const target of moved) paths.push(target) }) }
+  finally { if (paths.length) { try { if (background) index.scheduleMissing(paths); else await index.forgetMissingMany(paths) } catch {} } }
+}
+
+async function trashReviewedItems(items, deps, { allowCaution = false, onProgress, shouldContinue, exclusions = [], deleteMode = 'recycle' } = {}) {
+  const direct = deleteMode === 'direct'
+  if (direct && typeof deps.deleteItem !== 'function') throw new Error('永久删除组件没有加载成功，请重新打开 TrashVoid。')
   const review = { allowedIds: [], reviewIds: [], reasons: {} }
   for (let offset = 0; offset < items.length; offset += 500) {
     if (shouldContinue && !await shouldContinue()) {
@@ -12,14 +20,18 @@ async function trashReviewedItems(items, deps, { allowCaution = false, onProgres
     Object.assign(review.reasons, batch.reasons)
   }
   const { allowedItems, reviewResults } = partitionCleanupCandidates(items, review)
-  const result = await deps.trashSafeItems(allowedItems, deps.trashItem, progress => {
+  const result = await deps.trashSafeItems(allowedItems, direct ? deps.deleteItem : deps.trashItem, progress => {
     onProgress?.({ ...progress, total: items.length })
   }, {
-    allowCaution,
+    allowCaution: direct ? false : allowCaution,
+    deleteMode,
+    deleteItem: deps.deleteItem,
     shouldContinue,
     exclusions,
-    runningProcessNames: await deps.listRunningProcessNames(),
-    runningServiceNames: await deps.listRunningServiceNames(allowedItems.flatMap(item => item.serviceNames || []))
+    runningProcessNames: allowedItems.some(item => item.requiresSoftwareClosed) ? await deps.listRunningProcessNames() : undefined,
+    runningServiceNames: allowedItems.some(item => item.requiresServicesStopped)
+      ? await deps.listRunningServiceNames(allowedItems.flatMap(item => item.serviceNames || [])) : undefined,
+    afterTrash: deps.afterTrash
   })
   for (let index = 0; index < reviewResults.length; index += 1) {
     const row = reviewResults[index]
@@ -38,8 +50,9 @@ async function trashReviewedItems(items, deps, { allowCaution = false, onProgres
     bytes: result.bytes,
     failed: result.failed + reviewResults.length,
     results: [...result.results, ...reviewResults],
+    skipped: Array.isArray(result.skipped) ? result.skipped : [],
     status: result.cancelled ? 'cancelled' : (result.failed || reviewResults.length) ? (result.count ? 'partial' : 'needs-review') : 'done'
   }
 }
 
-module.exports = { trashReviewedItems }
+module.exports = { trashReviewedItems, deferCleanupIndexUpdate }

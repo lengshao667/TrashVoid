@@ -18,8 +18,8 @@ async function run() {
     await page.addInitScript(() => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
       const MB = 1024 ** 2, now = new Date(new Date().setHours(14, 0, 0, 0)).getTime(), callbacks = new Set()
-      const state = window.monitorFixture = { now, queries: [], settings: [], locations: [], checks: 0, cancelled: 0, hold: false, error: false, runInBackground: true,
-        configs: { 'C:': { enabled: true, minimumMb: 100, intervalMinutes: 30 }, 'D:': { enabled: true, minimumMb: 100, intervalMinutes: 120 } } }
+      const state = window.monitorFixture = { now, queries: [], settings: [], locations: [], checks: 0, cancelled: 0, hold: false, error: false,
+        configs: { 'C:': { minimumMb: 100 }, 'D:': { minimumMb: 100 } } }
       const groups = drive => [
         { path: drive + '\\Downloads', name: 'Downloads', kind: 'folder', added: 700 * MB, removed: 100 * MB, count: 11, smallCount: 10, smallAdded: 200 * MB, smallRemoved: 0, present: 1, fromAt: now - 7200000, toAt: now - 600000, smallFromAt: now - 1800000, smallToAt: now - 600000 },
         { path: drive + '\\Cache', name: 'Cache', kind: 'folder', dateCategory: 'uncertain', added: 150 * MB, removed: 0, count: 30, smallCount: 30, smallAdded: 150 * MB, smallRemoved: 0, present: 1, fromAt: now - 86400000, toAt: now - 1800000, smallFromAt: now - 86400000, smallToAt: now - 1800000 },
@@ -34,9 +34,9 @@ async function run() {
           const config = state.configs[input.drive], threshold = Number(input.minimumMb ?? config.minimumMb)
           const rows = state.onlyRemoved || state.belowThreshold ? [] : groups(input.drive).filter(row => row.added > 0 && row.added >= threshold * MB)
           if (state.pendingGroup && rows.length) rows[0].verificationPending = true
-          return { drive: input.drive, scopeRoot: input.scopeRoot, automaticScanningAvailable: false, ...config, recorded: state.recorded !== false, baseline: state.baseline === true, phase: state.phase || 'idle', at: now, fromAt: now - 3600000,
+          return { drive: input.drive, scopeRoot: input.scopeRootconfig, recorded: state.recorded !== false, baseline: state.baseline === true, phase: state.phase || 'idle', at: now, fromAt: now - 3600000,
             filterFromAt: Number(input.period) === 1 ? new Date(new Date(now).setHours(0,0,0,0)).getTime() : now - Number(input.period) * 86400000, filterToAt: now,
-            groups: rows, totalGroups: rows.length, livePendingGroups: rows.filter(row => row.verificationPending).length, knownAdded: (state.onlyRemoved ? 0 : state.belowThreshold ? 20 : 1700) * MB, uncertainAdded: (state.onlyRemoved || state.belowThreshold ? 0 : 150) * MB, added: (state.onlyRemoved ? 0 : state.belowThreshold ? 20 : 1850) * MB, removed: 100 * MB, usedDelta: 1750 * MB, minimumMb: threshold, paused: state.paused === true, runInBackground: state.runInBackground }
+            groups: rows, totalGroups: rows.length, livePendingGroups: rows.filter(row => row.verificationPending).length, knownAdded: (state.onlyRemoved ? 0 : state.belowThreshold ? 20 : 1700) * MB, uncertainAdded: (state.onlyRemoved || state.belowThreshold ? 0 : 150) * MB, added: (state.onlyRemoved ? 0 : state.belowThreshold ? 20 : 1850) * MB, removed: 100 * MB, usedDelta: 1750 * MB, minimumMb: threshold }
         },
         diskMonitorDetails: async input => {
           if (input.groupPath.endsWith('\\Cache')) return { items: [], total: 0 }
@@ -49,9 +49,8 @@ async function run() {
         diskMonitorConfigure: async input => {
           if (state.failSettings) { state.failSettings = false; throw Error('测试后台设置未保存') }
           state.settings.push(input)
-          state.configs[input.drive] = { enabled: input.enabled, minimumMb: input.minimumMb, intervalMinutes: input.intervalMinutes }
-          state.runInBackground = input.runInBackground
-          return { ...state.configs[input.drive], runInBackground: state.runInBackground }
+          state.configs[input.drive] = { minimumMb: input.minimumMb }
+          return { ...state.configs[input.drive] }
         },
         diskMonitorCheck: async (drive, options) => { if (options.root !== drive + '\\') throw Error('explicit scope required'); state.lastScope = options.root; state.checks++; state.phase = 'checking'; for (const callback of callbacks) callback({ drive, phase: 'checking', files: 500 }); return new Promise(resolve => state.finishCheck = () => { state.phase = 'idle'; for (const callback of callbacks) callback({ drive, phase: 'idle' }); resolve({ phase: 'idle' }) }) },
         cancelDiskMonitor: async drive => { state.cancelled++; state.finishCheck?.(); return { stopped: true } },
@@ -64,11 +63,17 @@ async function run() {
     await page.getByRole('heading', { name: '磁盘监管', exact: true }).waitFor()
     await page.waitForFunction(() => document.querySelectorAll('.monitor-group').length === 3)
     assert.ok((await page.locator('.monitor-period').innerText()).includes('今天'))
+    const more = page.locator('.monitor-more')
+    assert.equal(await more.locator('summary').innerText(), '检查详情')
+    assert.equal(await more.evaluate(el => el.open), false, 'inspection details stay collapsed by default')
+    await more.locator('summary').click()
     assert.match(await page.locator('.monitor-window').innerText(), /筛选范围.*实际检查/s)
+    await more.locator('summary').click()
+    assert.equal(await more.evaluate(el => el.open), false)
     assert.equal(await page.evaluate(() => window.monitorFixture.queries[0].period), 1)
     assert.equal(await page.evaluate(() => window.monitorFixture.checks), 0, 'opening the monitor reads saved records without starting a scan')
     assert.equal(await page.locator('.monitor-page header p').count(), 0)
-    assert.equal(await page.locator('.monitor-page h1').evaluate(el => getComputedStyle(el).fontSize), '22px')
+    assert.equal(await page.locator('.monitor-page h1').evaluate(el => getComputedStyle(el).fontSize), '24px')
     assert.equal(await page.locator('.workspace-drive select').inputValue(), 'C:')
     const downloads = page.locator('.monitor-group').filter({ has: page.locator('.monitor-folder', { hasText: 'Downloads' }) })
     const cache = page.locator('.monitor-group').filter({ has: page.locator('.monitor-folder', { hasText: 'Cache' }) })
@@ -78,9 +83,10 @@ async function run() {
     assert.match(await downloads.locator('.monitor-small').innerText(), /其他小文件合计.*10 个文件/s)
     assert.match(await downloads.innerText(), /记录时大小 300.0 MB/)
     assert.doesNotMatch(await page.locator('.monitor-page').innerText(), /文件减少|磁盘已用变化|原来的压缩包|已移除/)
-    assert.match(await page.locator('.monitor-page').innerText(), /时间段来自前后检查.*不是精确下载时间/s)
+    assert.ok(await page.getByRole('heading', { name: '占用变化', exact: true }).isVisible())
+    assert.doesNotMatch(await page.locator('.monitor-page').innerText(), /时间段来自前后检查|数量和大小按保存的记录计算|打开页面先看已有记录|原来的压缩包|已移除/)
     assert.deepEqual(await page.locator('.monitor-list .data-head').allTextContents(), ['文件夹与文件增加增加时间段操作', '文件夹与文件增加增加时间段操作'])
-    assert.deepEqual(await page.locator('.monitor-section-heading h2').allTextContents(), ['日期已明确', '日期待确认'])
+    assert.deepEqual(await page.locator('.monitor-section-heading h2').allTextContents(), ['日期待确认'])
     const expectedTimes = await page.evaluate(() => {
       const now = window.monitorFixture.now, format = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
       return { file: `${format(now - 7200000)}\n至 ${format(now - 3600000)}`, folder: `${format(now - 7200000)}\n至 ${format(now - 600000)}`, small: `${format(now - 1800000)}\n至 ${format(now - 600000)}` }
@@ -96,11 +102,11 @@ async function run() {
     assert.equal(await menu.getByRole('button', { name: /删除|回收站/ }).count(), 0)
     await menu.getByRole('button', { name: '位置', exact: true }).click()
     assert.equal(await page.evaluate(() => window.monitorFixture.locations.at(-1)), 'C:\\Downloads')
-    const total = await page.locator('.monitor-totals').innerText()
+    const total = await page.locator('.monitor-hero > strong').innerText()
     const minimum = page.locator('.monitor-minimum input')
     await minimum.fill('800'); await minimum.press('Tab')
     await page.waitForFunction(() => document.querySelectorAll('.monitor-group').length === 1)
-    assert.equal(await page.locator('.monitor-totals').innerText(), total)
+    assert.equal(await page.locator('.monitor-hero > strong').innerText(), total)
     assert.match(await page.locator('.monitor-group').innerText(), /downloaded.iso/)
     await minimum.fill('100'); await minimum.press('Tab')
     await page.waitForFunction(() => document.querySelectorAll('.monitor-group').length === 3)
@@ -113,7 +119,7 @@ async function run() {
     assert.equal(await historical.count(), 0, 'deleted historical files are never rendered as current files')
 
     assert.equal(await page.getByRole('button', { name: '检查整个磁盘', exact: true }).isDisabled(), false)
-    assert.equal(await page.evaluate(() => window.monitorFixture.checks), 0, 'reading old history, filtering and enabled saved preferences never scan')
+    assert.equal(await page.evaluate(() => window.monitorFixture.checks), 0, 'reading old history and filtering never scan')
     assert.equal(await page.evaluate(() => window.monitorFixture.checks), 0, 'choosing a scope only reads existing records')
     await page.getByRole('button', { name: '检查整个磁盘', exact: true }).click()
     await page.getByText('已查看 500 个文件', { exact: true }).waitFor()
@@ -130,14 +136,14 @@ async function run() {
     await minimum.fill('200'); await minimum.press('Tab')
     await page.getByText('测试后台设置未保存', { exact: true }).waitFor()
     assert.equal(await minimum.inputValue(), '100', 'a failed threshold save restores the last saved choice')
-    const preserved = await page.evaluate(() => ({ configs: window.monitorFixture.configs, background: window.monitorFixture.runInBackground }))
+    const preserved = await page.evaluate(() => ({ configs: window.monitorFixture.configs }))
     await page.locator('.workspace-subnav').getByRole('button', { name: '应用', exact: true }).click()
     await page.locator('.workspace-subnav').getByRole('button', { name: '磁盘监管', exact: true }).click()
     await downloads.locator('.monitor-folder').waitFor()
-    assert.deepEqual(await page.evaluate(() => ({ configs: window.monitorFixture.configs, background: window.monitorFixture.runInBackground })), preserved)
+    assert.deepEqual(await page.evaluate(() => ({ configs: window.monitorFixture.configs })), preserved)
     assert.equal(await page.evaluate(() => window.monitorFixture.checks), 1, 'returning to the monitor must not repeat the earlier manual check')
-    assert.match(await page.locator('.monitor-page').textContent(), /打开页面先看已有记录.*检查整个磁盘.*更新/s)
-    assert.match(await page.locator('.monitor-page').textContent(), /净增加.*同一文件后来缩小的部分会扣除/s)
+    assert.ok(await page.getByRole('heading', { name: '占用变化', exact: true }).isVisible())
+    assert.doesNotMatch(await page.locator('.monitor-page').textContent(), /打开页面先看已有记录|同一文件后来缩小的部分会扣除|数量和大小按保存的记录计算/)
 
     await page.evaluate(() => window.monitorFixture.pendingGroup = true)
     await page.locator('.monitor-period').click(); await page.getByRole('option', { name: '近 7 天', exact: true }).click()
@@ -155,7 +161,7 @@ async function run() {
     await page.evaluate(() => { window.monitorFixture.finishDetails(); window.monitorFixture.hold = false })
     assert.equal(await page.locator('.monitor-details').count(), 0)
     assert.ok(!(await page.locator('.monitor-page').innerText()).includes('C:\\Downloads'))
-    assert.deepEqual(await page.evaluate(() => ({ configs: window.monitorFixture.configs, background: window.monitorFixture.runInBackground })), preserved, 'switching disks preserves saved intervals and background choice without scanning')
+    assert.deepEqual(await page.evaluate(() => ({ configs: window.monitorFixture.configs })), preserved, 'switching disks preserves the saved threshold without scanning')
     assert.equal(await page.evaluate(() => window.monitorFixture.checks), 1)
     for (const width of [1180, 960, 620, 390]) {
       await page.setViewportSize({ width, height: 800 })
@@ -175,10 +181,7 @@ async function run() {
       await page.keyboard.press('Escape')
     }
     await page.setViewportSize({ width: 1180, height: 800 })
-    await page.evaluate(() => window.monitorFixture.paused = true)
     await page.locator('.monitor-period').click(); await page.getByRole('option', { name: '近 30 天', exact: true }).click()
-    assert.equal(await page.getByText('自动检查已暂停，可在托盘菜单继续。', { exact: true }).count(), 0, 'retired pause state cannot suggest automatic scanning remains available')
-    await page.evaluate(() => window.monitorFixture.paused = false)
     await page.evaluate(() => window.monitorFixture.onlyRemoved = true)
     await page.locator('.monitor-period').click(); await page.getByRole('option', { name: '今天', exact: true }).click()
     await page.getByRole('heading', { name: '这段时间没有净增加的文件', exact: true }).waitFor()
@@ -193,13 +196,13 @@ async function run() {
     await page.evaluate(() => { window.monitorFixture.recorded = true; window.monitorFixture.baseline = true })
     await page.locator('.monitor-period').click(); await page.getByRole('option', { name: '近 7 天', exact: true }).click()
     await page.getByRole('heading', { name: '首次记录已完成', exact: true }).waitFor()
-    assert.equal(await page.locator('.monitor-totals').count(), 0)
+    assert.equal(await page.locator('.monitor-hero > strong').innerText(), '—')
     await page.evaluate(() => { window.monitorFixture.baseline = false; window.monitorFixture.error = true })
     await page.locator('.monitor-period').click(); await page.getByRole('option', { name: '近 30 天', exact: true }).click()
     await page.getByText('测试记录读取失败', { exact: true }).waitFor()
     assert.equal(await page.locator('.monitor-group').count(), 0, 'failed verification cannot keep cached file names visible')
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ passed: true, checks: ['independent sidebar entry', 'shared disk picker', 'matching heading and font', 'folder grouping', 'large-file details', 'small-file aggregate only', 'increase-only columns and totals', 'file-specific observation window', 'comparison window is not download time', 'deleted historical files never rendered', 'empty states distinguish no growth from threshold', 'root files separate', 'threshold preserves totals', 'period selection', 'explicit scope and manual stop', 'saved enabled preferences never auto-scan', 'retired automatic controls absent', 'saved history stays on the selected disk without automatic scanning', 'saved per-disk intervals and global background choice preserved', 'failed threshold save restores saved value', 'settings survive returning to the page', 'stale details cannot cross drives', 'no delete entry', 'four window widths', 'retired pause state cannot promise automatic scanning', 'no invented first-run changes', 'read error hides cached names', 'separate known and uncertain date sections'], externalCalls: 0, fileMutations: 0, output }))
+    console.log(JSON.stringify({ passed: true, checks: ['independent sidebar entry', 'shared disk picker', 'matching heading and font', 'folder grouping', 'large-file details', 'small-file aggregate only', 'increase-only columns and totals', 'file-specific observation window', 'comparison window is not download time', 'deleted historical files never rendered', 'empty states distinguish no growth from threshold', 'root files separate', 'threshold preserves totals', 'period selection', 'explicit scope and manual stop', 'no background settings remain', 'no automatic controls in the page', 'saved history stays on the selected disk', 'only the increase threshold is saved', 'failed threshold save restores saved value', 'settings survive returning to the page', 'stale details cannot cross drives', 'no delete entry', 'four window widths', 'no invented first-run changes', 'first-run baseline hint', 'read error hides cached names', 'separate known and uncertain date sections'], externalCalls: 0, fileMutations: 0, output }))
   } finally { await browser.close(); await server.close() }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })

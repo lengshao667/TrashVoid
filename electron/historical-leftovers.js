@@ -20,20 +20,73 @@ function historyInstalled(record, registered) {
     (record.location && app.location && (inside(record.location, app.location) || inside(app.location, record.location))))
 }
 
+function indexedWalkingFilesystem(indexed, fallback = fs) {
+  const whenMissing = (error, run) => {
+    if (error && error.code === 'ENOENT') return run()
+    throw error
+  }
+  return {
+    lstat: (target, options) => indexed.lstat(target, options).catch(error => whenMissing(error, () => fallback.lstat(target, options))),
+    stat: (target, options) => indexed.stat(target, options).catch(error => whenMissing(error, () => fallback.stat(target, options))),
+    readdir: (target, options) => indexed.readdir(target, options).catch(error => whenMissing(error, () => fallback.readdir(target, options)))
+  }
+}
+
+// A drive root normalizes to "c:" and then fails the drive-absolute check, so
+// keep the separator that keeps it addressable.
+function rootPath(value) {
+  const trimmed = String(value || '').trim()
+  if (!/^[a-z]:\\/i.test(trimmed)) return ''
+  const absolute = path.resolve(trimmed).replace(/\\+$/, '')
+  return /^[a-z]:$/i.test(absolute) ? absolute + '\\' : normalize(absolute)
+}
+
+// Leftovers live in the per-user and machine-wide data folders. Walking a whole
+// drive spends the budget inside Windows and Program Files and never reaches
+// them, so a drive scope expands to the locations that actually hold them.
+const PROFILE_ROOT_NAMES = ['Roaming', 'Local', 'LocalLow']
+const RECENT_USE_MS = 2 * 24 * 60 * 60 * 1000
+
+// Program Files entries that still contain binaries belong to working installs
+// whose registry entry we could not read, so they are not reported as leftovers.
+const PROGRAM_FILE = /\.(?:exe|dll|node|pyd|sys|msi|mui|scr|cpl)$/i
+async function holdsProgramFiles(directory, filesystem) {
+  try {
+    const entries = await filesystem.readdir(directory, { withFileTypes: true })
+    return entries.some(entry => entry.isFile() && PROGRAM_FILE.test(entry.name))
+  } catch { return true }
+}
+function scopeRoots(scope, environment = process.env) {
+  const expanded = []
+  for (const value of scope) {
+    const root = rootPath(value)
+    if (!root) continue
+    if (!/^[a-z]:\\$/i.test(root)) { expanded.push(root); continue }
+    const profile = String(environment.USERPROFILE || '')
+    if (profile.toLowerCase().startsWith(root.toLowerCase())) {
+      for (const name of PROFILE_ROOT_NAMES) expanded.push(rootPath(path.join(profile, 'AppData', name)))
+    }
+    for (const name of ['ProgramData', 'Program Files', 'Program Files (x86)']) expanded.push(rootPath(path.join(root, name)))
+  }
+  return [...new Set(expanded.filter(Boolean))]
+}
+
 async function findHistoricalLeftovers({ registered, tracked = [], exclusions = [], environment = process.env, filesystem = fs,
-  catalogue = software, now = Date.now, maxMs = 6000, maxDirectories = 1200, maxCandidates = 100, storageProbe = inspectStoragePath, roots: selectedRoots, signal } = {}) {
+  catalogue = software, now = Date.now, maxMs = 8000, maxDirectories = 3000, maxCandidates = 100, storageProbe = inspectStoragePath, roots: selectedRoots, signal } = {}) {
   const check = () => { if (signal?.aborted) throw Object.assign(Error('旧目录检查已停止。'), { code: 'ABORT_ERR' }) }
   check()
   const shared = require('./unified-runtime').unifiedRuntime()
   if (shared && filesystem === fs) {
     const volume = shared.rootFor(selectedRoots?.[0] || environment.APPDATA || environment.LOCALAPPDATA)
     const indexed = await shared.filesystem(volume)
+    // Snapshots only hold the scanned roots, so ancestors and sibling folders
+    // outside them fall back to the real filesystem instead of vanishing.
     try { return await findHistoricalLeftovers({ registered, tracked, environment, catalogue, now, exclusions,
-      maxMs: Infinity, maxDirectories: Infinity, maxCandidates: Infinity, filesystem: indexed, storageProbe, roots: selectedRoots, signal }) }
+      maxMs: 15000, maxDirectories: 3000, maxCandidates: Infinity, filesystem: indexedWalkingFilesystem(indexed), storageProbe, roots: selectedRoots, signal }) }
     finally { indexed.close() }
   }
   if (!Array.isArray(registered)) throw new Error('安装清单未完整读取，本次没有判定卸载残留。')
-  const roots = [...new Set((selectedRoots || [environment.APPDATA, environment.LOCALAPPDATA, environment.PROGRAMDATA]).filter(root => /^[a-z]:\\/i.test(root || '')).map(normalize))]
+  const roots = scopeRoots(selectedRoots || [environment.APPDATA, environment.LOCALAPPDATA, environment.PROGRAMDATA], environment)
   const rules = [...catalogue].sort((a, b) => b[0].length - a[0].length)
   const items = [], seen = new Set(), warnings = [], start = now()
   let checked = 0, partial = false
@@ -65,6 +118,14 @@ async function findHistoricalLeftovers({ registered, tracked = [], exclusions = 
         if (!match) { if ((shared || depth < 1) && !/^(?:packages|windows|temp|common files)$/i.test(entry.name)) stack.push({ target: directory, depth: depth + 1 }); continue }
         const [token, owner] = match
         if (ownerInstalled(owner, registered, catalogue) || seen.has(normalize(directory))) continue
+        // A data folder written to within the last couple of days almost always
+        // belongs to something still in use, even when its install entry is
+        // missing. Listing a running program as a leftover made the list wrong, so
+        // this guard now covers every AppData scope, not only a whole-drive one.
+        if (/\\appdata\\/i.test(directory) && Number(stat.mtimeMs || 0) > now() - RECENT_USE_MS) continue
+        // A program folder that still holds executables is most likely a working
+        // install whose entry we could not read, so it stays out of the list.
+        if (/\\program files(?: \(x86\))?$/i.test(root) && await holdsProgramFiles(directory, filesystem)) continue
         seen.add(normalize(directory))
         const remainingMs = maxMs - (now() - start)
         if (remainingMs <= 0) { partial = true; break }
@@ -88,4 +149,4 @@ async function findHistoricalLeftovers({ registered, tracked = [], exclusions = 
   check()
   return { items, warnings, partial, checked, scannedAt: now(), token: null }
 }
-module.exports = { findHistoricalLeftovers, ownerInstalled, historyInstalled, sameProduct }
+module.exports = { findHistoricalLeftovers, indexedWalkingFilesystem, ownerInstalled, historyInstalled, sameProduct, rootPath, scopeRoots }

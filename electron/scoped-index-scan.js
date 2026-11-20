@@ -40,9 +40,13 @@ async function buildScopedIndex(root, filename, { scopes, io = fs, probe = inspe
   const initial = await io.lstat(root, { bigint: true })
   if (!initial.isDirectory() || initial.isSymbolicLink()) throw Error('扫描范围必须位于实际目录中。')
   const writer = writerFactory(filename), parents = new Map()
+  const canPrepare = options.native !== false && io === fs && probe === inspectStoragePath && scopes.length > 0
+  const prepare = () => require('./native-index-scan').prepareNativeIndex({ signal }).catch(() => null)
+  let preparation = canPrepare ? prepare() : null
   const startedAt = new Date().toISOString()
-  let completedScopes = 0, linksSkipped = 0, finalized = false
+  let completedScopes = 0, linksSkipped = 0, linksDerived = false, wideIdentity = false, finalized = false, scopeRootsUnreadable = false
   const write = async (name, ...args) => {
+    if (name === 'issue' && scopes.some(scope => inside(scope, args[0]))) scopeRootsUnreadable = true
     try { return await writer[name](...args) }
     catch (error) { error.indexWriteFailure = true; throw error }
   }
@@ -64,16 +68,19 @@ async function buildScopedIndex(root, filename, { scopes, io = fs, probe = inspe
   }
   try {
     await parentDirectory(root)
-    for (const target of scopes) {
-      check()
+    for (let scopeIndex = 0; scopeIndex < scopes.length; scopeIndex++) {
+      const target = scopes[scopeIndex]; let currentPreparation = preparation; preparation = null
       try {
+        check()
         const decision = await probe(target)
         if (!decision.allowed) throw Object.assign(Error(decision.message || '该位置暂不能读取。'), { code: decision.code || 'ESTORAGE' })
         const initialScope = await io.lstat(target, { bigint: true })
         if (initialScope.isSymbolicLink()) throw Object.assign(Error('扫描位置包含链接。'), { code: 'ELINK' })
         const parent = key(target) === key(root) ? null : await parentDirectory(path.dirname(target))
         if (initialScope.isDirectory()) {
-          const state = await buildIndex(target, null, { ...options, io, probe, signal, excludedRoots,
+          if (!currentPreparation && canPrepare) currentPreparation = prepare()
+          if (scopeIndex + 1 < scopes.length && canPrepare) preparation = prepare()
+          const state = await buildIndex(target, null, { ...options, io, probe, signal, excludedRoots, preparedNative: currentPreparation ? await currentPreparation : null,
             onProgress: value => progress({ ...value, currentScope: target }),
             writerFactory: () => ({
               directory: (directory, stat, parentId) => write('directory', directory, stat, key(directory) === key(target) ? parent : parentId),
@@ -81,6 +88,8 @@ async function buildScopedIndex(root, filename, { scopes, io = fs, probe = inspe
               finish: () => {}, close: () => {}
             }) })
           linksSkipped += state.linksSkipped
+          linksDerived ||= state.linksDerived === true
+          wideIdentity ||= state.wideIdentity === true
         } else if (initialScope.isFile()) {
           await write('file', target, initialScope, parent)
           if (stamp(await io.lstat(target, { bigint: true })) !== stamp(initialScope)) throw Error('扫描期间文件身份已变化，请重试。')
@@ -89,7 +98,7 @@ async function buildScopedIndex(root, filename, { scopes, io = fs, probe = inspe
         check()
         if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ESTORAGE', 'ELINK', 'ETYPE'].includes(error.code) || error.indexWriteFailure) throw error
         await write('issue', target, error.code)
-      }
+      } finally { await (await currentPreparation)?.dispose() }
       completedScopes++
       progress({ currentScope: target })
       await new Promise(resolve => setImmediate(resolve))
@@ -98,11 +107,11 @@ async function buildScopedIndex(root, filename, { scopes, io = fs, probe = inspe
     if (stamp(await io.lstat(root, { bigint: true })) !== stamp(initial)) throw Error('扫描范围的身份已变化，原结果保持不变。')
     const counts = await writer.counts()
     const state = { kind: 'TV-unified-snapshot-v1', root, rootIdentity: stamp(initial), startedAt, scannedAt: new Date().toISOString(),
-      ...counts, linksSkipped, scopes, excludedRoots, completedScopes, partial: counts.unreadable > 0 || excludedRoots.length > 0, enumerationComplete: true,
-      scopeComplete: counts.unreadable === 0 && excludedRoots.length === 0, scanMethod: 'explicit-scopes', permissionDecision: 'deferred' }
+      ...counts, linksSkipped, linksDerived, scopes, excludedRoots, completedScopes, partial: counts.unreadable > 0 || excludedRoots.length > 0, enumerationComplete: true,
+      scopeComplete: counts.unreadable === 0 && excludedRoots.length === 0, scopeRootsUnreadable, wideIdentity, scanMethod: 'explicit-scopes', permissionDecision: 'deferred' }
     check(); await writer.finish(state); finalized = true
     return state
-  } finally { if (!finalized) writer.close() }
+  } finally { await (await preparation)?.dispose(); if (!finalized) writer.close() }
 }
 
 module.exports = { scanScopes, buildScopedIndex, selectedScanRoot }

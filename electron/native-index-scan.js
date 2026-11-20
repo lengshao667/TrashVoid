@@ -13,34 +13,95 @@ $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $tvNativeSource = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))
-Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll','System.Runtime.Serialization.dll') -TypeDefinition $tvNativeSource
-[TvNativeIndexReader]::Serve()
+$tvAssembly = [Console]::ReadLine()
+$tvType = $null
+if ($tvAssembly) {
+  try { $tvType = [Reflection.Assembly]::Load([Convert]::FromBase64String($tvAssembly)).GetType('TvNativeIndexReader', $true) } catch { $tvType = $null }
+}
+if (!$tvType) {
+  Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll','System.Xml.dll','System.Runtime.Serialization.dll') -TypeDefinition $tvNativeSource
+  $tvType = [TvNativeIndexReader]
+}
+$tvType.GetMethod('Serve').Invoke($null, @())
 `
+async function precompiledAssembly(source) {
+  try {
+    const record = JSON.parse(await fs.readFile(path.join(__dirname, 'native-index-precompiled.json'), 'utf8'))
+    const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+    if (record.kind !== 'TV-native-scanner-assembly-v1' || record.sourceSha256 !== hash(source) || typeof record.assembly !== 'string' || record.assembly.length > 1024 * 1024) return ''
+    const bytes = Buffer.from(record.assembly, 'base64')
+    return bytes.length && bytes.toString('base64') === record.assembly && hash(bytes) === record.assemblySha256 ? record.assembly : ''
+  } catch { return '' }
+}
+const sourcePayload = (source, assembly) => Buffer.from(source, 'utf8').toString('base64') + '\n' + assembly + '\n'
 function nativeStat(message) {
   if (!Array.isArray(message.stat) || message.stat.length !== 7 || !Number.isInteger(message.attributes) || message.attributes < 0 || message.attributes > 0xffffffff || (message.attributes & 0x541400)) throw Error('原生扫描返回的属性无效。')
   const values = message.stat.map((value, index) => {
-    if (typeof value !== 'bigint' && (typeof value !== 'string' || !/^-?\d{1,20}$/.test(value))) throw Error('原生扫描返回的精确信息无效。')
+    if (typeof value !== 'bigint' && (typeof value !== 'string' || !/^-?\d{1,39}$/.test(value))) throw Error('原生扫描返回的精确信息无效。')
     const number = BigInt(value)
     if (index < 4 && number < 0n) throw Error('原生扫描返回了负的大小或身份。')
     return number
   })
   const [dev, ino, size, nlink, birth, mtime, ctime] = values
-  if (dev > 0xffffffffn || ino > 0xffffffffffffffffn || size > 0x7fffffffffffffffn || nlink > 0xffffffffn ||
+  if (dev > 0xffffffffn || ino > 0xffffffffffffffffffffffffffffffffn || size > 0x7fffffffffffffffn || nlink > 0xffffffffn ||
     [birth, mtime, ctime].some(value => value < -0x8000000000000000n || value > 0x7fffffffffffffffn)) throw Error('原生扫描信息超出有效范围。')
   const nanos = value => (value - 116444736000000000n) * 100n
   const directory = Boolean(message.attributes & 0x10)
   return { dev, ino, size, nlink, birthtimeNs: nanos(birth), mtimeNs: nanos(mtime), ctimeNs: nanos(ctime),
     isDirectory: () => directory, isFile: () => !directory, isSymbolicLink: () => false }
 }
-function supportedHost() { return process.platform === 'win32' && process.arch === 'x64' && Number(os.release().split('.')[2]) >= 26100 }
-
-async function scanNativeIndex(root, filename, { initial, signal, onProgress = () => {}, excludedRoots = [], writerFactory = indexWriter, io = fs, concurrency = 8, profiling = false } = {}) {
-  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) throw Error('扫描并发设置无效。')
-  if (!supportedHost() || storageContext(root) || excludedRoots.some(value => inside(root, value))) return null
-  if (signal?.aborted) throw Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })
+function supportedHost() { return process.platform === 'win32' && process.arch === 'x64' && Number(os.release().split('.')[2]) >= 10240 }
+const preparations = new WeakSet()
+async function prepareNativeIndex({ signal } = {}) {
+  if (!supportedHost() || signal?.aborted) return null
   const source = await fs.readFile(path.join(__dirname, 'native-index-reader.cs'), 'utf8')
+  const assembly = await precompiledAssembly(source)
+  if (signal?.aborted) return null
   const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
   const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(BOOTSTRAP, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe','pipe','pipe'] })
+  let dead = false, claimed = false, disposed = false, cancelTimer
+  const closed = new Promise(resolve => child.once('close', resolve))
+  child.on('error', () => { dead = true }); child.stdin.on('error', () => { dead = true }); child.on('exit', () => { dead = true }); child.on('close', () => { dead = true; clearInterval(cancelTimer) })
+  const prepared = {
+    take() { if (dead || claimed) return null; claimed = true; clearInterval(cancelTimer); return { child, source } },
+    dispose() {
+      if (!disposed) { disposed = true; dead = true; clearInterval(cancelTimer); try { child.stdin.end() } catch {}; try { child.kill() } catch {} }
+      return closed
+    }
+  }
+  preparations.add(prepared)
+  try { child.stdin.write(sourcePayload(source, assembly)) }
+  catch (error) { await prepared.dispose(); throw error }
+  if (signal) {
+    cancelTimer = setInterval(() => { if (signal.aborted) prepared.dispose().catch(() => {}) }, 50)
+    cancelTimer.unref()
+    if (signal.aborted) prepared.dispose().catch(() => {})
+  }
+  return prepared
+}
+
+async function scanNativeIndex(root, filename, options = {}) {
+  if (!options.mft) return runNativeScan(root, filename, options)
+  try { return await runNativeScan(root, filename, options) }
+  catch (error) {
+    // The fast path is an optimisation: when the helper refuses or dies before any
+    // record was written, the verified directory walk still has to produce the index.
+    if (!error?.nativeFastUnavailable || options.signal?.aborted) throw error
+    return runNativeScan(root, filename, { ...options, mft: false })
+  }
+}
+
+async function runNativeScan(root, filename, { initial, signal, onProgress = () => {}, excludedRoots = [], writerFactory = indexWriter, io = fs, concurrency = 8, profiling = false, preparedNative, mft = false } = {}) {
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) throw Error('扫描并发设置无效。')
+  if (preparedNative && !preparations.has(preparedNative)) throw Error('原生扫描准备状态无效。')
+  if (!supportedHost() || storageContext(root) || excludedRoots.some(value => inside(root, value))) return null
+  if (signal?.aborted) throw Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })
+  const ready = preparedNative?.take()
+  if (preparedNative && !ready) await preparedNative.dispose()
+  const source = ready?.source ?? await fs.readFile(path.join(__dirname, 'native-index-reader.cs'), 'utf8')
+  const assembly = ready ? '' : await precompiledAssembly(source)
+  const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
+  const child = ready?.child ?? spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(BOOTSTRAP, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe','pipe','pipe'] })
   const began = Date.now(), startedAt = new Date().toISOString(), folders = new Map()
   const cpuStart = profiling ? process.cpuUsage() : null
   let peakRss = profiling ? process.memoryUsage().rss : null
@@ -62,7 +123,7 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
   const fold = value => process.platform === 'win32' ? value.toLowerCase() : value
   let writer, writerClosed = false, settled = false, terminalError, doneMessage, stderr = '', sequence = Promise.resolve(), lastProgress = 0
   const decoder = createFrameDecoder()
-  let files = 0, directories = 0, linksSkipped = 0, unreadable = 0, permissions = 0, pendingDirectories = 0, readyAt = 0
+  let files = 0, directories = 0, linksSkipped = 0, unreadable = 0, permissions = 0, pendingDirectories = 0, readyAt = 0, wideIdentity = false
   const check = () => { if (terminalError) throw terminalError; if (signal?.aborted) throw Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' }) }
   const rootKey = key(root), rootPrefix = rootKey.replace(/[\\/]$/, '') + path.sep
   // Folding the exclusions once removes a resolve plus a lowercase from every record.
@@ -99,13 +160,19 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
     const lookup = id => staged.get(id) || folders.get(id)
     for (const row of items) {
       const parent = lookup(row.parent)
-      let target
-      if (row.parent === 0 && row.id === 1 && row.name === root) target = root
+      let target, location
+      if (row.parent === 0 && row.id === 1 && row.name === root) { target = root; location = targetPath(root) }
       else {
-        if (!parent || !row.name || row.name === '.' || row.name === '..' || /[\\/\0:]/.test(row.name)) throw Error('原生扫描返回了范围外的位置或无效的父目录。')
+        if (!parent || typeof row.name !== 'string' || !row.name || row.name === '.' || row.name === '..' || row.name.includes(path.sep) || row.name.includes('/') || row.name.includes(':') || row.name.includes('\0')) throw Error('原生扫描返回了范围外的位置或无效的父目录。')
         target = parent.prefix + row.name
+        // The validated parent is absolute and the child is a single name, so
+        // joining cannot introduce path traversal or require path resolution.
+        const normalized = fold(target)
+        if (normalized !== rootKey && !normalized.startsWith(rootPrefix)) throw Error('原生扫描返回了范围外的位置。')
+        location = { resolved: target, normalized }
       }
-      const location = targetPath(target), stat = nativeStat(row)
+      const stat = nativeStat(row)
+      if (stat.ino > 0xffffffffffffffffn) wideIdentity = true
       if (excluded(location.normalized)) continue
       const { previous } = validateEntry(row, stat, location, lookup)
       if (stat.isDirectory()) staged.set(row.id, { path: target, prefix: target.replace(/[\\/]$/, '') + path.sep, entered: row.fresh || previous?.entered || false })
@@ -121,8 +188,13 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
     if (stat.isSymbolicLink()) { linksSkipped++; return { ok: false } }
     if (message.fresh && !stat.isDirectory()) { linksSkipped++; return { ok: false } }
     if (stat.isDirectory()) {
-      const id = await writer.directory(target, stat, rootEntry ? null : parent.id)
+      // The parent's listing already stored this folder. Rewriting identical metadata
+      // would cost a statement plus an UPDATE for every folder on the volume.
+      const signature = `${stamp(stat)}|${stat.mtimeNs}|${stat.ctimeNs}`
+      const stored = previous?.written === signature ? previous : null
+      const id = stored ? stored.id : await writer.directory(target, stat, rootEntry ? null : parent.id)
       const value = previous || { id, path: target, prefix: target.replace(/[\\/]$/, '') + path.sep, entered: false }
+      value.id = id; value.written = signature
       if (message.fresh) { if (value.entered) throw Error('原生扫描重复进入同一个目录。'); value.entered = true; directories++ }
       folders.set(message.id, value)
       return { ok: true, directory: true }
@@ -138,6 +210,7 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
       settled = true; clearTimeout(startupTimer); clearInterval(cancelTimer)
       clearInterval(memoryTimer)
       try { child.stdin.end() } catch {}; try { child.kill() } catch {}
+      if (error && mft && !writer) error.nativeFastUnavailable = true
       if (writer && !writerClosed) { try { writer.close() } catch {} }
       folders.clear()
       error ? reject(error) : resolve(value)
@@ -156,12 +229,20 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
       if (value.type === 'ready') {
         if (writer) throw Error('原生扫描重复初始化记录。')
         clearTimeout(startupTimer)
+        if (typeof value.narrowFallbackSafe !== 'boolean') throw Error('无法确认文件系统的身份核对方式。')
+        wideIdentity = !value.narrowFallbackSafe
         const stat = nativeStat(value)
-        if (!stat.isDirectory() || stamp(stat) !== stamp(initial)) { finish(null, null); return }
+        // The MFT path reports the root record's identity instead of the volume's lstat
+        // identity, so re-stat the root here to prove it did not change underneath us.
+        if (!stat.isDirectory() || (mft ? stamp(await io.lstat(root, { bigint: true })) !== stamp(initial) : stamp(stat) !== stamp(initial))) {
+          if (value.narrowFallbackSafe === false) throw Error('无法完整核对该文件系统的文件身份，原记录保持不变。')
+          finish(null, null); return
+        }
         writer = wrapWriter(writerFactory(filename))
         readyAt = Date.now()
         const id = await writer.directory(root, initial)
-        folders.set(1, { id, path: root, prefix: root.replace(/[\\/]$/, '') + path.sep, entered: false })
+        folders.set(1, { id, path: root, prefix: root.replace(/[\\/]$/, '') + path.sep, entered: false,
+          written: `${stamp(initial)}|${initial.mtimeNs}|${initial.ctimeNs}` })
         reply({ ok: true }); return
       }
       if (!writer) throw Error('原生扫描尚未核对根目录。')
@@ -193,7 +274,8 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
           if (row.type === 'entry') await entry(row, nativeStat(row), location)
           else if (row.type === 'skipped') linksSkipped++
           else if (row.type === 'issue') {
-            const code = row.error === -1 ? 'ESTORAGE' : stateDecision({ state: 'unreadable', errorCode: row.error }).code
+            if (row.error === -2) wideIdentity = true
+            const code = row.error === -1 ? 'ESTORAGE' : row.error === -2 ? 'EIDENTITY' : stateDecision({ state: 'unreadable', errorCode: row.error }).code
             await issue(location.resolved, code, row.child === true)
           } else throw Error('原生扫描返回了未知记录。')
         }
@@ -226,7 +308,7 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
           files, directories, linksSkipped, unreadable, permissions, partial: unreadable > 0, enumerationComplete: true,
           // A directory listing carries no link count, so hardlink counts are derived
           // from how many enumerated names share one identity when the record is closed.
-          linksDerived: true,
+          linksDerived: true, wideIdentity,
           scanMethod: 'windows-native-metadata-stream', elapsedMs: Date.now() - began }
         check(); await writer.finish(state); writerClosed = true; check()
         state.timings = { initializationMs: readyAt - began, traversalMs: traversedAt - readyAt, finalizationMs: Date.now() - traversedAt }
@@ -270,7 +352,7 @@ async function scanNativeIndex(root, filename, { initial, signal, onProgress = (
     })
     startupTimer = setTimeout(() => requestStop(Error('原生扫描初始化超时。')), 15000)
     cancelTimer = setInterval(() => { if (signal?.aborted) requestStop(Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })) }, 50)
-    child.stdin.write(Buffer.from(source, 'utf8').toString('base64') + '\n' + JSON.stringify({ root, concurrency: Math.min(8, concurrency), profiling }) + '\n')
+    child.stdin.write((ready ? '' : sourcePayload(source, assembly)) + JSON.stringify({ root, concurrency: Math.min(8, concurrency), profiling, mode: mft ? 'mft' : 'walk' }) + '\n')
   })
 }
-module.exports = { scanNativeIndex, nativeStat, supportedHost }
+module.exports = { scanNativeIndex, nativeStat, supportedHost, prepareNativeIndex }

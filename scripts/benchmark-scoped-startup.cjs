@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const os = require('node:os')
@@ -44,6 +45,7 @@ async function run() {
         await page.evaluate(() => localStorage.setItem('trashvoid-onboarding-v1', 'done'))
         // Close only the guide, never a scanning dialog or busy overlay.
         if (await page.locator('.first-guide').count()) await page.keyboard.press('Escape')
+        await revealWorkspaceTools(page)
         await page.locator('.workspace-nav-links').getByRole('button', { name: '设置', exact: true }).click()
         await page.locator('.workspace-panel').waitFor()
         const interactiveMs = performance.now() - started

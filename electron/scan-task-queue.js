@@ -16,7 +16,10 @@ function createScanTaskQueue({ onState = () => {} } = {}) {
     try {
       if (job.controller.signal.aborted) throw stopped()
       const result = await job.work(job.controller.signal)
-      if (job.controller.signal.aborted) throw stopped()
+      if (job.controller.signal.aborted) {
+        if (typeof result?.dispose === 'function') await result.dispose()
+        throw stopped()
+      }
       emit(job, 'finished'); job.resolve(result)
     } catch (error) {
       if (job.controller.signal.aborted && !error.code) error.code = 'ABORT_ERR'

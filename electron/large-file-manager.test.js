@@ -9,8 +9,8 @@ function fixture({ failCacheClear = false } = {}) {
     { ...movie, id: 'application', path: 'D:\\Apps\\Example\\video.mp4' },
     { ...movie, id: 'database', path: 'D:\\Downloads\\backup.bak', explanationKind: 'database' }], scannedFiles: 100, partial: false })
   const manager = createLargeFileManager({ findLargeFiles, listRegisteredApps: async () => apps, listExclusions: async () => exclusions,
-    validateDeletion: async item => { if (rejectValidation) throw Error('文件已变化'); assert.equal(item.kind, 'file'); assert.equal(item.mtimeMs, movie.mtimeMs); return item.path },
-    trashItem: async path => { deleted.push(path) }, onChanged: async () => { changed++; if (failCacheClear) throw Error('cache unavailable') }, now: () => clock })
+    validateDeletion: async (item, _exclusions, _apps, options) => { if (rejectValidation) throw Error('文件已变化'); assert.equal(item.kind, 'file'); assert.equal(item.mtimeMs, movie.mtimeMs); assert.equal(options.details, true); return { target: item.path, fileIdentity: { dev: '1', ino: '2', ctimeMs: 3 } } },
+    trashItem: async (path, identity) => { assert.deepEqual(identity, { dev: '1', ino: '2', ctimeMs: 3 }); deleted.push(path) }, onChanged: async () => { changed++; if (failCacheClear) throw Error('cache unavailable') }, now: () => clock })
   return { manager, deleted, getChanged: () => changed, setApps: value => { apps = value }, setExclusions: value => { exclusions = value }, expire: () => { clock += 11 * 60 * 1000 }, changeFile: () => { rejectValidation = true } }
 }
 
@@ -22,6 +22,13 @@ test('only ordinary large files outside installed and protected locations can be
     { ...movie, mtimeMs: undefined }]) assert.equal(canOfferLargeDeletion(item, [], []), false)
   assert.equal(canOfferLargeDeletion({ ...movie, path: 'D:\\Apps\\Example\\video.mp4' }, [{ location: 'D:\\Apps\\Example' }], []), false)
   assert.equal(canOfferLargeDeletion(movie, [], [{ path: 'D:\\Downloads' }]), false)
+})
+
+test('A large-file deletion cannot proceed without a validated identity', async () => {
+  const manager = createLargeFileManager({ findLargeFiles: async () => ({ items: [movie] }), listRegisteredApps: async () => [], listExclusions: async () => [],
+    validateDeletion: async () => ({ target: movie.path }), trashItem: async () => assert.fail('missing identity must not be recycled') })
+  const result = await manager.find('D:', 7)
+  await assert.rejects(manager.trash(result.token, movie.id, 7), /无法确认文件身份/)
 })
 
 test('file result needs matching owner, token, fresh metadata and confirmation before recycle operation', async () => {
@@ -60,6 +67,20 @@ test('registration appearing after the scan blocks a formerly eligible file', as
   f.setApps([{ location: 'D:\\Downloads' }])
   await assert.rejects(f.manager.trash(scan.token, movie.id, 7), /归属已变化/)
   assert.deepEqual(f.deleted, [])
+})
+
+test('Paged results refresh a large ignore list before every deletion decision', async () => {
+  let exclusions = Array.from({ length: 1000 }, (_, i) => ({ path: `D:\\Synthetic\\ignored-${i}` }))
+  const manager = createLargeFileManager({
+    findLargeFiles: async () => ({ items: [movie], total: 1, loadPage: async () => ({ total: 1, items: [movie] }) }),
+    listRegisteredApps: async () => [], listExclusions: async () => exclusions
+  })
+  const scan = await manager.find('D:', 7)
+  assert.equal(scan.items[0].canDelete, true)
+  exclusions = [...exclusions, { path: 'D:\\Downloads' }]
+  assert.equal((await manager.page(scan.token, 0, 7)).items[0].canDelete, false)
+  exclusions = exclusions.slice(0, -1)
+  assert.equal((await manager.page(scan.token, 0, 7)).items[0].canDelete, true)
 })
 
 test('a successful recycle operation is reported even if clearing an old scan cache fails', async () => {

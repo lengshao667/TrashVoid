@@ -1,12 +1,13 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { explainFile } = require('./file-explainer')
-const { createAdviceCollector } = require('./space-advisor')
+const { createCandidateCollector } = require('./capacity-candidates')
 const { statTimeMs, fileIdentity, sameIdentity } = require('./file-operation-guard')
 const { inspectStoragePath } = require('./file-storage-state')
 const { storageContext } = require('./cloud-storage')
+const compareNames = new Intl.Collator().compare
 
-async function scanCapacity(root, { signal, onProgress = () => {}, concurrency = 8, describeRows = true, adviceContext, keptKeys, storageProbe = inspectStoragePath, directoryProbe = null, maxDepth = Infinity, filesystem = fs } = {}) {
+async function scanCapacity(root, { signal, onProgress = () => {}, concurrency = 8, describeRows = true, storageProbe = inspectStoragePath, directoryProbe = null, maxDepth = Infinity, filesystem = fs } = {}) {
   if (!path.isAbsolute(root)) throw new Error('请选择有效磁盘')
   root = path.resolve(root)
   const rootStorage = await storageProbe(root)
@@ -18,7 +19,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
   const roots = new Map()
   const hardlinks = new Set()
   const issues = []
-  const adviceCollector = createAdviceCollector({ actionContext: adviceContext, keptKeys })
+  const candidateCollector = createCandidateCollector()
   const queue = [{ target: root, depth: 0 }]
   const active = new Set()
   let bytes = 0, files = 0, directories = 0, unreadable = 0, linksSkipped = 0, duplicateLinks = 0, multiLinkFiles = 0, unexpanded = 0
@@ -118,7 +119,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
           }
           if (identity) hardlinks.add(identity)
           bytes += size
-          adviceCollector.record(target, { size, mtimeMs: statTimeMs(stat), ctimeMs: statTimeMs(stat, 'ctime'), dev: stat.dev, ino: stat.ino })
+          candidateCollector.record(target, { size, mtimeMs: statTimeMs(stat), ctimeMs: statTimeMs(stat, 'ctime'), dev: stat.dev, ino: stat.ino })
           for (const row of rows) row.bytes += size
         } catch (error) { issue(target, error.code || 'unreadable') }
         progress()
@@ -163,7 +164,7 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
       rows.push(row)
     }
     map.clear()
-    return rows.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
+    return rows.sort((a, b) => b.bytes - a.bytes || compareNames(a.name, b.name))
   }
   progress(true, '正在整理目录结果')
   const rootsResult = await serialize(roots, 0, signal?.aborted ? 0 : Infinity)
@@ -176,9 +177,8 @@ async function scanCapacity(root, { signal, onProgress = () => {}, concurrency =
     timings: { traversalMs, finalizationMs: Date.now() - start - traversalMs },
     // Reported so a depth-limited scan can tell the user its totals only cover part of the tree.
     unexpandedDirectories: unexpanded, maxDepth: Number.isFinite(maxDepth) ? maxDepth : null,
-    adviceCandidates: adviceCollector.values(),
-    largeCandidates: adviceCollector.largestFiles(),
-    candidateStats: adviceCollector.stats(),
+    largeCandidates: candidateCollector.largestFiles(),
+    candidateStats: candidateCollector.stats(),
     rootMtimeMs: rootStat.mtimeMs
   }
 }
@@ -250,8 +250,6 @@ async function scanCapacityIncremental(root, previous, { signal, onProgress = ()
 
   const roots = [...changes.unchanged]
   const issues = (previous.issues || []).filter(issue => changes.unchanged.some(row => sameOrInside(issue.path, row.path)))
-  const reusedCandidates = (previous.adviceCandidates || []).filter(item => changes.unchanged.some(row => sameOrInside(item.path, row.path)))
-  const newCandidates = []
   let completedBytes = sumRows(changes.unchanged, 'bytes')
   let completedFiles = sumRows(changes.unchanged, 'files')
   let multiLinkFiles = 0
@@ -283,13 +281,10 @@ async function scanCapacityIncremental(root, previous, { signal, onProgress = ()
       completedBytes += result.bytes
       completedFiles += result.files
       issues.push(...result.issues)
-      newCandidates.push(...result.adviceCandidates)
       multiLinkFiles += result.multiLinkFiles || 0
       continue
     }
     if (entry.kind === 'file') {
-      const collector = createAdviceCollector()
-      collector.record(entry.path, entry.stat)
       roots.push({
         name: entry.name,
         path: entry.path,
@@ -306,13 +301,11 @@ async function scanCapacityIncremental(root, previous, { signal, onProgress = ()
       })
       completedBytes += entry.stat.size
       completedFiles++
-      newCandidates.push(...collector.values())
       if (entry.stat.nlink > 1) multiLinkFiles++
     }
   }
 
-  roots.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
-  const uniqueCandidates = new Map([...reusedCandidates, ...newCandidates].map(item => [normalized(item.path), item]))
+  roots.sort((a, b) => b.bytes - a.bytes || compareNames(a.name, b.name))
   const rootStat = await fs.lstat(root)
   return {
     root,
@@ -330,7 +323,6 @@ async function scanCapacityIncremental(root, previous, { signal, onProgress = ()
     scannedAt: new Date().toISOString(),
     elapsedMs: Date.now() - start,
     measurement: 'logical-file-bytes-hardlinks-deduplicated',
-    adviceCandidates: [...uniqueCandidates.values()].sort((a, b) => b.bytes - a.bytes).slice(0, 280),
     rootMtimeMs: rootStat.mtimeMs,
     incremental: {
       reusedRootCount: changes.unchanged.length,

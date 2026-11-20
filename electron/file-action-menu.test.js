@@ -17,24 +17,34 @@ test('File action popovers keep asynchronous children mounted and retain the exi
 })
 
 test('Every active file operation surface reuses the same menu component', async () => {
-  for (const file of ['components/ApplicationManager.vue', 'components/FileInspector.vue', 'components/ApplicationUninstallDialog.vue', 'components/UninstallResiduePanel.vue', 'components/ResidueRecoveryDialog.vue', 'views/SearchView.vue', 'views/SpaceView.vue', 'views/AdvancedView.vue', 'views/CleanupView.vue', 'views/ResultView.vue', 'views/LeftoversView.vue']) {
+  for (const file of ['components/ApplicationManager.vue', 'components/FileInspector.vue', 'components/ApplicationUninstallDialog.vue', 'components/UninstallResiduePanel.vue', 'components/ResidueRecoveryDialog.vue', 'views/SearchView.vue', 'views/SpaceView.vue', 'views/LeftoversView.vue']) {
     const source = await read('src/' + file)
     assert.match(source, /import FileActionMenu from /, file)
     assert.match(source, /<FileActionMenu\b[\s\S]*?<\/FileActionMenu>/, file)
   }
+  // Large-file rows share the menu and only enable the recycle action for verified candidates.
+  // Duplicate copy rows remain read-only. The separate group action handles extra copies.
+  const advanced = await read('src/views/AdvancedView.vue')
+  const largeMenu = advanced.match(/<FileActionMenu :context="f\.(?:name|path)">[\s\S]*?<\/FileActionMenu>/)?.[0] || ''
+  assert.match(largeMenu, /showItemLocation\(f\.path\).*LocalExplainButton/)
+  assert.match(largeMenu, /v-if="f\.canDelete"[^>]*:disabled="!largeToken \|\| !!deletingLarge"[^>]*@click="removeLargeFile\(f\)"/)
+  assert.match(advanced, /await confirmFileTrash\(item\)[\s\S]*?largeToken\.value !== token[\s\S]*?await window\.trashVoidAPI\.trashLargeFile\(token, item\.id\)/)
+  assert.match(advanced, /<FileActionMenu :context="copy\.path"><el-button size="small" @click="showItemLocation\(copy\.path\)">位置<\/el-button><LocalExplainButton :path="copy\.path" label="识别" \/><\/FileActionMenu>/, 'copy rows keep the option menu with location and recognition only')
   const { onboardingSteps } = await import('../src/data/onboarding.mjs')
-  assert.match(onboardingSteps().find(step => step.target === 'actions').text, /文件操作.*选项/)
+  assert.equal(onboardingSteps().some(step => step.target === 'actions'), false, 'the shared option menu is no longer explained as a separate tour page')
 })
 
-test('Duplicate summary and expanded copy menus share the keep-one delete action', async () => {
+test('Duplicate rows keep the option menu and one explicit group deletion', async () => {
   const source = await read('src/views/AdvancedView.vue')
   const copies = source.slice(source.indexOf('<el-radio-group v-if="expandedDuplicateIds'), source.indexOf('</el-radio-group>'))
-  assert.match(copies, /<FileActionMenu[\s\S]*?@click="removeDuplicateGroup\(d\)"[^>]*>删除其余副本/)
-  assert.match(copies, /duplicateDeleteReason\(d\)/)
-  assert.equal((source.match(/@click="removeDuplicateGroup\(d\)"/g) || []).length, 2)
+  assert.match(copies, /@click="showItemLocation\(copy\.path\)">位置/)
+  assert.match(copies, /<LocalExplainButton :path="copy\.path" label="识别" \/>/)
+  assert.doesNotMatch(copies, /removeDuplicateGroup|删除其余副本/, 'a single copy row cannot delete the whole group')
+  assert.equal((source.match(/@click="removeDuplicateGroup\(d\)"/g) || []).length, 1, 'only the group row deletes extra copies')
   assert.match(source, /duplicateKeepPaths\.value\[group\.id\] !== keepPath/)
   assert.match(source, /\(group\.count \|\| group\.files\.length\) - 1/)
   assert.doesNotMatch(source, /清理其余副本/)
   const { onboardingSteps } = await import('../src/data/onboarding.mjs')
-  assert.match(onboardingSteps().find(step => step.target === 'duplicates').text, /保留一份.*其余.*副本.*移入回收站/)
+  assert.equal(onboardingSteps().some(step => step.target === 'duplicates'), false, 'duplicate files live inside the space page now')
+  assert.match(onboardingSteps().find(step => step.target === 'space').text, /重复文件.*大文件/)
 })

@@ -16,10 +16,10 @@ import {createApp,h,ref} from 'vue';import ElementPlus from 'element-plus';impor
 import Progress from '/src/components/ScanProgress.vue';import Dashboard from '/src/views/DashboardView.vue';import Advanced from '/src/views/AdvancedView.vue';import Monitor from '/src/views/DiskMonitorView.vue';import Leftovers from '/src/views/LeftoversView.vue';import Space from '/src/views/SpaceView.vue';import Search from '/src/views/SearchView.vue';import Inspector from '/src/components/FileInspector.vue';import Local from '/src/components/LocalExplainButton.vue';import Uninstall from '/src/components/ApplicationUninstallDialog.vue';
 const mode=new URLSearchParams(location.search).get('mode'),percentage=ref(null),state=window.scanFixture={pending:{},callbacks:{},mutations:0};
 const hold=(key,result)=>new Promise((resolve,reject)=>state.pending[key]={finish:value=>resolve(value??result),fail:()=>reject(Error('测试扫描失败，原文件不变。'))});
-window.finishScan=(key,value)=>state.pending[key].finish(value);window.failScan=key=>state.pending[key].fail();window.setPercentage=value=>percentage.value=value;
+window.finishScan=(key,value)=>state.pending[key].finish(value);window.failScan=key=>state.pending[key].fail();window.setPercentage=value=>percentage.value=value;state.emitted=[];
 const drive={letter:'C:',usedGb:1,totalGb:2,usedBytes:1000,freeBytes:1000},folder={id:'folder',name:'测试文件夹',path:'C:/FixtureOnly/Folder',kind:'folder',bytes:1000,folderBytes:1000,canDelete:false,what:'测试目录。',hasChildren:true,files:2};
 const capacity={drive,capacityToken:'capacity',roots:[folder],bytes:1000,files:2,issues:[],scannedAt:new Date().toISOString(),unreadable:0,linksSkipped:0};
-window.trashVoidAPI={aiSettings:async()=>({enabled:false}),onAiSettingsChanged:()=>()=>{},
+window.trashVoidAPI={aiSettings:async()=>({enabled:false}),onAiSettingsChanged:()=>()=>{},onFilesChanged:cb=>{state.callbacks.files=cb;return()=>{}},
 scanDrive:(_drive,id)=>{state.scanId=id;return hold('daily',{drive,cleanupGroups:[],scanToken:'daily'})},onScanProgress:cb=>{state.callbacks.daily=cb;return()=>{}},cancelScan:async()=>state.pending.daily.finish(),
 findLargeFiles:()=>hold('large',{items:[],scannedFiles:4,token:'large'}),findDuplicates:()=>hold('duplicates',{groups:[],scannedFiles:4,token:'duplicates'}),cancelAdvancedScan:async()=>true,
 getRecycleBinInfo:()=>hold('recycle',{count:0,bytes:0,eligibleCount:0,eligibleBytes:0}),getReportData:()=>hold('report',{drive:'C:',generatedAt:new Date().toISOString(),largeFiles:[],duplicates:[]}),
@@ -32,7 +32,7 @@ inspectFile:()=>hold('inspect',folder),onFolderSizeProgress:cb=>{state.callbacks
 prepareApplicationUninstall:async()=>({available:true,name:'测试应用',token:'uninstall',description:'测试卸载入口。'}),executeApplicationUninstall:async()=>({id:'job',state:'removed',message:'测试完成',canInspectRemainder:true}),applicationUninstallRemainder:()=>hold('remainder',{items:[],warnings:[],token:'remainder'}),
 trashInspectedFile:async()=>{state.mutations++;throw Error('No real deletion is permitted')}};
 let View,props={};if(mode==='contract')View=Progress;else if(mode==='daily'){View=Dashboard;props={drives:[drive],drive:'C:'}}else if(['large','duplicates','apps','recycle','reports'].includes(mode)){View=Advanced;props={initialFeature:mode,drive:'C:'}}else if(mode==='monitor')View=Monitor;else if(mode==='leftovers')View=Leftovers;else if(mode==='space'||mode==='directory'){View=Space;props={drive:'C:',capacitySnapshot:mode==='directory'?capacity:null}}else if(mode==='search')View=Search;else if(mode==='inspector')View=Inspector;else if(mode==='local'){View=Local;props={path:folder.path}}else if(mode==='uninstall')View=Uninstall;
-createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,label:'正在扫描文件',detail:'已检查 20 个文件'}:props)}).use(ElementPlus).mount('#fixture');window.scanFixtureMounted=true;
+createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,label:'正在扫描文件',detail:'已检查 20 个文件'}:{...props,onScanDone:value=>state.emitted.push(['daily',value]),onCapacityDone:value=>state.emitted.push(['capacity',value])})}).use(ElementPlus).mount('#fixture');window.scanFixtureMounted=true;
 </script></body></html>`
         res.setHeader('Content-Type', 'text/html; charset=utf-8')
         res.end(await server.transformIndexHtml('/__scan-progress', html))
@@ -122,6 +122,10 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
       await page.getByRole('button', { name: '检查整个磁盘', exact: true }).click(); await pending(page, 'monitor'); await unknown(page)
       await waitingGame(page)
       assert.match(await page.locator('.scan-progress').innerText(), /293 个文件/)
+      await page.evaluate(() => window.scanFixture.callbacks.monitor({ drive: 'C:', phase: 'checking', scanPhase: '正在比较上次记录', files: 50, workDone: 50, workTotal: 200 }))
+      await page.waitForFunction(() => document.querySelector('.scan-progress-track').getAttribute('aria-valuenow') === '25')
+      await page.evaluate(() => window.scanFixture.callbacks.monitor({ drive: 'C:', phase: 'checking', scanPhase: '正在保存记录', files: 200 }))
+      await unknown(page)
       assert.equal(await page.getByRole('heading', { name: '尚无磁盘记录', exact: true }).count(), 0)
       await page.getByRole('button', { name: '停止检查', exact: true }).click()
       await clean(page, errors, 'monitor live counts and stop without contradictory empty state')
@@ -136,8 +140,7 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
       const { page, errors } = await fixture(mode), key = mode === 'space' ? 'capacity' : 'directory'
       if (mode === 'space') await page.getByRole('button', { name: '开始统计', exact: true }).click()
       else {
-        await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
-        await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')
+        await page.locator('.directory-list .space-item-open').first().click()
       }
       await pending(page, key); await unknown(page)
       await waitingGame(page)
@@ -152,7 +155,14 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
       await pending(page, 'search'); await unknown(page)
       await waitingGame(page)
       await page.evaluate(() => window.scanFixture.callbacks.search({ phase: '正在搜索', checked: 51, found: 0 }))
-      assert.match(await page.locator('.search-status').innerText(), /51 个文件/)
+      // The live count is printed once, inside the progress line; the status span
+      // only carries the finished/hint state so the sentence never repeats.
+      assert.equal(await page.locator('.search-status').count(), 0)
+      assert.match(await page.locator('.scan-progress').innerText(), /51 个文件/)
+      await page.evaluate(() => window.scanFixture.callbacks.search({ phase: '正在搜索文件', checked: 50, found: 0, workDone: 50, workTotal: 200 }))
+      await page.waitForFunction(() => document.querySelector('.scan-progress-track').getAttribute('aria-valuenow') === '25')
+      await page.evaluate(() => window.scanFixture.callbacks.search({ phase: '正在核对应用', checked: 200, found: 0 }))
+      await unknown(page)
       await page.getByRole('button', { name: '停止', exact: true }).click()
       await clean(page, errors, 'search live counts and cancellation')
     }
@@ -160,8 +170,9 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
       const { page, errors } = await fixture('inspector')
       await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill('C:/FixtureOnly/Folder')
       await page.getByRole('button', { name: '看用途', exact: true }).click(); await pending(page, 'inspect'); await unknown(page)
-      await finish(page, 'inspect'); await page.waitForFunction(() => !document.querySelector('.scan-progress'))
-      await page.getByRole('button', { name: '完整统计文件夹大小', exact: true }).click(); await pending(page, 'folderSize'); await unknown(page)
+      await finish(page, 'inspect'); await pending(page, 'folderSize')
+      assert.equal(await page.getByRole('button', { name: /完整统计文件夹大小|重新统计文件夹大小/ }).count(), 0, 'folder size starts automatically and the manual buttons are gone')
+      await unknown(page)
       await page.evaluate(() => window.scanFixture.callbacks.folder({ id: 'folder', examined: 55, files: 52, folders: 3, bytes: 1000 }))
       assert.match(await page.locator('.scan-progress').innerText(), /55 项.*52 个文件/)
       await page.getByRole('button', { name: '取消统计', exact: true }).click()
@@ -179,17 +190,44 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
       await finish(page, 'remainder'); await clean(page, errors, 'post-uninstall file inspection')
     }
     {
-      const { page, errors } = await fixture('daily'); await page.locator('.primary-clean').click(); await pending(page, 'daily')
+      const { page, errors } = await fixture('daily'); await page.getByRole('button', { name: '重新审查', exact: true }).click(); await pending(page, 'daily')
       await page.evaluate(() => window.scanFixture.callbacks.daily({ scanId: window.scanFixture.scanId, progress: 70, phase: '正在统计：Videos' }))
-      await page.waitForFunction(() => document.querySelector('.scan-progress-track').getAttribute('aria-valuenow') === '70')
+      await page.waitForFunction(() => document.querySelector('.daily-progress').getAttribute('aria-valuenow') === '70')
       await page.waitForFunction(() => {
-        const track = document.querySelector('.compact-progress .scan-progress-track').getBoundingClientRect()
-        const fill = document.querySelector('.compact-progress .scan-progress-fill').getBoundingClientRect()
-        return fill.height === 5 && Math.abs(fill.width / track.width - .7) < .01
+        const track = document.querySelector('.daily-progress').getBoundingClientRect()
+        const fill = document.querySelector('.daily-progress span').getBoundingClientRect()
+        return Math.abs(fill.width / track.width - .7) < .01
       })
-      assert.equal(await page.locator('.scan-progress-percent').count(), 0, 'hero already shows the percentage')
+      assert.match(await page.locator('.daily-status').innerText(), /正在统计：Videos 70%/, 'the status line carries the real percentage')
+      assert.equal(await page.locator('.primary-clean').innerText(), '正在扫描…', 'the scan does not take over the cleanup button')
       await page.screenshot({ path: path.join(output, 'daily-70.png') }); await finish(page, 'daily')
-      await clean(page, errors, 'daily real percentage without duplicate text')
+      await clean(page, errors, 'daily real percentage in one place only')
+    }
+    for (const mode of ['daily', 'space', 'search']) {
+      const { page, errors } = await fixture(mode), key = mode === 'space' ? 'capacity' : mode
+      if (mode === 'daily') await page.getByRole('button', { name: '重新审查', exact: true }).click()
+      else if (mode === 'space') await page.getByRole('button', { name: '开始统计', exact: true }).click()
+      else await page.locator('form').getByRole('button', { name: '搜索', exact: true }).click()
+      await pending(page, key)
+      await page.evaluate(() => window.scanFixture.callbacks.files())
+      if (mode === 'search') {
+        await page.evaluate(() => window.scanFixture.callbacks.search({ phase: '迟到的搜索进度', items: [{ id: 'stale', name: 'STALE' }] }))
+        await finish(page, key)
+        await page.getByText('文件记录已更新，请主动重新搜索所选范围。', { exact: true }).waitFor()
+      } else {
+        await page.getByText(mode === 'daily' ? '文件已经变化，请重新审查。' : '文件已经变化，请重新统计。', { exact: true }).waitFor()
+      }
+      await page.waitForTimeout(350)
+      assert.equal(await page.getByText('STALE', { exact: true }).count(), 0)
+      assert.deepEqual(await page.evaluate(() => window.scanFixture.emitted), [], 'invalidated work cannot publish an old result')
+      await clean(page, errors, mode + ' ignores invalidated scan results')
+    }
+    {
+      const { page, errors } = await fixture('daily'); await page.getByRole('button', { name: '重新审查', exact: true }).click(); await pending(page, 'daily')
+      await page.evaluate(() => { window.finishScan('daily'); setTimeout(() => window.scanFixture.callbacks.files(), 10) })
+      await page.waitForTimeout(350)
+      assert.deepEqual(await page.evaluate(() => window.scanFixture.emitted), [], 'a result waiting for its animation cannot reappear after a file change')
+      await clean(page, errors, 'daily ignores invalidation during completion delay')
     }
     console.log(JSON.stringify({ passed: true, checks, fileMutations: 0, externalCalls: 0, output }))
   } finally { await browser.close(); await server.close() }

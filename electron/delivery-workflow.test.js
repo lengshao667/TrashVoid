@@ -93,7 +93,7 @@ test('An unknown receipt file is preserved instead of being overwritten', async 
 test('A targeted receipt still requires its exact tests, unchanged inputs, runtime and installer', async t => {
   assert.ok(requiredCheckSteps('loading-runner').includes('onboarding'), 'waiting-game settings and their guide are part of targeted delivery')
   assert.ok(requiredCheckSteps('loading-runner').includes('unified-scan-ui'), 'the blocking scan still validates its stop, retry and exit workflow')
-  assert.ok(requiredCheckSteps('loading-runner').includes('scan-dialog-game-ui'), 'compact gameplay and preference checks are required for delivery')
+  assert.ok(requiredCheckSteps('loading-runner').includes('scan-progress-ui'), 'the compact waiting game stays covered by the progress checks')
   const root = await fixture(t), receipt = await verifiedFixture(root)
   receipt.verificationProfile = 'loading-runner'
   const report = { profile: 'loading-runner', passed: true, steps: requiredCheckSteps('loading-runner').map(name => ({ name, passed: true })) }

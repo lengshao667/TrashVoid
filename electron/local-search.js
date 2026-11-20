@@ -30,10 +30,7 @@ function insideRoots(target, roots) {
   return roots.some(root => resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep))
 }
 
-async function searchLocal(roots, query, signal, progress = () => {}, options = {}, dependencies = {}) {
-  const { unifiedRuntime, indexedFiles } = require('./unified-runtime')
-  const shared = unifiedRuntime()
-  const filters = normalizeSearchOptions(options)
+async function resolveSearchInput(roots, query) {
   const text = String(query || '').trim().replace(/^"(.*)"$/, '$1')
   if (text.length > 2000) throw new Error('名称或路径不能超过 2000 字')
   if (!Array.isArray(roots) || !roots.length || roots.some(root => !path.isAbsolute(root))) throw new Error('没有可搜索的本机磁盘')
@@ -42,10 +39,19 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
   const directPath = path.isAbsolute(text)
   if (directPath) {
     if (!insideRoots(text, allowedRoots)) throw new Error('这个路径不在所选磁盘，请切换搜索范围')
-    try { await fs.lstat(text) } catch { throw new Error('找不到这个路径或没有读取权限') }
+    try { await assertLocalStoragePath(text); await fs.lstat(text) }
+    catch (error) { if (error.code === 'ESTORAGE') throw error; throw new Error('找不到这个路径或没有读取权限') }
     searchRoots = [path.resolve(text)]
   }
   const needle = directPath ? normalizedPath(text) : text.toLowerCase()
+  return { searchRoots, allowedRoots, needle }
+}
+
+async function searchLocal(roots, query, signal, progress = () => {}, options = {}, dependencies = {}) {
+  const { unifiedRuntime, indexedFiles } = require('./unified-runtime')
+  const shared = unifiedRuntime()
+  const filters = normalizeSearchOptions(options)
+  const { searchRoots, allowedRoots, needle } = await resolveSearchInput(roots, query)
   if (shared && filters.kind !== 'software') {
     return require('./indexed-search').searchIndexed(searchRoots, needle, filters, {
       signal, progress,
@@ -190,20 +196,21 @@ async function searchLocal(roots, query, signal, progress = () => {}, options = 
     searchedRoots: searchRoots, maxDurationMs: shared ? null : MAX_SEARCH_MS, maxResults: shared ? null : maxResults, filters, source: shared ? 'unified' : 'fresh' }
 }
 
-async function validateSearchDeletion(item, exclusions, apps) {
+async function validateSearchDeletion(item, exclusions, apps, { details = false } = {}) {
   if (!item?.canDelete || item.kind !== 'file') throw new Error('此项请通过软件卸载或保留')
   if (apps !== undefined) {
     const decision = fileActionPolicy(item, { apps, exclusions })
     if (!decision.canDelete) throw new Error(decision.reason)
   }
   const context = await require('./file-action-context').canonicalActionContext({ apps, exclusions })
-  const { target, stat } = await validateFileSnapshot(item, context.exclusions)
+  let checked = await validateFileSnapshot(item, context.exclusions)
+  const { target, stat } = checked
   if (apps !== undefined) {
     const decision = fileActionPolicy({ ...item, path: target }, context)
     if (!decision.canDelete) throw new Error(decision.reason)
     await require('./file-list-row').assertDeletionRecognition({ ...item, path: target }, context, stat)
-    await validateFileSnapshot({ ...item, path: target }, context.exclusions)
+    checked = await validateFileSnapshot({ ...item, path: target }, context.exclusions)
   }
-  return target
+  return details ? { target, fileIdentity: checked.fileIdentity } : target
 }
-module.exports = { searchLocal, validateSearchDeletion, normalizeSearchOptions }
+module.exports = { searchLocal, validateSearchDeletion, normalizeSearchOptions, resolveSearchInput }

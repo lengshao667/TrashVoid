@@ -1,53 +1,74 @@
-const { indexReader } = require('./unified-index-store')
-const { analysisWriter, analysisPage } = require('./indexed-analysis-store')
+const path = require('node:path')
+const { Worker } = require('node:worker_threads')
+const { createFileReadSession } = require('./file-read-session')
 const { unifiedRuntime, volumeRoot } = require('./unified-runtime')
 const { fileListRow } = require('./file-list-row')
 
+function searchInWorker(data, signal, progress) {
+  if (signal?.aborted) return Promise.reject(Object.assign(Error('搜索已停止。'), { code: 'ABORT_ERR' }))
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(path.join(__dirname, 'indexed-search-worker.js'), { workerData: data })
+    let result, error, aborted = false
+    const abort = () => { aborted = true; worker.terminate().catch(() => {}) }
+    signal?.addEventListener?.('abort', abort, { once: true })
+    if (signal?.aborted) abort()
+    worker.on('message', value => {
+      if (value.type === 'progress') { try { progress(value.value) } catch {} }
+      else if (value.type === 'done') result = value.result
+      else if (value.type === 'error') error = Error(value.message)
+    })
+    worker.on('error', value => { error = value })
+    worker.on('exit', code => {
+      signal?.removeEventListener?.('abort', abort)
+      if (aborted) reject(Object.assign(Error('搜索已停止。'), { code: 'ABORT_ERR' }))
+      else if (error || code !== 0 || !result) reject(error || Error('搜索记录未能完成。'))
+      else resolve(result)
+    })
+  })
+}
+
 async function searchIndexed(roots, query, filters, { signal, progress, softwareSearch, fileContext }) {
   const index = unifiedRuntime(), filename = await index.analysisFile()
-  const writer = analysisWriter(filename, 'search')
   const releases = []
-  let finished = false, checked = 0, unreadable = 0, skippedDirectories = 0, found = 0, filteredBySize = 0
+  let pageSession, disposal
+  let checked = 0, unreadable = 0, skippedDirectories = 0, found = 0, filteredBySize = 0, partial = false
+  const minBytes = filters.minFileMB * 1024 ** 2
   const check = () => { if (signal?.aborted) throw Object.assign(Error('搜索已停止。'), { code: 'ABORT_ERR' }) }
   try {
-    let scopeId = 0
+    const scopes = []
     for (const target of roots) {
       check()
-      const snapshot = await require('./unified-runtime').waitForIndex(index, volumeRoot(target), signal), reader = indexReader(snapshot.filename)
+      const snapshot = await require('./unified-runtime').waitForIndex(index, volumeRoot(target), signal)
       releases.push(index.retain(snapshot))
-      writer.scope(++scopeId, snapshot)
-      try {
-        checked += snapshot.state.files; unreadable += snapshot.state.unreadable; skippedDirectories += snapshot.state.linksSkipped
-        const before = found, nameMatches = reader.page(target, { query, limit: 1 }).total
-        for (const row of reader.references(target, { query, minBytes: filters.minFileMB * 1024 ** 2 })) {
-          check(); writer.add(scopeId, row.id, row.bytes); found++
-          if (found % 256 === 0) {
-            progress({ checked, found, phase: '正在从完整清单查询文件', items: [] })
-            await new Promise(resolve => setImmediate(resolve))
-          }
-        }
-        filteredBySize += Math.max(0, nameMatches - (found - before))
-      } finally { reader.close() }
+      partial ||= Boolean(snapshot.state.partial)
+      scopes.push({ target, snapshot })
+    }
+    ;({ checked, unreadable, skippedDirectories, found, filteredBySize } = await searchInWorker({ filename, scopes, query, minBytes }, signal, progress))
+    check()
+    progress({ checked, found, phase: filters.kind === 'file' ? '正在整理搜索结果' : '正在核对应用', items: [] })
+    const software = filters.kind === 'file' ? null : await softwareSearch()
+    check()
+    pageSession = createFileReadSession({ analysisFilename: filename }, { signal, timeoutMs: 0 })
+    if (software?.items?.length) {
+      const records = software.items.map(({ uninstallCommand, icon, iconDataUrl, ...record }) => record)
+      await pageSession.request('analysis-add-software', { items: records })
     }
     check()
-    const software = filters.kind === 'file' ? null : await softwareSearch()
-    for (const item of software?.items || []) {
-      const { uninstallCommand, icon, iconDataUrl, ...record } = item
-      writer.add(null, null, item.bytes ?? null, 'software', record); found++
-    }
-    check(); writer.finish(); finished = true
+    const filesOnly = !software?.items?.length
     const loadPage = async (offset = 0, ascending = false, kind = filters.kind) => {
-      const loaded = analysisPage(filename, { offset, limit: 50, ascending, kind })
+      if (disposal || signal?.aborted) throw Error('搜索结果已失效，请重新查找。')
+      if (filesOnly && kind === 'software') return { items: [], total: 0, offset, limit: 50 }
+      const loaded = await pageSession.request('analysis-page', { offset, limit: 50, ascending, kind: filesOnly && kind === 'file' ? 'all' : kind })
       const context = await fileContext()
       return { ...loaded, items: loaded.items.map(item => item.kind === 'software' ? item : fileListRow(item, context)) }
     }
     const first = await loadPage()
     return { ...first, checked, unreadable, skippedDirectories, filteredBySize, filters, source: 'unified', paged: true,
-      partial: Boolean(unreadable || software?.partial), stopReason: '', maxDurationMs: null, maxResults: null,
+      partial: Boolean(partial || unreadable || software?.partial), stopReason: '', maxDurationMs: null, maxResults: null,
       softwareError: software?.softwareError || '', unknownSoftwareSizes: software?.unknownSoftwareSizes || 0, incompleteSoftwareSizes: software?.incompleteSoftwareSizes || 0,
-      searchedRoots: roots, loadPage, dispose: () => index.removeAnalysis(filename) }
+      searchedRoots: roots, loadPage, dispose: () => disposal ||= (async () => { await pageSession.dispose(); await index.removeAnalysis(filename) })() }
   } catch (error) {
-    if (!finished) { try { writer.close() } catch {} }
+    await pageSession?.dispose().catch(() => {})
     await index.removeAnalysis(filename).catch(() => {})
     throw error
   } finally { for (const release of releases) release() }

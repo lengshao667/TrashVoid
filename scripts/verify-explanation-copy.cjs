@@ -42,14 +42,16 @@ async function main() {
       }
     }, items)
     await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}`)
+    await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
     await page.getByRole('button', { name: '大文件', exact: true }).click()
+    await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     await page.locator('.large-file-entry').first().waitFor()
     assert.equal(await page.locator('.large-file-entry').count(), 3)
     for (const row of await page.locator('.large-file-entry').all()) {
       const text = await row.innerText()
       assert.doesNotMatch(text, /Windows\s+Windows/i)
       assert.equal((text.match(/运行所需的文件/g) || []).length, 1)
-      assert.equal((text.match(/清理结论：/g) || []).length, 1)
+      assert.doesNotMatch(text, /清理结论/)
       assert.match(text, /不能直接清理/)
       assert.doesNotMatch(text, /处理建议：|请通过系统功能管理/)
       assert.ok(await (await fileMenu(page, row)).getByRole('button', { name: '删除（移入回收站）', exact: true }).isDisabled())

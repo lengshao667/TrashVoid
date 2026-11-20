@@ -7,17 +7,23 @@ const controller = new AbortController()
 const cancellation = new Int32Array(workerData.cancellation)
 parentPort.on('message', message => { if (message.type === 'cancel') controller.abort() })
 async function run() {
+  setStorageRoots(workerData.storageRoots || [])
+  if (workerData.operation === 'compare-index') {
+    return require('./indexed-monitor').compareIndexedSnapshot({ ...workerData, signal: controller.signal,
+      isCancelled: () => Atomics.load(cancellation, 0) === 1,
+      onProgress: progress => parentPort.postMessage({ type: 'progress', progress }) })
+  }
   if (workerData.operation === 'scan') {
-    setStorageRoots(workerData.storageRoots)
     return scanMonitor({ ...workerData, signal: controller.signal, isCancelled: () => Atomics.load(cancellation, 0) === 1,
       onProgress: progress => parentPort.postMessage({ type: 'progress', progress }) })
   }
   const db = openMonitorDatabase(workerData.database, { readOnly: true })
   try {
     db?.exec('BEGIN;')
+    const now = Date.now()
     let result = workerData.operation === 'last-check' ? { at: stateOf(db)?.at ?? null }
-      : workerData.operation === 'details' ? monitorDetails(db, workerData.input) : monitorReport(db, workerData.input)
-    if (db && ['report', 'details'].includes(workerData.operation)) result = await verifyMonitorView(db, workerData.input, result, { details: workerData.operation === 'details' })
+      : workerData.operation === 'details' ? monitorDetails(db, workerData.input, now) : monitorReport(db, workerData.input, now, { includeEvidence: true })
+    if (db && ['report', 'details'].includes(workerData.operation)) result = await verifyMonitorView(db, workerData.input, result, { details: workerData.operation === 'details', now })
     db?.exec('COMMIT;')
     return result
   }

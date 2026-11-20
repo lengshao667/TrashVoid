@@ -12,6 +12,7 @@ const {
   ruleMatchesSample,
   findCandidateOverlaps,
   compareVersions,
+  isWholeAreaTarget,
   evaluateRuleCompatibility
 } = require('./cleanup-rule-engine')
 const {
@@ -22,6 +23,143 @@ const {
   loadRuleCandidatesFailClosed,
   buildUserFolderCandidate
 } = require('./scanner')
+
+test('Cleanup preparation starts independent checks together and keeps failures conservative', { skip: process.platform !== 'win32' }, async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-rule-preparation-'))
+  t.after(() => fsp.rm(root, { recursive: true, force: true }))
+  const local = path.join(root, 'Local'), programs = path.join(root, 'Programs'), windows = path.join(root, 'Windows')
+  const cache = path.join(local, 'Google', 'Chrome', 'User Data', 'Default', 'Cache')
+  const executable = path.join(programs, 'Google', 'Chrome', 'Application', 'chrome.exe')
+  await Promise.all([fsp.mkdir(cache, { recursive: true }), fsp.mkdir(path.dirname(executable), { recursive: true }),
+    fsp.mkdir(path.join(windows, 'SoftwareDistribution', 'Download'), { recursive: true })])
+  await fsp.writeFile(executable, 'fixture')
+  const environment = { LOCALAPPDATA: local, ProgramFiles: programs, 'ProgramFiles(x86)': programs, WINDIR: windows,
+    SystemRoot: windows, TRASHVOID_OS_RELEASE: '10.0.26200' }
+  const Module = require('node:module'), { promisify } = require('node:util'), sourcePath = require.resolve('./cleanup-rule-engine')
+  const source = await fsp.readFile(sourcePath, 'utf8')
+  for (const fail of [false, true]) {
+    const started = new Set(), allStarted = Promise.withResolvers(), release = Promise.withResolvers()
+    function execFile() { throw Error('callback form is not used') }
+    execFile[promisify.custom] = async (command, args) => {
+      const decoded = command === 'powershell.exe' ? Buffer.from(args.at(-1), 'base64').toString('utf16le') : ''
+      const kind = command === 'tasklist.exe' ? 'process' : decoded.includes('VersionInfo.ProductVersion') ? 'version' : 'service'
+      started.add(kind); if (started.size === 3) allStarted.resolve(true)
+      await release.promise
+      if (fail) throw Error('fixture unavailable')
+      if (kind === 'process') return { stdout: '"chrome.exe","123","Console","1","1 K"\n' }
+      if (kind === 'version') return { stdout: JSON.stringify([{ path: executable, version: '130.0.0.1' }]) }
+      return { stdout: '[]' }
+    }
+    const instance = new Module(sourcePath, module), originalRequire = Module.createRequire(sourcePath)
+    instance.filename = sourcePath; instance.paths = Module._nodeModulePaths(path.dirname(sourcePath))
+    instance.require = id => id === 'node:child_process' ? { execFile } : originalRequire(id)
+    instance._compile(source, sourcePath)
+    const pending = instance.exports.buildCleanupRuleCandidates({ environment })
+    let timer
+    const simultaneous = await Promise.race([allStarted.promise, new Promise(resolve => { timer = setTimeout(() => resolve(false), 500) })])
+    clearTimeout(timer); release.resolve()
+    const result = await pending
+    assert.equal(simultaneous, true, 'all three checks should start before any has finished')
+    const browser = result.candidates.find(item => item.ruleId === 'chrome.web-cache')
+    const update = result.candidates.find(item => item.ruleId === 'windows.update-download-cache')
+    assert.ok(browser); assert.ok(update)
+    assert.equal(browser.softwareRunning, true)
+    assert.equal(browser.ruleCompatibilityStatus, fail ? 'unknown' : 'supported')
+    assert.equal(browser.ruleRisk, fail ? 'caution' : 'safe')
+    assert.equal(update.servicesRunning, fail)
+  }
+})
+
+test('Slow rule target checks do not block the event loop', async () => {
+  const Module = require('node:module'), sourcePath = require.resolve('./cleanup-rule-engine'), source = await fsp.readFile(sourcePath, 'utf8')
+  const realFs = require('node:fs'), release = Promise.withResolvers()
+  let syncCalls = 0, asyncCalls = 0, settled = false
+  const instance = new Module(sourcePath, module), originalRequire = Module.createRequire(sourcePath)
+  instance.filename = sourcePath; instance.paths = Module._nodeModulePaths(path.dirname(sourcePath))
+  instance.require = id => id === 'node:fs' ? { ...realFs, existsSync: () => { syncCalls++; return true } }
+    : id === 'node:fs/promises' ? { ...fsp, access: async () => { asyncCalls++; await release.promise } } : originalRequire(id)
+  instance._compile(source, sourcePath)
+  const rule = { id: 'fixture', target: { template: '%LOCALAPPDATA%\\Cache' } }
+  const pending = instance.exports.expandRuleTargets(rule, { LOCALAPPDATA: os.tmpdir() }).then(value => { settled = true; return value })
+  await new Promise(resolve => setImmediate(resolve))
+  const stayedResponsive = asyncCalls === 1 && syncCalls === 0 && !settled
+  release.resolve()
+  const targets = await pending
+  assert.equal(stayedResponsive, true)
+  assert.deepEqual(targets, [path.join(os.tmpdir(), 'Cache')])
+})
+
+test('Cancelling a slow profile listing returns promptly and does not start path checks afterwards', async () => {
+  const Module = require('node:module'), sourcePath = require.resolve('./cleanup-rule-engine'), source = await fsp.readFile(sourcePath, 'utf8')
+  const release = Promise.withResolvers(), started = Promise.withResolvers(), controller = new AbortController()
+  let accesses = 0
+  const instance = new Module(sourcePath, module), originalRequire = Module.createRequire(sourcePath)
+  instance.filename = sourcePath; instance.paths = Module._nodeModulePaths(path.dirname(sourcePath))
+  instance.require = id => id === 'node:fs/promises' ? { ...fsp,
+    readdir: async () => { started.resolve(); await release.promise; return [{ name: 'Default', isDirectory: () => true }] },
+    access: async () => { accesses++ }
+  } : originalRequire(id)
+  instance._compile(source, sourcePath)
+  const rule = { id: 'fixture', target: { template: '%LOCALAPPDATA%\\Profiles\\*\\Cache' } }
+  const { waitForTask } = require('./unified-runtime')
+  const pending = waitForTask(() => instance.exports.expandRuleTargets(rule, { LOCALAPPDATA: os.tmpdir() }, controller.signal), controller.signal)
+  await started.promise
+  controller.abort()
+  await assert.rejects(pending, { code: 'ABORT_ERR' })
+  assert.equal(accesses, 0)
+  release.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(accesses, 0)
+})
+
+test('Cancellation is not reported as a cleanup-rule failure', async () => {
+  const controller = new AbortController()
+  const pending = loadRuleCandidatesFailClosed('C:', async ({ signal }) => {
+    assert.equal(signal, controller.signal)
+    controller.abort()
+    throw Object.assign(Error('cancelled'), { code: 'ABORT_ERR' })
+  }, controller.signal)
+  await assert.rejects(pending, { code: 'ABORT_ERR' })
+})
+
+test('Version probes check shared paths once and fail closed when inaccessible', { skip: process.platform !== 'win32' }, async () => {
+  const Module = require('node:module'), { promisify } = require('node:util'), sourcePath = require.resolve('./cleanup-rule-engine')
+  const source = await fsp.readFile(sourcePath, 'utf8'), realFs = require('node:fs'), target = path.join(os.tmpdir(), 'fixture-app.exe')
+  let syncCalls = 0, asyncCalls = 0, launches = 0, denied = false
+  function execFile() { throw Error('callback form is not used') }
+  execFile[promisify.custom] = async () => { launches++; return { stdout: JSON.stringify([{ path: target, version: '130.0.0.1' }]) } }
+  const instance = new Module(sourcePath, module), originalRequire = Module.createRequire(sourcePath)
+  instance.filename = sourcePath; instance.paths = Module._nodeModulePaths(path.dirname(sourcePath))
+  instance.require = id => id === 'node:fs' ? { ...realFs, existsSync: () => { syncCalls++; return true } }
+    : id === 'node:fs/promises' ? { ...fsp, access: async () => { asyncCalls++; if (denied) throw Object.assign(Error('denied'), { code: 'EACCES' }) } }
+      : id === 'node:child_process' ? { execFile } : originalRequire(id)
+  instance._compile(source, sourcePath)
+  const rules = ['one', 'two'].map(id => ({ id, compatibility: { kind: 'file-version', paths: ['%LOCALAPPDATA%\\fixture-app.exe'] } }))
+  const environment = { LOCALAPPDATA: os.tmpdir() }
+  const found = await instance.exports.detectRuleVersions(rules, environment)
+  assert.equal(syncCalls, 0); assert.equal(asyncCalls, 1); assert.equal(launches, 1)
+  assert.equal(found.get('one'), '130.0.0.1'); assert.equal(found.get('two'), '130.0.0.1')
+  denied = true
+  const unavailable = await instance.exports.detectRuleVersions(rules, environment)
+  assert.equal(unavailable.size, 0); assert.equal(launches, 1)
+})
+
+test('Concurrent profile checks preserve order and omit inaccessible targets', async () => {
+  const Module = require('node:module'), sourcePath = require.resolve('./cleanup-rule-engine'), source = await fsp.readFile(sourcePath, 'utf8')
+  const pendingChecks = [], instance = new Module(sourcePath, module), originalRequire = Module.createRequire(sourcePath)
+  instance.filename = sourcePath; instance.paths = Module._nodeModulePaths(path.dirname(sourcePath))
+  instance.require = id => id === 'node:fs/promises' ? { ...fsp,
+    readdir: async () => ['Default', 'Profile 1', 'Profile 2'].map(name => ({ name, isDirectory: () => true })),
+    access: target => new Promise((resolve, reject) => pendingChecks.push({ target, resolve, reject }))
+  } : originalRequire(id)
+  instance._compile(source, sourcePath)
+  const rule = { id: 'fixture', target: { template: '%LOCALAPPDATA%\\Profiles\\*\\Cache' } }
+  const result = instance.exports.expandRuleTargets(rule, { LOCALAPPDATA: os.tmpdir() })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pendingChecks.length, 3)
+  pendingChecks[2].resolve(); pendingChecks[1].reject(Object.assign(Error('denied'), { code: 'EACCES' })); pendingChecks[0].resolve()
+  assert.deepEqual(await result, [path.join(os.tmpdir(), 'Profiles', 'Default', 'Cache'), path.join(os.tmpdir(), 'Profiles', 'Profile 2', 'Cache')])
+})
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
@@ -254,6 +392,15 @@ test('Unsafe root rules and unverified rules are rejected', () => {
   }), /protected root/)
 })
 
+test('Whole system and profile areas are refused before their samples are trusted', () => {
+  for (const template of ['%PROFILE%', '%profile%\\', '%PROFILE%\\AppData', '%PROFILE%\\AppData\\Local', '%PROFILE%\\AppData\\Roaming', '%PROFILE%\\AppData\\LocalLow', '%SYSTEMDRIVE%\\Users', '%LOCALAPPDATA%\\', '%APPDATA%\\\\', '%WINDIR%\\', '%PROGRAMDATA%']) {
+    assert.equal(isWholeAreaTarget(template), true, template)
+  }
+  for (const template of ['%LOCALAPPDATA%\\TEMP', '%WINDIR%\\Temp', '%APPDATA%\\Code\\Cache']) {
+    assert.equal(isWholeAreaTarget(template), false, template)
+  }
+})
+
 test('Sensitive user, account, project and messaging areas are rejected globally', () => {
   const baseRule = loadCleanupRules().find((rule) => rule.id === 'discord.web-cache')
   const targets = [
@@ -272,6 +419,14 @@ test('Sensitive user, account, project and messaging areas are rejected globally
       id: `test.sensitive-${index}`,
       target: { template, operation: 'delete-children' }
     }), /(sensitive data|protected application data area)/)
+  }
+
+  for (const template of ['%PROFILE%', '%LOCALAPPDATA%', '%WINDIR%', '%PROGRAMDATA%', '%APPDATA%\Local']) {
+    assert.throws(() => validateRule({
+      ...baseRule,
+      id: `test.whole-area-${template.replace(/[^a-z]+/gi, '-').toLowerCase()}`,
+      target: { template, operation: 'delete-children' }
+    }), /(whole system or profile area|not narrowly scoped)/)
   }
 
   assert.throws(() => validateRule({

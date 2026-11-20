@@ -8,6 +8,8 @@ async function fileMenu(page, container) {
   return menu
 }
 async function fileAction(page, container, name) {
+  const direct = container.getByRole('button', { name, exact: true }).first()
+  if (await direct.isVisible()) { await direct.click(); return }
   const menu = await fileMenu(page, container)
   await menu.getByRole('button', { name, exact: true }).click()
   await menu.waitFor({ state: 'hidden' })
@@ -19,8 +21,10 @@ async function localRecognition(page, container, label = '识别') {
   return dialog
 }
 async function aiRecognition(page, container, label = '识别') {
-  const dialog = await localRecognition(page, container, label)
-  await dialog.getByRole('button', { name: 'AI 进一步识别', exact: true }).click()
+  const local = await localRecognition(page, container, label)
+  await local.getByRole('button', { name: 'AI 进一步识别', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: /^AI 识别/ })
+  await dialog.locator('.ai-workbench').waitFor()
   return dialog
 }
 module.exports = { fileMenu, fileAction, localRecognition, aiRecognition }

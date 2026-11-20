@@ -3,6 +3,7 @@ const path = require('node:path').win32
 const { randomUUID, createHash } = require('node:crypto')
 const { storageContext } = require('./cloud-storage')
 const { inspectStoragePath, assertLocalStoragePath } = require('./file-storage-state')
+const { fileIdentity } = require('./file-operation-guard')
 const { normalize, inside, rootProblem, statStamp, rootStamp, sameStamp, noLinks, scanTree, classifyFile, validRegistrySnapshot, referenceTarget, registryFingerprint } = require('./uninstall-residue-policy')
 
 async function digestFile(target, expectedStamp, filesystem = fs) {
@@ -39,7 +40,7 @@ function publicRecovery(record) {
     restored: cleaned.filter(item => item.state === 'restored').length, incomplete: record.items.some(item => item.state === 'prepared') }
 }
 
-function createUninstallResidueManager({ registry, store, listRegisteredApps, listExclusions = async () => [], trashItem,
+function createUninstallResidueManager({ registry, store, listRegisteredApps, listExclusions = async () => [], trashItem, afterTrash = () => {},
   captureRecycleBinState, findNewRecycleItems, restoreRecycleBinItems, filesystem = fs, storageProbe = inspectStoragePath,
   hashFile = (target, stamp) => digestFile(target, stamp, filesystem), now = Date.now,
   operationBusy = () => false, onChanged = async () => {}, scanOptions = {}, scanDirectory }) {
@@ -144,6 +145,7 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     if (!stat.isFile() || !sameStamp(statStamp(stat), item.snapshot.stamp)) throw new Error('文件已经变化，已保留。')
     const policy = classifyFile({ ...item.snapshot, links: stat.nlink }, plan.record, item.snapshot, exclusions)
     if (!policy.selectable) throw new Error(policy.reason)
+    return fileIdentity(stat)
   }
   async function validateRegistry(item, plan) {
     await currentOwner(plan.record)
@@ -161,6 +163,7 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
     if (items.some(item => !item?.selectable)) throw new Error('所选项目中存在不可清理的内容。')
     working = true; plans.delete(token)
     let journal
+    const movedPaths = []
     try {
       await currentOwner(plan.record)
       const fileItems = items.filter(item => item.kind === 'file')
@@ -184,15 +187,16 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
             entry.hash = await hashFile(item.snapshot.path, item.snapshot.stamp)
             entry.startedAt = now()
             await store.save(journal)
-            await validateFile(item, plan)
+            let expectedIdentity = await validateFile(item, plan)
             if (now() - referencesCheckedAt > 2000) {
               const currentReferences = await registry.references(plan.record.location)
               if (!currentReferences.complete || currentReferences.items?.length) throw new Error('运行引用已变化或无法核实，文件已保留。')
               referencesCheckedAt = now()
-              await validateFile(item, plan)
+              expectedIdentity = await validateFile(item, plan)
             }
             entry.attempted = true
-            await trashItem(item.snapshot.path)
+            await trashItem(item.snapshot.path, expectedIdentity)
+            movedPaths.push(item.snapshot.path)
             entry.completedAt = now(); entry.state = 'cleaned'; entry.message = '已放入回收站。'
           } else {
             await validateRegistry(item, plan)
@@ -218,7 +222,7 @@ function createUninstallResidueManager({ registry, store, listRegisteredApps, li
       return { backupId: journal.id, cleaned: journal.items.filter(item => item.state === 'cleaned').length,
         skipped: journal.items.filter(item => item.state !== 'cleaned').length, warning: storageFailure,
         results: journal.items.map(item => ({ name: item.name, state: item.state, message: item.message || '未执行，请在恢复记录中核对。' })) }
-    } finally { working = false }
+    } finally { if (movedPaths.length) { try { afterTrash(movedPaths) } catch {} }; working = false }
   }
   async function history() {
     const result = await store.list()

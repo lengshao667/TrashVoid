@@ -44,7 +44,9 @@ h('button',{class:'outside',type:'button'},'其他操作')]))}).use(ElementPlus)
   const idle = () => page.waitForFunction(() => window.runnerFrames.pending.size === 0)
   async function start() { await page.locator('.runner-state').click(); await running() }
   try {
-    await page.goto(url); await page.waitForFunction(() => window.runnerMounted)
+    // First paint of the dev bundle can take longer than the default 8s when the
+    // machine is busy with a build; navigating is not what this check is about.
+    await page.goto(url, { waitUntil: 'load', timeout: 45000 }); await page.waitForFunction(() => window.runnerMounted)
     await page.getByRole('textbox', { name: '测试输入框' }).focus()
     assert.equal(await page.locator('.loading-runner').count(), 0)
     await page.locator('.loading-runner').waitFor()
@@ -288,11 +290,14 @@ h('button',{class:'outside',type:'button'},'其他操作')]))}).use(ElementPlus)
     checks.push('waiting-game switch supports keyboard use, cancels active and pending games, preserves progress, persists on restart, and reports failed saves without changing state')
 
     await page.goto(url + '?settings'); await page.waitForFunction(() => window.runnerMounted)
+    assert.equal(await page.locator('.waiting-game-setting').count(), 0, 'the switch is not on the schedule section')
+    await page.locator('.feature-card').filter({ hasText: '提醒、记录与小游戏' }).click()
     assert.equal(await page.locator('.waiting-game-setting').count(), 1)
     await switchControl.click()
-    await page.locator('.feature-card').filter({ hasText: '智能解释' }).click()
-    assert.equal(await page.locator('.waiting-game-setting').count(), 1)
     assert.equal(await page.getByRole('switch', { name: switchLabel }).getAttribute('aria-checked'), 'false')
+    await page.locator('.feature-card').filter({ hasText: '智能解释' }).click()
+    assert.equal(await page.locator('.waiting-game-setting').count(), 0, 'the switch stays inside 其他')
+    await page.locator('.feature-card').filter({ hasText: '提醒、记录与小游戏' }).click()
     await page.waitForTimeout(300)
     for (const width of [1180, 390]) {
       await page.setViewportSize({ width, height: 900 })
@@ -303,7 +308,7 @@ h('button',{class:'outside',type:'button'},'其他操作')]))}).use(ElementPlus)
     await page.goto(url); await page.waitForFunction(() => window.runnerMounted); await page.waitForTimeout(1100)
     assert.equal(await page.locator('.loading-runner').count(), 0, 'settings page preference applies on the next loading page')
     await switchControl.click()
-    checks.push('one shared switch in real settings across schedule and AI sections, two viewport sizes, and cross-page loading preference')
+    checks.push('one shared switch inside the 其他 settings page, two viewport sizes, and cross-page loading preference')
 
     await page.setViewportSize({ width: 1180, height: 480 }); await page.goto(url + '?gallery'); await page.waitForFunction(() => window.runnerMounted)
     await page.screenshot({ path: path.join(output, 'character-poses.png') })

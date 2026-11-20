@@ -39,7 +39,7 @@ test('First observation is a baseline, not an invented download history', async 
 test('Many small changes aggregate by immediate parent, with no individual noise', async t => {
   const f = await fixture(t); f.snapshot([])
   f.snapshot(Array.from({ length: 60 }, (_, i) => ['Downloads/part-' + i, 2 * MB]))
-  const report = f.report(), folder = path.join(f.root, 'Downloads')
+  const report = f.report({ minimumMb: 100 }), folder = path.join(f.root, 'Downloads')
   assert.equal(report.groups.length, 1); assert.equal(report.groups[0].path, folder)
   assert.equal(report.groups[0].added, 120 * MB); assert.equal(report.groups[0].smallCount, 60)
   assert.equal(report.groups[0].smallAdded, 120 * MB); assert.equal(f.details(folder).total, 0)

@@ -22,16 +22,17 @@ test('Large files, search, software size, residues, capacity and monitoring reus
   let enumerations = 0
   const index = createUnifiedIndex({ directory: path.join(base, 'records'), scan: (target, filename) => buildIndex(target, filename, { probe, io: { ...fs, opendir: (...args) => { enumerations++; return fs.opendir(...args) } } }) })
   configureUnifiedRuntime(index)
+  let large, search
   t.after(async () => {
-    configureUnifiedRuntime(null); await index.dispose()
+    configureUnifiedRuntime(null); await search?.dispose(); await large?.dispose(); await index.dispose()
     assert.equal(path.dirname(base), os.tmpdir()); assert.ok(path.basename(base).startsWith('tv-unified-consumers-'))
     await fs.rm(base, { recursive: true, force: true })
   })
   await index.ensure(root)
   assert.equal(enumerations, 2)
-  const large = await findLargeFiles('', { roots: [root] })
+  large = await findLargeFiles('', { roots: [root] })
   assert.equal(large.total, 63); assert.equal(large.items.length, 50); assert.equal((await large.loadPage(50)).items.length, 13); assert.equal(large.source, 'unified'); assert.equal(large.resultLimited, false)
-  const search = await searchLocal([root], 'marker-', null, () => {}, { kind: 'file', minFileMB: 0 }, { maxResults: 1 })
+  search = await searchLocal([root], 'marker-', null, () => {}, { kind: 'file', minFileMB: 0 }, { maxResults: 1 })
   assert.equal(search.total, 63); assert.equal(search.items.length, 50); assert.equal((await search.loadPage(50)).items.length, 13); assert.equal(search.stopReason, '')
   assert.equal((await measureSoftwareDirectory(nested)).fileCount, 63)
   assert.equal((await scanTree(nested, { storageProbe: probe })).files.length, 63)

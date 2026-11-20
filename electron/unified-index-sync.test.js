@@ -6,7 +6,7 @@ const path = require('node:path')
 const { createUnifiedIndex } = require('./unified-index')
 const { buildIndex } = require('./unified-index-scan')
 const { indexReader, stamp } = require('./unified-index-store')
-const { validatePoint, changedDirectories, reconcileChanges } = require('./unified-index-sync')
+const { validatePoint, changedDirectories, reconcileChanges, hasMetadataChanges } = require('./unified-index-sync')
 const { createChangeJournal } = require('./windows-change-journal')
 const probe = async () => ({ allowed: true })
 
@@ -28,6 +28,31 @@ async function fixture(t) {
     onSynchronized: async () => { state.changes++ }, ...options })
   return { base, root, directory, rootId, state, journal, create, update }
 }
+
+test('Concurrent metadata checks preserve change, missing-file and cancellation decisions', async t => {
+  const f = await fixture(t), files = Array.from({ length: 20 }, (_, index) => path.join(f.root, `check-${index}.tmp`))
+  await Promise.all(files.map(file => fs.writeFile(file, 'fixture')))
+  const filename = path.join(f.base, 'snapshot.sqlite'), state = await buildIndex(f.root, filename, { probe, native: false })
+  const snapshot = { filename, state }, plan = { paths: [], files, unresolved: 0 }
+  let active = 0, peak = 0
+  const concurrentProbe = async () => {
+    peak = Math.max(peak, ++active)
+    try { await new Promise(resolve => setImmediate(resolve)); return { allowed: true } } finally { active-- }
+  }
+  assert.equal(await hasMetadataChanges(snapshot, plan, { probe: concurrentProbe }), false)
+  assert.ok(peak > 1 && peak <= 8)
+  await fs.writeFile(files[17], 'changed')
+  assert.equal(await hasMetadataChanges(snapshot, plan, { probe }), true)
+  await fs.unlink(files[0])
+  assert.equal(await hasMetadataChanges(snapshot, { ...plan, files: [files[0]] }, { probe }), true)
+  assert.equal(await hasMetadataChanges(snapshot, { ...plan, files: [path.join(f.root, 'never-present.tmp')] }, { probe }), false)
+  const controller = new AbortController(), release = Promise.withResolvers(), started = Promise.withResolvers()
+  const pending = hasMetadataChanges(snapshot, { ...plan, files: files.slice(1) }, { signal: controller.signal, probe: async () => {
+    started.resolve(); await release.promise; return { allowed: true }
+  } })
+  await started.promise; controller.abort(); release.resolve()
+  await assert.rejects(pending, error => error.code === 'ABORT_ERR')
+})
 
 test('Persistent index catches creates, size changes and removals without another full traversal, including restart', async t => {
   const f = await fixture(t), original = path.join(f.root, 'old.tmp')
@@ -65,6 +90,19 @@ test('An unchanged journal reuses the same database and advances a small durable
   const readCount = f.state.reads.length, restarted = f.create(); t.after(() => restarted.dispose())
   assert.equal((await restarted.ensure(f.root)).state.journal.next, '20')
   assert.equal(f.state.reads.length, readCount)
+})
+
+test('A wide-identity baseline does not use a 64-bit journal to update records', async t => {
+  const f = await fixture(t)
+  const index = f.create({ scan: async (root, filename, config) => {
+    f.state.scans++
+    return { ...await buildIndex(root, filename, { probe, excludedRoots: config.excludedRoots }), wideIdentity: true }
+  } })
+  t.after(() => index.dispose())
+  const first = await index.ensure(f.root)
+  assert.equal(first.state.wideIdentity, true); assert.equal(first.state.journal, null); assert.equal(first.state.syncUnavailable, true)
+  await index.ensure(f.root, { refresh: true })
+  assert.equal(f.state.scans, 2)
 })
 
 test('Moved folders and deeply nested new files reconcile only the affected directories, never sibling trees', async t => {
@@ -118,6 +156,65 @@ test('Denied journal reads preserve the last snapshot and report stale data rath
   assert.equal((await index.ensure(f.root)).filename, initial.filename)
 })
 
+test('An unresolved change stays partial after later updates and restart', async t => {
+  const f = await fixture(t), index = f.create(); t.after(() => index.dispose())
+  const originalResolve = f.journal.resolve
+  f.journal.resolve = async (root, ids) => (await originalResolve(root, ids)).map(row => ['1234567', '7654321'].includes(row.id) ? { id: row.id, error: 5 } : row)
+  await index.ensure(f.root)
+  f.update([{ id: '1234567', parent: '7654321', reason: 0x80000001, directory: false }])
+  const uncertain = await index.ensure(f.root, { refresh: true })
+  assert.equal(uncertain.state.partial, true); assert.equal(uncertain.state.journalUnresolved, 1)
+  const target = path.join(f.root, 'later.tmp'); await fs.writeFile(target, 'later')
+  const id = String((await fs.lstat(target, { bigint: true })).ino); f.state.parents.set(id, target)
+  f.update([{ id, parent: f.rootId, reason: 0x80000100, directory: false }])
+  const later = await index.ensure(f.root, { refresh: true })
+  assert.equal(later.state.partial, true); assert.ok(later.state.journalUnresolved > 0)
+  await index.dispose()
+  const restarted = f.create(); t.after(() => restarted.dispose())
+  const restored = await restarted.ensure(f.root)
+  assert.equal(restored.state.partial, true); assert.ok(restored.state.journalUnresolved > 0)
+  assert.equal(await restarted.read(f.root, reader => reader.file(target).bytes), 5)
+})
+
+test('Unresolved-only changes on an already partial record advance safely without copying the database', async t => {
+  const f = await fixture(t), denied = path.join(f.root, 'denied'); await fs.mkdir(denied)
+  f.journal.resolve = async (_root, ids) => ids.map(id => ({ id, error: 5 }))
+  let scans = 0
+  const create = () => f.create({ scan: async (root, filename, config) => {
+    scans++
+    return buildIndex(root, filename, { excludedRoots: config.excludedRoots, probe: async target => target === denied ? { allowed: false, code: 'EACCES' } : { allowed: true } })
+  } })
+  const index = create(); t.after(() => index.dispose())
+  const first = await index.ensure(f.root); assert.equal(first.state.partial, true)
+  f.update([{ id: '1234567', parent: '7654321', reason: 0x80000001, directory: false }])
+  const updated = await index.ensure(f.root, { refresh: true })
+  assert.equal(updated.filename, first.filename); assert.equal(scans, 1)
+  assert.equal(updated.state.partial, true); assert.ok(updated.state.journalUnresolved > 0)
+  await index.dispose()
+  const restarted = create(); t.after(() => restarted.dispose())
+  const restored = await restarted.ensure(f.root)
+  assert.equal(restored.filename, first.filename); assert.equal(restored.state.partial, true)
+  assert.ok(restored.state.journalUnresolved > 0)
+})
+
+test('A failed cursor save never advances the live journal checkpoint', async t => {
+  const f = await fixture(t), index = f.create(); t.after(() => index.dispose())
+  const first = await index.ensure(f.root), previous = first.state.journal.next
+  f.update([])
+  const rename = fs.rename
+  const mocked = t.mock.method(fs, 'rename', async (source, target) => {
+    if (String(target).startsWith(f.directory) && path.basename(target).startsWith('volume-')) throw Object.assign(Error('fixture cursor write failed'), { code: 'EIO' })
+    return rename(source, target)
+  })
+  try { await assert.rejects(index.ensure(f.root, { refresh: true }), /fixture cursor write failed/) }
+  finally { mocked.mock.restore() }
+  const unchanged = await index.ensure(f.root)
+  assert.equal(unchanged.state.journal.next, previous)
+  assert.equal(unchanged.state.syncUnavailable, true)
+  const retried = await index.ensure(f.root, { refresh: true })
+  assert.equal(retried.state.journal.next, f.state.point.next)
+})
+
 test('Replacing a file with a directory and back keeps the new contents without ghost files or folders', async t => {
   const f = await fixture(t), target = path.join(f.root, 'same-name'), index = f.create(); t.after(() => index.dispose())
   await fs.writeFile(target, 'original'); const oldFile = String((await fs.lstat(target, { bigint: true })).ino)
@@ -167,6 +264,90 @@ test('One changed file among many siblings updates exactly that file without enu
   assert.equal(result.state.files, 300); assert.equal(result.state.synchronizedFiles, 1); assert.equal(result.state.synchronizedDirectories, 0)
   assert.equal(await index.read(f.root, reader => reader.file(target).bytes), 17)
   assert.equal(f.state.scans, 1)
+})
+
+test('A hardlink moved into the selected scope updates both its new and existing names', { skip: !require('./native-index-scan').supportedHost() }, async t => {
+  const f = await fixture(t), original = path.join(f.root, 'existing.tmp'), outside = path.join(f.base, 'outside.tmp'), moved = path.join(f.root, 'moved.tmp')
+  await fs.writeFile(original, 'hardlink fixture'); await fs.link(original, outside)
+  const filename = path.join(f.base, 'native-baseline.sqlite')
+  const state = await require('./scoped-index-scan').buildScopedIndex(f.root, filename, { scopes: [f.root] })
+  assert.equal(state.linksDerived, true)
+  const old = indexReader(filename)
+  try { assert.equal(old.file(original).links, 1) } finally { old.close() }
+  await fs.rename(outside, moved)
+  const next = path.join(f.base, 'native-updated.sqlite')
+  await reconcileChanges({ root: f.root, filename, state }, next,
+    { point: { id: '1', first: '0', next: '10' }, paths: [], files: [moved], recursive: new Set(), unresolved: 0, changedRecords: 1 }, { probe })
+  const reader = indexReader(next)
+  try { assert.equal(reader.file(original).links, 2); assert.equal(reader.file(moved).links, 2) } finally { reader.close() }
+})
+
+test('A large change queue processes newly discovered folders and reports remaining work accurately', async t => {
+  const f = await fixture(t), filename = path.join(f.base, 'queue-baseline.sqlite')
+  const state = await buildIndex(f.root, filename, { probe })
+  const nested = path.join(f.root, 'new-folder', 'nested'); await fs.mkdir(nested, { recursive: true })
+  await fs.writeFile(path.join(nested, 'deep.tmp'), 'deep')
+  const targets = Array.from({ length: 400 }, (_, i) => path.join(f.root, `change-${i}.tmp`))
+  for (let offset = 0; offset < targets.length; offset += 50) await Promise.all(targets.slice(offset, offset + 50).map(target => fs.writeFile(target, 'new')))
+  const pending = [], output = path.join(f.base, 'queue-updated.sqlite')
+  const result = await reconcileChanges({ root: f.root, filename, state }, output,
+    { point: { id: '1', first: '0', next: '10' }, paths: [], files: [path.dirname(nested), ...targets], recursive: new Set(), unresolved: 0, changedRecords: targets.length + 1 },
+    { probe, onProgress: value => pending.push(value.pendingDirectories) })
+  assert.equal(result.files, 401); assert.equal(result.synchronizedDirectories, 2)
+  assert.equal(pending[0], 401); assert.equal(pending.at(-1), 0); assert.ok(pending.every(value => value >= 0))
+  const reader = indexReader(output)
+  try { assert.equal(reader.page().total, 401); assert.ok(reader.file(path.join(nested, 'deep.tmp'))); assert.ok(reader.file(targets.at(-1))) }
+  finally { reader.close() }
+})
+
+test('Background reconciliation keeps the event loop responsive and cancellation preserves the original index', async t => {
+  const f = await fixture(t), keep = path.join(f.root, 'keep.tmp'), filename = path.join(f.base, 'worker-baseline.sqlite')
+  await fs.writeFile(keep, 'keep')
+  const state = await buildIndex(f.root, filename, { probe })
+  const targets = Array.from({ length: 80 }, (_, i) => path.join(f.root, `worker-change-${i}.tmp`))
+  await Promise.all(targets.map(target => fs.writeFile(target, 'fixture')))
+  const cancellation = new SharedArrayBuffer(4), flag = new Int32Array(cancellation), output = path.join(f.base, 'worker-candidate.sqlite')
+  const runner = require('./unified-index').createReconcileRunner({ idleMs: 20 })
+  let ticks = 0, progressSeen = false
+  const timer = setInterval(() => { ticks++ }, 10)
+  try {
+    await assert.rejects(runner.run({ root: f.root, filename, state }, output,
+      { point: { id: '1', first: '0', next: '10' }, paths: [], files: targets, recursive: new Set(), unresolved: 0, changedRecords: targets.length },
+      { cancellation, storageRoots: [], excludedRoots: [], onProgress: value => { if (value.files > 0) { progressSeen = true; Atomics.store(flag, 0, 1) } } }), { code: 'ABORT_ERR' })
+    const retried = path.join(f.base, 'worker-retried.sqlite')
+    const result = await runner.run({ root: f.root, filename, state }, retried,
+      { point: { id: '1', first: '0', next: '10' }, paths: [], files: targets, recursive: new Set(), unresolved: 0, changedRecords: targets.length },
+      { cancellation: new SharedArrayBuffer(4), storageRoots: [], excludedRoots: [] })
+    assert.equal(result.files, 81)
+    const refreshed = indexReader(retried)
+    try { assert.equal(refreshed.file(targets.at(-1)).bytes, 7) } finally { refreshed.close() }
+    await assert.rejects(runner.run({ root: f.root, filename: path.join(f.base, 'missing.sqlite'), state }, path.join(f.base, 'worker-failed.sqlite'),
+      { point: { id: '1', first: '0', next: '10' }, paths: [], files: [targets[0]], recursive: new Set(), unresolved: 0, changedRecords: 1 },
+      { cancellation: new SharedArrayBuffer(4), storageRoots: [], excludedRoots: [] }), { code: 'ENOENT' })
+    await new Promise(resolve => setTimeout(resolve, 60))
+    const afterIdle = await runner.run({ root: f.root, filename, state }, path.join(f.base, 'worker-after-idle.sqlite'),
+      { point: { id: '1', first: '0', next: '10' }, paths: [], files: [targets[0]], recursive: new Set(), unresolved: 0, changedRecords: 1 },
+      { cancellation: new SharedArrayBuffer(4), storageRoots: [], excludedRoots: [] })
+    assert.equal(afterIdle.files, 2)
+  } finally { clearInterval(timer); await runner.dispose() }
+  await assert.rejects(runner.run({ root: f.root, filename, state }, output, {}, { cancellation: new SharedArrayBuffer(4) }), /已停止/)
+  assert.equal(progressSeen, true); assert.ok(ticks > 0)
+  const reader = indexReader(filename)
+  try { assert.equal(reader.page().total, 1); assert.equal(reader.file(keep).bytes, 4); assert.equal(reader.file(targets[0]), null) }
+  finally { reader.close() }
+})
+
+test('Incremental reconciliation rejects an unselected sibling before copying records', async t => {
+  const f = await fixture(t), selected = path.join(f.root, 'selected'), outside = path.join(f.root, 'outside')
+  await fs.mkdir(selected); await fs.mkdir(outside)
+  const forbidden = path.join(outside, 'private.tmp'); await fs.writeFile(forbidden, 'outside')
+  const filename = path.join(f.base, 'scoped-baseline.sqlite')
+  const state = await require('./scoped-index-scan').buildScopedIndex(f.root, filename, { scopes: [selected], native: false, probe })
+  const output = path.join(f.base, 'unsafe-output.sqlite')
+  await assert.rejects(reconcileChanges({ root: f.root, filename, state }, output,
+    { point: { id: '1', first: '0', next: '10' }, paths: [], files: [forbidden], recursive: new Set(), unresolved: 0, changedRecords: 1 }, { probe }),
+  /超出原扫描范围/)
+  await assert.rejects(fs.stat(output), { code: 'ENOENT' })
 })
 
 test('Failed enumeration retains unseen files and old nested permission failures; cancellation never promotes changes', async t => {
@@ -221,27 +402,55 @@ test('Windows unprivileged journal reads observe create, rename and delete ident
   const resolved = await journal.resolve(volume, [parentId]); assert.equal(path.resolve(resolved[0].path), path.resolve(folder))
 })
 
-test('Real Windows journal and persisted index catch up after TV stops without another source traversal', { skip: process.platform !== 'win32' }, async t => {
-  const f = await fixture(t), volume = path.parse(f.root).root
+test('Real Windows journal catches up after restart or reports a conservative hardlink rebuild', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t), volume = path.parse(f.root).root, rebuildReasons = []
   function create() {
     const native = createChangeJournal()
-    return f.create({ changeJournal: { query: () => native.query(volume), read: (_root, ...args) => native.read(volume, ...args), resolve: (_root, ids) => native.resolve(volume, ids), dispose: () => native.dispose() } })
+    return f.create({ changeJournal: { query: () => native.query(volume), read: (_root, ...args) => native.read(volume, ...args), resolve: (_root, ids) => native.resolve(volume, ids), dispose: () => native.dispose() },
+      onProgress: value => { if (value.rebuildReason) rebuildReasons.push(value.rebuildReason) } })
+  }
+  function assertCatchup(previousScans, previousReasons) {
+    if (f.state.scans === previousScans) return
+    assert.equal(f.state.scans, previousScans + 1)
+    assert.ok(rebuildReasons.slice(previousReasons).some(reason => /文件链接发生变化/.test(reason)), 'An extra scan must have a hardlink-change reason')
+    t.diagnostic('The volume journal contained a hardlink change; the index safely rebuilt the scope.')
   }
   const first = create(), original = path.join(f.root, '实际同步_😀.tmp')
   try {
     await first.ensure(f.root)
     await fs.writeFile(original, 'created while running')
+    const beforeScans = f.state.scans, beforeReasons = rebuildReasons.length
     await first.ensure(f.root, { refresh: true })
     assert.equal(await first.read(f.root, reader => reader.file(original).bytes), 21)
-    assert.equal(f.state.scans, 1)
+    assertCatchup(beforeScans, beforeReasons)
   } finally { await first.dispose() }
   await fs.unlink(original)
   const replacement = path.join(f.root, '退出后新增.tmp'); await fs.writeFile(replacement, 'offline change')
   const second = create()
   try {
+    const beforeScans = f.state.scans, beforeReasons = rebuildReasons.length
     await second.ensure(f.root)
-    assert.equal(f.state.scans, 1)
+    assertCatchup(beforeScans, beforeReasons)
     assert.equal(await second.read(f.root, reader => reader.file(original)), null)
     assert.equal(await second.read(f.root, reader => reader.file(replacement).bytes), 14)
   } finally { await second.dispose() }
+})
+
+test('An unrelated real hardlink change conservatively rebuilds a legacy journal scope', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t), volume = path.parse(f.root).root, outside = path.join(f.base, 'outside')
+  await fs.mkdir(outside)
+  const original = path.join(outside, 'one.tmp'), linked = path.join(outside, 'link.tmp')
+  await fs.writeFile(original, 'outside fixture')
+  await fs.writeFile(path.join(f.root, 'keep.tmp'), 'inside fixture')
+  const native = createChangeJournal(), progress = []
+  const index = f.create({ changeJournal: { query: () => native.query(volume), read: (_root, ...args) => native.read(volume, ...args), resolve: (_root, ids) => native.resolve(volume, ids), dispose: () => native.dispose() }, onProgress: value => progress.push(value) })
+  try {
+    await index.ensure(f.root)
+    await fs.link(original, linked)
+    await index.ensure(f.root, { refresh: true })
+    assert.equal(f.state.scans, 2)
+    assert.ok(progress.some(value => /文件链接发生变化/.test(value.rebuildReason || '')))
+    assert.equal(await index.read(f.root, reader => reader.file(path.join(f.root, 'keep.tmp')).bytes), 14)
+    assert.equal(await fs.readFile(linked, 'utf8'), 'outside fixture')
+  } finally { await index.dispose() }
 })

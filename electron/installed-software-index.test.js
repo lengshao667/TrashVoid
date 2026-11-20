@@ -5,6 +5,7 @@ const {
   createInstalledSoftwareIndex,
   clearInstalledSoftwareIndex,
   installedSoftwareLocationCount,
+  installedSoftwareLocations,
   lookupInstalledSoftwareOwner,
   setInstalledSoftwareLocations
 } = require('./installed-software-index')
@@ -13,6 +14,20 @@ const { explainFile } = require('./file-explainer')
 const { fileActionPolicy } = require('./file-action-policy')
 
 test.afterEach(() => clearInstalledSoftwareIndex())
+
+test('Worker snapshots preserve ambiguous ownership without exposing mutable index state', () => {
+  const original = buildInstalledSoftwareLocations([
+    { name: 'First Fixture', location: 'D:\\Vendor\\SharedApp', identityVerified: true },
+    { name: 'Second Fixture', location: 'D:\\Vendor\\SharedApp', identityVerified: true }
+  ]).locations
+  setInstalledSoftwareLocations(original)
+  const snapshot = installedSoftwareLocations()
+  assert.equal(snapshot[0].ambiguous, true)
+  snapshot[0].names.pop()
+  assert.equal(lookupInstalledSoftwareOwner('D:\\Vendor\\SharedApp\\file.tmp').names.length, 2)
+  setInstalledSoftwareLocations(installedSoftwareLocations())
+  assert.equal(lookupInstalledSoftwareOwner('D:\\Vendor\\SharedApp\\file.tmp').ambiguous, true)
+})
 
 test('An install record names the owner of files and folders inside its own directory', () => {
   const built = buildInstalledSoftwareLocations([

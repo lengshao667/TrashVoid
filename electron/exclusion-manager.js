@@ -3,7 +3,6 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 
 const EXCLUSION_FILENAME = 'cleanup-exclusions.json'
-const MAX_EXCLUSIONS = 500
 const pendingWrites = new Map()
 
 function exclusionFilePath(userDataPath) {
@@ -18,7 +17,7 @@ async function readCleanupExclusions(userDataPath) {
   try {
     const document = JSON.parse(await fsp.readFile(exclusionFilePath(userDataPath), 'utf8'))
     if (document?.version !== 1 || !Array.isArray(document.items)) throw new Error('invalid-format')
-    if (document.items.some(item => typeof item?.path !== 'string' || !path.isAbsolute(item.path) || item.path.includes('\0'))) throw new Error('invalid-item')
+    if (document.items.some(item => typeof item?.path !== 'string' || !path.isAbsolute(item.path) || item.path.includes('\u0000'))) throw new Error('invalid-item')
     return document.items
   } catch (error) {
     if (error?.code === 'ENOENT') return []
@@ -56,17 +55,45 @@ function updateCleanupExclusions(userDataPath, change) {
 }
 
 async function addCleanupExclusion(userDataPath, targetPath) {
-  if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath) || targetPath.includes('\0')) throw new Error('Invalid exclusion path')
+  if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath) || targetPath.includes('\u0000')) throw new Error('这个位置无法加入忽略清单。')
   const normalized = normalizeTarget(targetPath)
   return updateCleanupExclusions(userDataPath, items => {
     if (items.some(item => normalizeTarget(item.path) === normalized)) return items
-    if (items.length >= MAX_EXCLUSIONS) throw new Error('忽略清单已满（最多 500 项），请先移除不再需要的忽略记录。原记录没有修改。')
     return [{ path: path.normalize(targetPath), addedAt: new Date().toISOString() }, ...items]
   })
 }
 
+// One write for a whole batch: ignoring forty selected files one at a time
+// rewrites the list forty times and can leave it half updated when a write fails.
+async function addCleanupExclusions(userDataPath, targetPaths) {
+  if (!Array.isArray(targetPaths) || !targetPaths.length) throw new Error('没有选择要忽略的文件。')
+  const candidates = targetPaths.map(value => {
+    const targetPath = typeof value === 'string' ? value : value?.path
+    if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath) || targetPath.includes('\u0000')) throw new Error('这个位置无法加入忽略清单。')
+    const groupId = typeof value?.groupId === 'string' ? value.groupId : undefined
+    const groupName = typeof value?.groupName === 'string' ? value.groupName : undefined
+    return { path: path.normalize(targetPath), ...(groupId && groupName ? { groupId, groupName } : {}) }
+  })
+  return updateCleanupExclusions(userDataPath, items => {
+    const seen = new Set(items.map(item => normalizeTarget(item.path))), added = []
+    for (const candidate of candidates) {
+      const key = normalizeTarget(candidate.path)
+      if (seen.has(key)) continue
+      seen.add(key); added.push(candidate)
+    }
+    if (!added.length) return items
+    return [...added.map(candidate => ({ ...candidate, addedAt: new Date().toISOString() })), ...items]
+  })
+}
+
 async function removeCleanupExclusion(userDataPath, targetPath) {
-  if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath) || targetPath.includes('\0')) throw new Error('Invalid exclusion path')
+  if (targetPath && typeof targetPath === 'object' && typeof targetPath.groupId === 'string' && targetPath.groupId) {
+    return updateCleanupExclusions(userDataPath, items => {
+      const remaining = items.filter(item => item.groupId !== targetPath.groupId)
+      return remaining.length === items.length ? items : remaining
+    })
+  }
+  if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath) || targetPath.includes('\u0000')) throw new Error('这个位置无法加入忽略清单。')
   const normalized = normalizeTarget(targetPath)
   return updateCleanupExclusions(userDataPath, items => {
     const remaining = items.filter(item => normalizeTarget(item.path) !== normalized)
@@ -75,34 +102,40 @@ async function removeCleanupExclusion(userDataPath, targetPath) {
 }
 
 function applyCleanupExclusions(result, exclusions) {
+  let excluded
   return {
     ...result,
     cleanupGroups: result.cleanupGroups.map((group) => ({
       ...group,
-      items: filterCleanupItems(group.items, exclusions)
+      items: group.items.filter(item => !(excluded ||= createExclusionMatcher(exclusions))(item.path))
     }))
   }
 }
 
-function filterCleanupItems(items, exclusions) {
+function createExclusionMatcher(exclusions) {
   const excludedPaths = new Set(exclusions.map((item) => normalizeTarget(item.path)))
-  // Walk path components against a precomputed set: folder exclusion without
-  // repeatedly normalizing all 500 roots for every scanned file.
-  return items.filter(item => {
-    let current = normalizeTarget(item.path)
+  return target => {
+    let current = normalizeTarget(target)
     while (true) {
-      if (excludedPaths.has(current)) return false
+      if (excludedPaths.has(current)) return true
       const parent = path.win32.dirname(current)
-      if (parent === current) return true
+      if (parent === current) return false
       current = parent
     }
-  })
+  }
+}
+
+function filterCleanupItems(items, exclusions) {
+  const excluded = createExclusionMatcher(exclusions)
+  return items.filter(item => !excluded(item.path))
 }
 
 module.exports = {
   listCleanupExclusions,
   addCleanupExclusion,
+  addCleanupExclusions,
   removeCleanupExclusion,
   applyCleanupExclusions,
+  createExclusionMatcher,
   filterCleanupItems
 }

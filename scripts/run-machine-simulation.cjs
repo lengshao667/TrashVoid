@@ -36,7 +36,7 @@ async function main() {
     ['backend',['--test','--test-concurrency=1','--test-reporter=spec','electron/**/*.test.js'],180000],
     ['machine-profiles',['scripts/verify-machine-profiles.cjs'],30000],
     ['build',[bin('vite','bin/vite.js'),'build'],120000],
-    ...['verify-drive-state','verify-readable-lists','verify-cleanup-confirmation','verify-search-groups','verify-result-layout','verify-uninstall-flow']
+    ...['verify-drive-state','verify-readable-lists','verify-cleanup-confirmation','verify-search-groups','verify-uninstall-flow']
       .map(name=>[name,['scripts/'+name+'.cjs'],180000]),
     ['native-uninstall-recovery',['scripts/verify-native-uninstall.cjs'],180000],
     ['desktop-ipc',['scripts/verify-uninstall-ipc.cjs','--production'],180000],

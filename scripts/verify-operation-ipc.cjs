@@ -107,7 +107,10 @@ async function run() {
       const code = await new Promise((resolve, reject) => { scheduled.on('error', reject); scheduled.on('close', resolve) })
       assert.equal(code, 0, stderr)
     } finally { clearTimeout(timer) }
-    const history = JSON.parse(await fs.readFile(path.join(root, 'user-data/schedule-history.json'), 'utf8'))
+    let historyText
+    try { historyText = await fs.readFile(path.join(root, 'user-data/schedule-history.json'), 'utf8') }
+    catch (error) { console.error('SCHEDULED-STDERR:', stderr.slice(-1500)); throw error }
+    const history = JSON.parse(historyText)
     assert.equal(history.runs[0].status, 'skipped'); assert.equal(history.runs[0].count, 0)
     assert.match(history.runs[0].error, /正在进行/)
     await assert.rejects(fs.stat(path.join(root, 'unexpected-scan.txt')), { code: 'ENOENT' })

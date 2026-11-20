@@ -81,7 +81,7 @@ test('Stopping a capacity scan reports cancellation instead of claiming completi
   assert.equal((await fs.stat(path.join(root, 'one.bin'))).size, 2)
 })
 
-test('Capacity scan collects bounded installer and large-file candidates during the same traversal', async t => {
+test('Capacity scan collects bounded large-file candidates during the same traversal', async t => {
   const root = await fixture(t)
   await fs.writeFile(path.join(root, 'Tool-setup.exe'), Buffer.alloc(11))
   const large = await fs.open(path.join(root, 'large.bin'), 'w')
@@ -89,9 +89,10 @@ test('Capacity scan collects bounded installer and large-file candidates during 
   await large.close()
   await fs.writeFile(path.join(root, 'small.txt'), Buffer.alloc(3))
   const result = await scanCapacity(root)
-  assert.equal(result.adviceCandidates.some(item => item.name === 'Tool-setup.exe'), true)
-  assert.equal(result.adviceCandidates.some(item => item.name === 'large.bin'), true)
-  assert.equal(result.adviceCandidates.some(item => item.name === 'small.txt'), false)
+  assert.equal(result.largeCandidates.some(item => item.name === 'Tool-setup.exe'), true)
+  assert.equal(result.largeCandidates.some(item => item.name === 'large.bin'), true)
+  assert.equal(result.candidateStats.observedFiles, 3)
+  assert.equal(result.candidateStats.topLimit, 50)
 })
 
 test('Incremental capacity scan reuses unchanged roots and rescans changed roots', async t => {

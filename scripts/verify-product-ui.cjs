@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
@@ -45,6 +46,8 @@ async function run() {
       }
     }, { items })
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
+    await revealWorkspaceTools(page)
+    await page.locator('.workspace-nav').getByRole('button', { name: '文件识别', exact: true }).click()
     let checks = 0
     for (const [index, item] of items.entries()) {
       await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(item.path)
@@ -70,19 +73,21 @@ async function run() {
       window.trashVoidAPI.aiAnalyze = async () => { window.manualAnalyzeCalls++; throw Error('No live model call') }
     }, { items, previews })
     await page.setViewportSize({ width: 1180, height: 800 })
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav').getByRole('button', { name: '搜索', exact: true }).click()
     await page.getByRole('textbox', { name: '搜索名称或路径' }).fill('game')
     await page.locator('.search-page').getByRole('button', { name: '搜索', exact: true }).click()
-    await aiRecognition(page, page.locator('.search-result').first(), '识别')
-    await page.getByText(/本次补充的身份字段/).waitFor()
-    assert.match(await page.locator('.el-message-box').innerText(), /产品名称：界面测试游戏/)
-    assert.match(await page.locator('.el-message-box').innerText(), /配套组件的制作方：NW\.js authors/)
-    assert.doesNotMatch(await page.locator('.el-message-box').innerText(), /SECRET-ACCOUNT-UI/)
-    await page.getByRole('button', { name: '取消', exact: true }).click()
-    assert.equal(await page.evaluate(() => window.manualAnalyzeCalls), 0)
+    const workbench = await aiRecognition(page, page.locator('.search-result').first(), '识别')
+    await workbench.getByText('No live model call', { exact: true }).waitFor()
+    assert.match(await workbench.innerText(), /不发送文件名.*正文.*目录清单/)
+    assert.equal(previews[0].productIdentity.name, '界面测试游戏')
+    assert.equal(previews[0].productIdentity.componentProducer, 'NW.js authors')
+    assert.doesNotMatch(await workbench.innerText(), /SECRET-ACCOUNT-UI/)
+    await workbench.getByRole('button', { name: '关闭', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.manualAnalyzeCalls), 1)
     checks++
     console.log(JSON.stringify({ passed: true, noExternalModelCall: true, checks,
-      tests: ['program and config roles', 'local/AI identity consistency', 'no duplicate purpose or delete entry', 'two window sizes', 'no configuration body leakage', 'manual identity preview and cancellation'], output }))
+      tests: ['program and config roles', 'local/AI identity consistency', 'no duplicate purpose or delete entry', 'two window sizes', 'no configuration body leakage', 'manual identity preview and failure feedback'], output }))
   } finally { await browser.close(); await server.close() }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })

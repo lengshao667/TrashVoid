@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
@@ -21,6 +22,16 @@ export default defineConfig(({ command }) => ({
     this.emitFile({ type: 'asset', fileName: 'source-version.json', source: JSON.stringify({ sourceVersion: rendererSourceStamp, buildId, version }) })
   } }],
   define: { __APP_VERSION__: JSON.stringify(version), __BUILD_ID__: JSON.stringify(buildId) },
+  build: {
+    rollupOptions: {
+      // The low-disk reminder is its own small page so it can open as a card
+      // without booting the whole app shell.
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        'space-alert': fileURLToPath(new URL('./space-alert.html', import.meta.url))
+      }
+    }
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

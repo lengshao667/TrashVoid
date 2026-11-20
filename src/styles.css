@@ -1,4 +1,6 @@
 :root {
+  --label: #17243a;
+  --text-body: 13px;
   --bg: #ffffff;
   --panel: #ffffff;
   --panel-2: #f5f6f8;
@@ -9,10 +11,18 @@
   --accent-hover: #00278c;
   --accent-soft: #edf1fa;
   --sidebar-bg: #f5f6f8;
-  --sidebar-width: 174px;
-  --page-gutter: 28px;
-  --page-block: 28px;
-  --page-section-gap: 22px;
+  --sidebar-width: 202px;
+  --floating-radius: 12px;
+  --floating-shadow: 0 12px 36px rgba(31, 56, 103, .16);
+  --page-gutter: 24px;
+  --page-block: 22px;
+  --page-section-gap: 18px;
+  /* Shared vertical rhythm: blocks between page sections, groups inside a
+     section, and the padding of one list row. Pages must reuse these instead
+     of inventing their own numbers. */
+  --page-block-gap: 20px;
+  --page-group-gap: 16px;
+  --row-pad: 6px;
   --green: var(--accent);
   --green-soft: var(--accent);
   --amber: #9b6517;
@@ -60,7 +70,7 @@ input {
   min-height: 100dvh;
 }
 .app-shell.has-workspace-nav { padding-left: var(--sidebar-width); }
-@media (max-width:1050px) { :root { --sidebar-width:56px; --page-gutter:20px; } }
+@media (max-width:1050px) { :root { --sidebar-width:76px; --page-gutter:20px; } }
 @media (max-width:760px) { :root { --page-gutter:16px; } }
 @media (max-height:800px) { :root { --page-block:20px; --page-section-gap:16px; } }
 
@@ -96,23 +106,35 @@ input {
 }
 .workspace-panel > *, .workspace-content > * { flex-shrink: 0; }
 .workspace-panel > .el-button, .workspace-content > .el-button { align-self: flex-start; margin-left: 0; }
+/* The heading holds one line of text plus the page actions, so it is sized to
+   that content instead of being pushed apart by a tall default line box. */
 .workspace-heading {
   display: flex;
   flex: 0 0 auto;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: 8px 16px;
+  min-height: 40px;
   margin: 0 0 var(--page-section-gap);
 }
 .workspace-heading > div { min-width: 0; }
 .workspace-heading h1, .workspace-heading h2 {
   margin: 0;
   font-size: 22px;
-  font-weight: 650;
-  line-height: 1.5;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
 }
 .workspace-heading > div > p, .workspace-heading > p { margin: 4px 0 0; font-size: 12px; line-height: 1.65; color: var(--muted); }
+/* One explanation line per page, then the actions on a row of their own so
+   buttons never sit inside a sentence. */
+.workspace-lead { margin: 0 0 var(--page-block-gap); font-size: 12px; line-height: 1.65; color: var(--muted); max-width: 96ch; }
+.page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.page-actions:empty { display: none; }
+/* Sections stack with the shared block gap; groups inside one with the group gap. */
+.workspace-stack { display: flex; flex-direction: column; gap: var(--page-block-gap); }
+.workspace-group-stack { display: flex; flex-direction: column; gap: var(--page-group-gap); }
 .workspace-empty {
   display: flex;
   flex: 1;
@@ -283,7 +305,7 @@ input {
   min-width: var(--data-min-width);
   align-items: center;
   gap: 12px;
-  padding: 9px 12px;
+  padding: var(--row-pad) 12px;
 }
 
 .data-head {
@@ -322,7 +344,7 @@ input {
 /* Reading-oriented lists: grow rows for real content instead of hiding it behind ellipses. */
 .readable-table { --data-min-width: 820px; border-radius: 10px; }
 .readable-table .data-head { padding: 12px 16px; gap: 16px; line-height: 1.5; background: var(--panel-2); }
-.readable-table .data-row { min-height: 88px; padding: 16px; gap: 16px; align-items: start; line-height: 1.6; }
+.readable-table .data-row { min-height: 80px; padding: var(--row-pad) 16px; gap: 16px; align-items: start; line-height: 1.6; }
 .readable-table .data-title,
 .readable-table .data-subtitle,
 .readable-table .data-ellipsis,
@@ -339,6 +361,10 @@ input {
 .readable-table .data-row:hover { background: #f7f9fc; }
 .data-action-note { display: inline-block; padding: 5px 8px; border-radius: 6px; background: #f0f4f7; color: #5e7187; font-size: 12px; line-height: 1.5; }
 
-.workspace-panel h1 { font-size:22px; font-weight:650; }
+.workspace-panel h1 { font-size:22px; font-weight:700; color:var(--text); }
 .advanced-entry.el-button { color:var(--accent); border-color:#d4def2; border-radius:5px; }
 .advanced-entry.el-button:hover { color:var(--accent-hover); border-color:#b5c2e8; background:var(--accent-soft); transform:none; }
+
+/* Shared material and spacing; each workspace keeps its own composition. */
+.workspace-page{--page-block:30px;--page-section-gap:24px;--page-gutter:30px}.workspace-heading h1{font-size:24px;letter-spacing:-.5px}.workspace-page .el-button{border-radius:8px}.workspace-page .data-row{padding-block:16px}.workspace-page .workspace-empty{border:0;background:var(--panel-2);border-radius:12px;min-height:240px}.monitor-totals{gap:36px!important;padding:14px 0!important}.monitor-totals strong{display:block;margin:9px 0 0!important;font-size:28px!important;font-weight:500}.monitor-help{color:var(--muted);font-size:12px;margin-bottom:12px}.monitor-help summary{cursor:pointer;width:fit-content}.monitor-help summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.identify-panel{max-width:1000px;margin:20px auto 0}.identify-page .inspector-entry{padding:24px 0}.more-page{max-width:1080px}.advanced-page .feature-grid{gap:14px}.advanced-page .feature-card{border-radius:12px}.space-page .capacity-overview strong{display:block;font-size:24px;font-weight:500;margin:8px 0}.space-page .capacity-overview{gap:32px}.space-page .directory-browser{border-top:1px solid var(--line);padding-top:24px}
+@media(max-width:760px){.workspace-page{--page-block:22px;--page-gutter:18px}.workspace-heading h1{font-size:22px}}

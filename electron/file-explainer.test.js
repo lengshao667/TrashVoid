@@ -221,13 +221,15 @@ test('Installers use a conditional everyday recommendation', () => {
   assert.match(summary, /建议删除/)
 })
 
-test('Unknown files remain conservative and point to location lookup', () => {
+test('Unknown files remain conservative and point to AI recognition instead of a location lookup', () => {
   const explanation = explainFile({
     name: 'a7f21c9b.dat',
     path: 'D:\\Misc\\a7f21c9b.dat'
   })
   const summary = buildPlainSummary(explanation, 'safe')
 
-  assert.match(summary, /不建议删除/)
-  assert.match(summary, /查找位置/)
+  assert.match(summary, /先别删/)
+  assert.match(summary, /AI 进一步识别/)
+  assert.doesNotMatch(summary, /查找位置|查看位置/)
+  assert.doesNotMatch(explanation.result, /查看所在位置|所属软件/)
 })

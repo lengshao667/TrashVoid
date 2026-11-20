@@ -8,7 +8,9 @@ function webUrl(value) {
   if (typeof value !== 'string' || value.length > 4096 || /[\x00-\x1f]/.test(value)) return null
   try {
     const url = new URL(value)
-    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null
+    // Only TLS links leave the app; plain http could be swapped in transit and
+    // the window would follow it with the same trusted-process permissions.
+    if (url.protocol !== 'https:' || url.username || url.password) return null
     return url.href
   } catch { return null }
 }

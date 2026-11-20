@@ -1,0 +1,37 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createCleanupProgress } = require('./cleanup-progress')
+
+test('Cleanup progress sends the first and latest updates without losing completion', async () => {
+  const received = [], progress = createCleanupProgress(value => received.push(value.completed))
+  progress.update({ completed: 0, total: 10000 })
+  for (let i = 1; i < 10000; i++) progress.update({ completed: i, total: 10000 })
+  assert.deepEqual(received, [0])
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.deepEqual(received, [0, 9999])
+  progress.update({ completed: 10000, total: 10000 })
+  progress.close()
+  progress.update({ completed: 10001, total: 10000 })
+  assert.deepEqual(received, [0, 9999, 10000])
+})
+
+test('Closing flushes pending progress, and a closed or failing recipient is harmless', async () => {
+  const received = [], progress = createCleanupProgress(value => received.push(value.completed))
+  progress.update({ completed: 0, total: 10 })
+  progress.update({ completed: 4, total: 10 })
+  progress.close()
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.deepEqual(received, [0, 4])
+  const unavailable = createCleanupProgress(() => { throw Error('window closed') })
+  assert.doesNotThrow(() => { unavailable.update({ completed: 0, total: 10 }); unavailable.update({ completed: 1, total: 10 }); unavailable.close() })
+})
+
+test('Completion replaces a pending update without sending older progress later', async () => {
+  const received = [], progress = createCleanupProgress(value => received.push(value.completed))
+  progress.update({ completed: 0, total: 10 })
+  progress.update({ completed: 4, total: 10 })
+  progress.update({ completed: 10, total: 10 })
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.deepEqual(received, [0, 10])
+  progress.close()
+})

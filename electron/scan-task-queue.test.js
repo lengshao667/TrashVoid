@@ -34,6 +34,20 @@ test('Cancelled queued task never starts and active cancellation holds the slot 
   assert.deepEqual(events, ['actual-stop', 'next-start']); assert.equal(queue.busy(), false)
 })
 
+test('Cancellation after a result is produced disposes it before the next task starts', async () => {
+  const queue = createScanTaskQueue(), controller = new AbortController(), ready = Promise.withResolvers(), release = Promise.withResolvers(), events = []
+  const current = queue.run(request(controller.signal), async () => {
+    ready.resolve(); await release.promise
+    return { dispose: async () => { await tick(); events.push('disposed') } }
+  })
+  const cancelled = assert.rejects(current, { code: 'ABORT_ERR' })
+  await ready.promise
+  const next = queue.run(request(), () => { events.push('next') })
+  controller.abort(); release.resolve()
+  await Promise.all([cancelled, next])
+  assert.deepEqual(events, ['disposed', 'next'])
+})
+
 test('Disposal rejects queued work and waits for the actual running reader to finish', async () => {
   const queue = createScanTaskQueue(), first = Promise.withResolvers()
   const a = queue.run(request(), async signal => { await first.promise; assert.equal(signal.aborted, true) })

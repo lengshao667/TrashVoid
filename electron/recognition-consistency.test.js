@@ -56,7 +56,7 @@ test('Offline, external search and native search receive the same explicit core 
     await service.save({ enabled: true, provider: mode === 'native' ? 'qwen' : 'compatible', baseUrl: 'https://example.invalid/v1', model: 'fixture', key: 'FAKE', searchProvider: mode === 'external' ? 'tavily' : 'none', searchKey: mode === 'external' ? 'FAKE' : '' })
     await service.analyze(target)
     const messages = captured.messages || captured.input.messages, instructions = messages[0].content
-    for (const rule of [/统一识别策略/, /Windows、ProgramData 或 AppData 路径不能单独证明系统归属/, /清理结论另起一段/, /不是删除教程/, /不能为了字数省略风险/, /网络资料不能否定已验证的文件格式/]) assert.match(instructions, rule, mode)
+    for (const rule of [/统一识别策略/, /Windows、ProgramData 或 AppData 路径不能单独证明系统归属/, /删了会怎样：/, /不是删除教程/, /不能为了字数省略风险/, /网络资料不能否定已验证的文件格式/]) assert.match(instructions, rule, mode)
     if (mode === 'offline') { assert.match(instructions, /当前没有联网搜索/); assert.doesNotMatch(instructions, /先按网页证据|请联网核对|请联网搜索/) }
     else assert.match(instructions, /匹配的网页/)
     if (mode === 'external') assert.equal(messages[0].role, 'system')

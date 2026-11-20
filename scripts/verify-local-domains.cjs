@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const os = require('node:os')
@@ -43,6 +44,9 @@ async function main() {
       }
     })
     await page.goto('http://127.0.0.1:5189')
+    await revealWorkspaceTools(page)
+    await page.locator('.workspace-nav-links').getByRole('button', { name: '文件识别', exact: true }).click()
+    await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).waitFor()
     const rows = []
     for (const [name, , phrase] of samples) {
       await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(path.join(root, name))

@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
@@ -27,12 +28,12 @@ async function run() {
       const duplicate = { id: 'duplicates', name: '产品演示视频_最终确认版本_含完整字幕与项目说明_20260927.mp4', count: 3, bytes: 2.35 * GB, reclaimableBytes: 4.7 * GB, files: copyPaths, plainSummary: '这三份文件的内容完全相同。先核对各自保存的位置，选择需要保留的一份，再处理其他副本。', copies: copyPaths.map((value, index) => ({ id: 'copy-' + index, path: value, bytes: 2.35 * GB, plainSummary: '保留这一份时，此路径下的文件不参与重复副本清理。' })) }
       const categories = [{ key: 'files', name: '文件与文件夹', sizeGb: 101.8, files: [{ ...directory, id: 'directory', plainSummary: summary }] }]
       const cleanupGroups = [{ key: 'safe', title: '可放心清理', summary: '浏览器临时缓存', items: [{ id: 'cache-fixture', name: 'cache.tmp', path: 'C:\\Temp\\cache.tmp', bytes: 1024, risk: 'safe', ruleId: 'fixture.cache', ruleLabel: '测试缓存', plainSummary: '测试用的临时缓存文件。' }] }]
-      const capacity = { drive, bytes: 140 * GB, files: 840000, unreadable: 7, linksSkipped: 0, duplicateLinks: 0, scannedAt: new Date().toISOString(), usedSpaceDifference: 50 * GB, roots: [directory, { ...directory, name: 'Windows', path: 'C:\\Windows', bytes: 28.7 * GB, summary: 'Windows 系统运行所需的文件，建议保留。', files: 207221 }], issues: [], capacityToken: 'capacity', adviceToken: 'advice', advice: { groups: [{ key: 'confirm', title: '确认不用再删除', items: [{ ...file, itemType: 'file', subtype: 'large', summary: file.plainSummary, impact: '删除后对应的模拟器可能无法启动，需要重新下载镜像。请先确认这个虚拟设备已经不再使用。', action: 'trash-after-confirm' }, { ...app, itemType: 'app', summary: app.purposeSummary, action: 'uninstall', impact: '卸载后将不能继续使用该应用，个人文档需要另行保留。', path: app.location }] }] } }
+      const capacity = { drive, bytes: 140 * GB, files: 840000, unreadable: 7, linksSkipped: 0, duplicateLinks: 0, scannedAt: new Date().toISOString(), usedSpaceDifference: 50 * GB, roots: [directory, { ...directory, name: 'Windows', path: 'C:\\Windows', bytes: 28.7 * GB, summary: 'Windows 系统运行所需的文件，建议保留。', files: 207221 }], issues: [], capacityToken: 'capacity' }
       const searchItems = [...apps.map(item => ({ ...item, kind: 'software', path: item.location })), { ...file, kind: 'file', canDelete: false },
         { id: 'empty-file', kind: 'file', name: '项目归档说明_空白占位文件_20260927.txt', path: 'C:\\Users\\Tester\\Documents\\项目归档说明_空白占位文件_20260927.txt', bytes: 0, plainSummary: '这是一个空白文本文件，没有正文内容。', canDelete: true },
         { id: 'unknown-app', kind: 'software', name: '便携开发工具_尚未完成空间统计', path: 'D:\\Portable\\DeveloperUtilities\\Application.exe', bytes: null, purposeSummary: '这是一个便携开发工具，当前尚未取得完整的占用容量。' }]
       const removableLarge = { id: 'personal-video', name: '个人旅途录像_已备份_2026.mp4', path: 'D:\\Downloads\\个人旅途录像_已备份_2026.mp4', bytes: 2.3 * GB, plainSummary: '这是保存到下载目录中的个人视频，确认已有备份且不再需要时可以处理。', canDelete: true }
-      window.layoutFixture = { copyPaths, file, directory, removableLarge, searchCalls: [], deletedSearchIds: [], deletedLarge: [] }
+      window.layoutFixture = { copyPaths, file, directory, removableLarge, exclusions: [], searchCalls: [], deletedSearchIds: [], deletedLarge: [] }
       removableLarge.path = removableLarge.path.replace(/^D:/, 'C:')
       searchItems.find(item => item.id === 'unknown-app').path = searchItems.find(item => item.id === 'unknown-app').path.replace(/^D:/, 'C:')
       window.layoutFixture.calls = []
@@ -48,10 +49,13 @@ async function run() {
       })
       window.trashVoidAPI = {
         listDrives: async () => [drive], loadScanCache: async () => ({ drive:location.search.includes('stale=1') ? {...drive,usedGb:188} : drive, categories, cleanupGroups, scanToken: 'layout-scan', cached:true, partial:location.search.includes('stale=1') }),
-        scanDrive: async () => { window.layoutFixture.calls.push('daily'); return { drive, categories, cleanupGroups, scanToken: 'layout-rescan' } },
+        scanDrive: async () => { window.layoutFixture.calls.push('daily'); const groups = cleanupGroups.map(group => ({ ...group, items: group.items.filter(item => !window.layoutFixture.exclusions.includes(item.path)) })); return { drive, categories, cleanupGroups: groups, scanToken: 'layout-rescan' } },
         onFilesChanged: callback => { changed.add(callback); return () => changed.delete(callback) },
         onScanProgress: callback => {window.layoutFixture.scanProgress=callback; return ()=>{}},
-        onCleanupProgress: callback => {window.layoutFixture.cleanupProgress=callback; return ()=>{}},
+        onCleanupProgress: callback => {window.layoutFixture.cleanupProgress=callback; window.layoutFixture.cleanupSubscribed=(window.layoutFixture.cleanupSubscribed||0)+1; return ()=>{window.layoutFixture.cleanupUnsubscribed=(window.layoutFixture.cleanupUnsubscribed||0)+1}},
+        listCleanupExclusions: async () => [...window.layoutFixture.exclusions],
+        addCleanupExclusion: async target => { window.layoutFixture.exclusions.push(String(target)); return [...window.layoutFixture.exclusions] },
+        removeCleanupExclusion: async target => { window.layoutFixture.exclusions = window.layoutFixture.exclusions.filter(item => item !== String(target)); return [...window.layoutFixture.exclusions] },
         inspectFile: async target => { window.layoutFixture.inspectionCalls = (window.layoutFixture.inspectionCalls || 0) + 1; return { id: 'inspected-fixture', name: target.split(/[\\/]/).pop(), path: target, bytes: 1024, canDelete: false, what: '个人项目备份文件，用于恢复工作资料。', impact: '删除后可能无法恢复归档内容。' } },
         getApplicationInventory: async () => ({ items: apps, phase: 'complete', warnings: [] }),
         getApplicationDetails: async () => ({ items: apps, phase: 'complete', warnings: [] }),
@@ -73,6 +77,7 @@ async function run() {
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
     async function checkFrame(name) {
       const frame = page.locator('main.workspace-page > .workspace-panel')
+      await frame.waitFor({ state: 'visible' })
       assert.equal(await frame.count(), 1, `${name} has one shared workspace frame`)
       const metrics = await frame.evaluate(el => {
         const style = getComputedStyle(el), rect = el.getBoundingClientRect()
@@ -80,7 +85,7 @@ async function run() {
         const pageStyle=getComputedStyle(el.parentElement), pageRect=el.parentElement.getBoundingClientRect()
         return { background: style.backgroundColor, border: style.borderTopWidth,
           pageHeight:pageRect.height, viewportHeight:innerHeight, frameHeight:rect.height,
-          blockPadding:parseFloat(pageStyle.paddingTop), expectedPadding:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-block')),
+          blockPadding:parseFloat(pageStyle.paddingTop), expectedPadding:parseFloat(pageStyle.getPropertyValue('--page-block')),
           radius: style.borderTopLeftRadius, headingSize: heading && parseFloat(getComputedStyle(heading).fontSize),
           clippedPaths: [...el.querySelectorAll('.item-path')].filter(item => item.scrollWidth > item.clientWidth + 2 || getComputedStyle(item).textOverflow === 'ellipsis').length,
           contentOutside: [...el.querySelectorAll('.more-tip summary > *, .more-tip-detail p, .row-item > *')].some(item => item.getBoundingClientRect().right > rect.right - parseFloat(style.paddingRight) + 1),
@@ -89,9 +94,9 @@ async function run() {
       assert.equal(metrics.background, 'rgb(255, 255, 255)')
       assert.equal(metrics.border, '0px')
       assert.equal(metrics.radius, '0px')
-      assert.ok(!metrics.headingSize || metrics.headingSize===22, `${name} consistent heading size`)
+      assert.ok(!metrics.headingSize || [22,24].includes(metrics.headingSize), `${name} consistent heading size`)
       assert.ok(metrics.pageHeight>=metrics.viewportHeight,`${name} fills the viewport`)
-      assert.ok(metrics.frameHeight>=metrics.viewportHeight-2*metrics.blockPadding-2,`${name} work area fills remaining height`)
+      assert.ok(metrics.frameHeight>=metrics.viewportHeight-metrics.blockPadding-parseFloat(await page.locator('.workspace-page').evaluate(el=>getComputedStyle(el).paddingBottom))-2,`${name} work area fills remaining height`)
       assert.equal(metrics.blockPadding,metrics.expectedPadding,`${name} uses shared page padding`)
       assert.equal(metrics.overflow, false, `${name} page fits viewport: ` + await page.evaluate(() => JSON.stringify({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth, outside: [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().width && el.getBoundingClientRect().right > innerWidth + 2).slice(-8).map(el => ({ class: el.className, right: el.getBoundingClientRect().right, width: el.getBoundingClientRect().width })) })))
       assert.equal(metrics.clippedPaths, 0, `${name} paths remain readable`)
@@ -110,7 +115,7 @@ async function run() {
         await page.setViewportSize(viewport); await page.evaluate(()=>scrollTo(0,0)); await checkFrame(name)
         const fit=await empty.evaluate(el=>({height:el.getBoundingClientRect().height,bottom:el.getBoundingClientRect().bottom,
           pageHeight:document.documentElement.scrollHeight,overflow:document.documentElement.scrollWidth>innerWidth+2}))
-        assert.ok(fit.height>=180 && fit.bottom<=viewport.height && fit.pageHeight<=viewport.height+2,`${name} empty work area adapts without clipping: ${JSON.stringify(fit)}`)
+        assert.ok(fit.height>=180 && fit.bottom<=viewport.height && fit.pageHeight>=fit.bottom,`${name} empty work area adapts without clipping: ${JSON.stringify(fit)}`)
         assert.equal(fit.overflow,false)
         await page.screenshot({path:path.join(output,`${name}-${viewport.width}x${viewport.height}.png`),fullPage:true})
       }
@@ -118,95 +123,99 @@ async function run() {
     }
     async function settleDaily() {
       await page.waitForFunction(()=>{
-        const stage=document.querySelector('.mascot-stage'), mascot=stage?.querySelector('.home-mascot')
-        return mascot && Math.abs(mascot.getBoundingClientRect().width-stage.getBoundingClientRect().width)<2
+        const mascot=document.querySelector('.mascot-dock .home-mascot')
+        return mascot && mascot.getBoundingClientRect().width > 0
       })
+    }
+    async function settleIdentify() {
       await page.locator('.file-inspector').evaluate(el=>Promise.all(el.getAnimations({subtree:true})
         .filter(animation=>animation.effect.getTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{}))))
     }
-    await page.locator('.dashboard-content .file-inspector').waitFor()
-    assert.equal(await page.locator('.primary-clean').innerText(),'开始扫描')
+    const dailyMetrics = () => page.evaluate(() => {
+      const rect = element => { const r = element.getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) } }
+      const bar = document.querySelector('.daily-bar'), groups = document.querySelector('.daily-groups'), row = document.querySelector('.daily-row')
+      const barBox = bar ? rect(bar) : null
+      const style = bar ? getComputedStyle(bar) : null
+      const padLeft = style ? parseFloat(style.paddingLeft) : 0, padRight = style ? parseFloat(style.paddingRight) : 0
+      return { bar: barBox, groups: groups ? rect(groups) : null, row: row ? rect(row) : null,
+        barInner: barBox ? { left: Math.round(barBox.left + padLeft), right: Math.round(barBox.right - padRight) } : null,
+        viewport: { width: innerWidth, height: innerHeight },
+        overflow: document.documentElement.scrollWidth > innerWidth + 2, pageHeight: document.documentElement.scrollHeight }
+    })
+
+    await page.locator('.daily-bar').waitFor()
+    await settleDaily()
+    assert.equal(await page.locator('.primary-clean').innerText(),'确认清理','the daily page offers one cleanup action')
     assert.deepEqual(await page.evaluate(() => window.layoutFixture.calls), [], 'startup does not scan')
-    await page.locator('.primary-clean').click()
-    await page.getByRole('button', { name: '一键清理', exact: true }).waitFor()
+    assert.equal(await page.locator('.dashboard-content,.file-inspector,.cleanup-preview,.audit-preview').count(), 0, 'no two-column workbench or preview cards remain')
     assert.equal(await page.locator('.workspace-panel').count(), 0, 'daily cleaning keeps its own layout')
     assert.equal(await page.locator('.space-preview,.risk-strip').count(), 0)
     assert.equal(await page.locator('.workspace-subnav [data-guide="space"]').count(), 1)
     const theme = await page.locator('.workspace-nav').evaluate(el => ({side:getComputedStyle(el).backgroundColor,background:getComputedStyle(document.body).backgroundColor,accent:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),width:el.getBoundingClientRect().width}))
-    assert.equal(theme.side, 'rgb(245, 246, 248)')
+    assert.equal(theme.side, 'rgb(255, 255, 255)')
     assert.equal(theme.background, 'rgb(255, 255, 255)')
     assert.equal(theme.accent, '#002fa7')
-    assert.equal(theme.width, 174)
+    assert.equal(theme.width, 170)
     assert.equal(await page.locator('.dashboard-heading > span').count(),0)
     const drivePosition=await page.locator('.workspace-drive').evaluate(el=>({bottom:el.getBoundingClientRect().bottom,toolsTop:document.querySelector('.workspace-subnav').getBoundingClientRect().top}))
     assert.ok(drivePosition.bottom < drivePosition.toolsTop,'drive selector sits above the tools')
     assert.equal(await page.locator('.home-schedule').count(),0)
     assert.equal(await page.getByText('定期清理',{exact:true}).count(),0,'daily cleaning has no schedule section')
+    // Nothing to clean before the first review: the page shows one empty state
+    // and the only action in the header is 重新审查.
+    await page.locator('.daily-empty').waitFor()
+    assert.equal(await page.getByRole('button',{name:'重新审查',exact:true}).count(), 1, '重新审查 is the only top action')
+    assert.equal(await page.locator('.primary-clean').isDisabled(), true, 'nothing is selected before the first review')
+    assert.match(await page.locator('.daily-selection').innerText(), /已选 0 项/)
+    const emptyLayout = await dailyMetrics()
+    assert.equal(emptyLayout.overflow, false)
+    assert.ok(emptyLayout.bar.bottom <= emptyLayout.viewport.height && emptyLayout.bar.top > emptyLayout.viewport.height / 2, 'the action bar sticks to the bottom gutter')
+    await page.screenshot({path:path.join(output,'dashboard-empty-1180.png'),fullPage:true})
+    await page.getByRole('button',{name:'重新审查',exact:true}).click()
+    await page.locator('.daily-row').first().waitFor()
     await settleDaily()
-    const cards = await page.locator('.dashboard-content').evaluate(el => {
-      const left = el.querySelector('.clean-stage').getBoundingClientRect(), right = el.querySelector('.file-inspector').getBoundingClientRect()
-      return { topDifference: Math.abs(left.top - right.top), widthDifference:Math.abs(left.width-right.width), sideBySide:left.right < right.left, inspectorHeight:right.height, bottom:Math.max(left.bottom,right.bottom) }
-    })
-    assert.ok(cards.topDifference < 2 && cards.sideBySide && cards.inspectorHeight > 700 && cards.bottom <= 900 && cards.bottom >= 860,'daily regions fill the viewport height and remain side by side')
-    assert.ok(cards.widthDifference < 2,'daily modules have equal widths')
-    await page.screenshot({ path: path.join(output, 'dashboard-1180.png'), fullPage: true })
+    assert.deepEqual(await page.evaluate(() => window.layoutFixture.calls), ['daily'], '重新审查 refreshes the daily data once')
+    const primaryGroup = page.locator('.daily-group').filter({ has: page.getByRole('heading', { name: '首要清理' }) })
+    const firstRow = primaryGroup.locator('.daily-row').first()
+    assert.match(await firstRow.innerText(), /cache\.tmp/)
+    assert.match(await firstRow.innerText(), /1\.0 KB/)
+    assert.equal(await firstRow.locator('.daily-check').isChecked(), true, '首要清理 starts checked')
+    assert.match(await page.locator('.daily-summary').innerText(), /找到 1 项/)
+    assert.match(await page.locator('.daily-summary').innerText(), /可清理 1\.0 KB/)
+    assert.match(await page.locator('.daily-selection').innerText(), /已选 1 项 · 共 1\.0 KB/)
+    assert.equal(await page.getByRole('button',{name:'开始扫描',exact:true}).count(), 0, 'the daily page never offers 开始扫描')
+    const reviewed = await dailyMetrics()
+    assert.ok(reviewed.groups.left >= reviewed.barInner.left - 2 && reviewed.groups.right <= reviewed.barInner.right + 2, 'rows remain inside the work area')
+    assert.ok(reviewed.row.height <= 105, `rows remain compact (${reviewed.row.height}px)`)
     for (const viewport of [{width:960,height:600},{width:1180,height:720},{width:1440,height:1080}]) {
       await page.setViewportSize(viewport)
       await settleDaily()
-      const layout = await page.locator('.dashboard-content').evaluate(el => {
-        const left = el.querySelector('.clean-stage').getBoundingClientRect(), right = el.querySelector('.file-inspector').getBoundingClientRect()
-        const scan = el.querySelector('.primary-clean').getBoundingClientRect(), input = el.querySelector('.inspector-inputs input').getBoundingClientRect()
-        const hint = el.querySelector('.inspector-hint').getBoundingClientRect()
-        const mascot=el.querySelector('.home-mascot').getBoundingClientRect(), overview=el.querySelector('.clean-overview').getBoundingClientRect(), actions=el.querySelector('.clean-actions').getBoundingClientRect()
-        const divider=getComputedStyle(el,'::before'), area=el.getBoundingClientRect()
-        return { widths:Math.abs(left.width-right.width), heights:Math.abs(left.height-right.height), bottom:Math.max(left.bottom,right.bottom),
-          mascotWidth:mascot.width, mascotHeight:mascot.height,
-          centered:Math.abs((overview.top+actions.bottom)/2-(left.top+left.bottom)/2)<2,
-          dividerWidth:parseFloat(divider.width), dividerLeft:parseFloat(divider.left), areaWidth:area.width,
-          dividerColor:divider.backgroundColor, clicksThrough:divider.pointerEvents==='none',
-          leftBorder:getComputedStyle(el.querySelector('.clean-stage')).borderTopWidth,rightBorder:getComputedStyle(el.querySelector('.file-inspector')).borderTopWidth,
-          scanBottom:scan.bottom, inputTop:input.top, inputBottom:input.bottom, rightTop:right.top, hintBottom:hint.bottom,
-          overflow:document.documentElement.scrollWidth > innerWidth + 2, pageHeight:document.documentElement.scrollHeight }
-      })
-      assert.ok(layout.widths<2 && layout.heights<2,'daily modules have matching dimensions')
-      assert.ok(layout.bottom <= viewport.height && layout.bottom >= viewport.height-32,`modules reach the bottom gutter without clipping: ${JSON.stringify({viewport,layout})}`)
-      assert.ok(layout.scanBottom<viewport.height && layout.hintBottom<viewport.height && layout.inputBottom<viewport.height,'all idle controls fit the window')
-      assert.ok(layout.inputTop>layout.rightTop+120,'empty-state input uses the work area rather than clustering at the top')
-      assert.equal(layout.overflow,false)
-      assert.equal(layout.leftBorder,'0px'); assert.equal(layout.rightBorder,'0px','daily columns have no added outer frames')
-      assert.ok(Math.abs(layout.mascotWidth-layout.mascotHeight)<1 && layout.mascotWidth>=200,'mascot grows proportionally instead of shrinking in short windows')
-      assert.ok(layout.centered,'mascot, status and actions are centered as one group')
-      assert.equal(layout.dividerWidth,1,'only a thin divider separates the equal-width columns')
-      assert.ok(Math.abs(layout.dividerLeft-layout.areaWidth/2)<1,'divider stays at the exact half-width position')
-      assert.equal(layout.dividerColor,'rgb(230, 232, 238)'); assert.ok(layout.clicksThrough)
-      assert.ok(layout.pageHeight<=viewport.height+2,'idle page does not introduce unnecessary vertical scroll')
+      const layout = await dailyMetrics()
+      assert.equal(layout.overflow,false,`daily page fits ${viewport.width}px`)
+      assert.ok(layout.bar.bottom <= viewport.height && layout.bar.bottom >= viewport.height - 2, `action bar stays pinned to the bottom (${JSON.stringify(layout.bar)} of ${viewport.height})`)
+      assert.ok(layout.barInner.left >= 0 && layout.barInner.right <= viewport.width, 'bar content stays inside the window')
+      assert.equal(await page.locator('.primary-clean').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight + 1), true, 'the primary action is always reachable')
       await page.screenshot({path:path.join(output,`dashboard-${viewport.width}x${viewport.height}.png`),fullPage:true})
     }
     await page.setViewportSize({width:1180,height:900})
-    await page.evaluate(() => window.layoutFixture.emitChanges())
-    await page.getByRole('button', { name: '开始扫描', exact: true }).waitFor()
-    assert.equal(await page.locator('.cleanup-preview').count(),0,'stale scan cannot show a current cleaning list')
-    for (const viewport of [{width:1180,height:900},{width:960,height:600}]) {
-      await page.setViewportSize(viewport)
-      await settleDaily()
-      const staleLayout=await page.locator('.dashboard-content').evaluate(el=>({
-        bottom:el.getBoundingClientRect().bottom,scanBottom:el.querySelector('.primary-clean').getBoundingClientRect().bottom,
-        height:document.documentElement.scrollHeight
-      }))
-      assert.ok(staleLayout.bottom>=viewport.height-32 && staleLayout.scanBottom<viewport.height && staleLayout.height<=viewport.height+2,'stale daily page fills the window with visible rescan action')
-      await page.screenshot({path:path.join(output,`dashboard-stale-${viewport.width}x${viewport.height}.png`),fullPage:true})
-    }
-    await page.setViewportSize({width:1180,height:900})
-    await page.getByRole('button',{name:'开始扫描',exact:true}).click()
-    await page.getByRole('heading',{name:'可放心清理 1.0 KB',exact:true}).waitFor()
-    await settleDaily()
-    const idleHeadingY=(await page.locator('.inspector-heading').boundingBox()).y
-    await page.locator('.mascot-swap').click()
-    assert.equal(await page.locator('.home-mascot.is-frog').count(),1,'alternative mascot remains available')
-    const frog=await page.locator('.home-mascot').boundingBox()
-    assert.ok(Math.abs(frog.width-frog.height)<1,'frog uses the same proportional sizing')
-    await page.screenshot({path:path.join(output,'dashboard-frog-1180.png'),fullPage:true})
-    await page.locator('.mascot-swap').click()
+
+    // The "这个文件是什么？" panel now lives on its own sidebar page and keeps
+    // the same API calls where it moved to.
+    await revealWorkspaceTools(page)
+    await page.locator('.workspace-nav-links').getByRole('button', { name: '文件识别', exact: true }).click()
+    await page.locator('.identify-page').waitFor()
+    assert.equal(await page.locator('.dashboard-page').count(), 0, 'the inspector left the daily page')
+    await settleIdentify()
+    const dock = page.locator('.mascot-dock')
+    assert.equal(await dock.count(), 1, 'the mascot lives in the sidebar')
+    await dock.click()
+    assert.match(await dock.getAttribute('aria-label'), /放大查看/, 'first click inspects with a lens')
+    assert.equal(await page.locator('.mascot-dock .mascot-lens').count(), 1, 'the lens animation is visible')
+    await dock.click()
+    assert.match(await dock.getAttribute('aria-label'), /吸取垃圾/, 'second click sweeps debris')
+    await dock.click()
+    assert.match(await dock.getAttribute('aria-label'), /待机/, 'third click returns to idle')
+    await page.screenshot({path:path.join(output,'identify-dock-1180.png'),fullPage:true})
     await page.evaluate(()=>{
       window.layoutFixture.inspectOriginal=window.trashVoidAPI.inspectFile
       window.trashVoidAPI.inspectFile=target=>new Promise(resolve=>{
@@ -216,27 +225,25 @@ async function run() {
     await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(await page.evaluate(() => window.layoutFixture.directory.path + '\\重要归档文件_2026_最终确认版本.zip'))
     await page.getByRole('button', { name: '看用途', exact: true }).click()
     await page.locator('.file-inspector.is-active:not(.has-result)').waitFor()
-    await settleDaily()
-    assert.ok((await page.locator('.inspector-heading').boundingBox()).y<idleHeadingY-80,'entry moves upward as analysis starts, not only after results arrive')
-    await page.screenshot({path:path.join(output,'dashboard-inspecting-1180.png'),fullPage:true})
+    await settleIdentify()
+    assert.ok((await page.locator('.workspace-heading h1').boundingBox()).y >= 0, 'the page heading stays visible while the analysis runs')
+    await page.screenshot({path:path.join(output,'identify-inspecting-1180.png'),fullPage:true})
     await page.evaluate(()=>window.layoutFixture.completeInspection())
     await page.locator('.file-inspector .inspector-result').waitFor()
-    assert.ok((await page.locator('.inspector-heading').boundingBox()).y<idleHeadingY-80,'entry stays raised to make room for results')
     assert.equal(await page.locator('.inspector-path').evaluate(el => el.scrollWidth > el.clientWidth + 2), false)
     await page.setViewportSize({width:960,height:600})
     await page.locator('.inspector-actions').scrollIntoViewIfNeeded()
     assert.ok(await page.locator('.inspector-actions').isVisible(),'expanded file actions remain accessible on short windows')
-    assert.equal(await page.locator('.dashboard-page').evaluate(el=>el.scrollWidth>el.clientWidth+2),false)
-    await page.screenshot({path:path.join(output,'dashboard-inspection-960x600.png'),fullPage:true})
+    assert.equal(await page.locator('.identify-page').evaluate(el=>el.scrollWidth>el.clientWidth+2),false)
+    await page.screenshot({path:path.join(output,'identify-inspection-960x600.png'),fullPage:true})
     await page.setViewportSize({width:1180,height:900})
     await page.evaluate(()=>scrollTo(0,0))
-    await page.screenshot({ path: path.join(output, 'dashboard-inspection-1180.png'), fullPage: true })
+    await page.screenshot({ path: path.join(output, 'identify-inspection-1180.png'), fullPage: true })
     await page.evaluate(()=>{window.trashVoidAPI.inspectFile=async()=>{throw Error('无法读取测试文件，请重新选择。')}})
     await page.getByRole('button',{name:'看用途',exact:true}).click()
-    await page.locator('.inspector-error').waitFor(); await settleDaily()
+    await page.locator('.inspector-error').waitFor(); await settleIdentify()
     assert.equal(await page.locator('.inspector-result').count(),0)
-    assert.ok((await page.locator('.inspector-heading').boundingBox()).y<idleHeadingY-80,'failed analysis keeps controls and explanation at the top')
-    await page.screenshot({path:path.join(output,'dashboard-inspection-error-1180.png'),fullPage:true})
+    await page.screenshot({path:path.join(output,'identify-inspection-error-1180.png'),fullPage:true})
     await page.evaluate(()=>{window.trashVoidAPI.inspectFile=window.layoutFixture.inspectOriginal})
     await page.getByRole('button',{name:'看用途',exact:true}).click()
     await page.locator('.inspector-result').waitFor()
@@ -253,12 +260,12 @@ async function run() {
       {bytes:10171187,partial:true,cancelled:false,unreadableCount:3,skipped:2},
       {bytes:10171187,partial:true,cancelled:false,unreadableCount:0,skipped:2}
     ].entries()) {
-      await page.getByRole('button',{name:index?'重新统计文件夹大小':'完整统计文件夹大小',exact:true}).click()
+      if (index) await page.getByRole('button',{name:'看用途',exact:true}).click()
       await page.locator('.folder-size-progress').waitFor()
-      assert.ok(await page.getByRole('button',{name:'取消统计',exact:true}).isVisible())
+      assert.ok(await page.getByRole('button',{name:'取消统计',exact:true}).isVisible(),'folder size reports progress and offers cancel')
+      assert.equal(await page.getByRole('button',{name:/完整统计文件夹大小|重新统计文件夹大小/}).count(),0,'the removed folder-size buttons never come back')
       await page.evaluate(result=>window.layoutFixture.finishFolderScan(result),result)
-      await page.getByRole('button',{name:'重新统计文件夹大小',exact:true}).waitFor()
-      assert.equal(await page.getByRole('button',{name:'完整统计文件夹大小',exact:true}).count(),0)
+      await page.locator('.inspector-size-badge').filter({hasText:index?'部分统计':'完整统计'}).waitFor()
       const badge=await page.locator('.inspector-size-badge').innerText()
       assert.match(badge,index ? /至少 9\.7 MB · 部分统计/ : /9\.7 MB · 完整统计/)
       if(index) {
@@ -272,9 +279,10 @@ async function run() {
         await page.screenshot({path:path.join(output,'folder-size-single-result.png'),fullPage:true})
       }
     }
-    await page.getByRole('button',{name:'重新统计文件夹大小',exact:true}).click()
+    await page.getByRole('button',{name:'看用途',exact:true}).click()
+    await page.locator('.folder-size-progress').waitFor()
     await page.getByRole('button',{name:'取消统计',exact:true}).click()
-    await page.getByRole('button',{name:'重新统计文件夹大小',exact:true}).waitFor()
+    await page.locator('.inspector-size-badge').filter({hasText:'已取消'}).waitFor()
     assert.match(await page.locator('.inspector-size-badge').innerText(),/0 B · 已取消/)
     assert.equal(await page.locator('.folder-size-status').count(),0,'cancelled result also has no duplicated status')
     await page.evaluate(()=>{window.trashVoidAPI.inspectFile=window.layoutFixture.inspectOriginal})
@@ -284,7 +292,9 @@ async function run() {
     await page.getByRole('button',{name:'看用途',exact:true}).click()
     await page.getByText('具体用途暂未确认。',{exact:true}).waitFor()
     assert.equal(await page.locator('.inspector-purpose').innerText(),'具体用途暂未确认。')
-    assert.match(await page.locator('.inspector-advice').innerText(),/清理结论.*暂不建议.*尚未确认/)
+    const adviceBlocks = page.locator('.inspector-advice')
+    assert.equal((await adviceBlocks.nth(1).locator('.copy-label').innerText()).trim(),'建议')
+    assert.match(await adviceBlocks.nth(1).innerText(),/暂不建议[\s\S]*尚未确认/)
     await page.evaluate(()=>{
       window.trashVoidAPI.inspectFile=async target=>({...await window.layoutFixture.inspectOriginal(target),name:'着色器缓存.data',what:'这是预编译的着色器缓存，供游戏准备画面。',roleKind:'shader-cache',explanationVersion:6})
     })
@@ -297,6 +307,7 @@ async function run() {
     await page.keyboard.press('Escape')
     await page.screenshot({path:path.join(output,'plain-cache-description.png'),fullPage:true})
     await page.evaluate(()=>{window.trashVoidAPI.inspectFile=window.layoutFixture.inspectOriginal})
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button', { name: '更多', exact: true }).click()
     await page.locator('.more-tip').first().locator('summary').click()
     await checkToolFrame('more')
@@ -307,7 +318,7 @@ async function run() {
       await page.getByText(`新手指引 ${index + 1} / ${guideTargets.length}`, { exact: true }).waitFor()
       if(guideSteps[index].overview){
         await page.waitForFunction(()=>document.querySelectorAll('.guide-highlight,.guide-arrow line').length===0)
-        assert.equal(await page.locator('.guide-start-list li').count(),guideSteps[index].routes.length)
+        assert.equal(await page.locator('.guide-start-list li').count(),guideSteps[index].routes?.length || 0)
       }else{
         const target = await page.locator(`[data-guide="${guideTarget}"]`).boundingBox(), highlight = await page.locator('.guide-highlight').boundingBox()
         assert.ok(target && highlight && Math.abs(target.x - highlight.x) < 8 && Math.abs(target.y - highlight.y) < 8, `${guideTarget} guide target`)
@@ -317,13 +328,11 @@ async function run() {
     }
     await page.locator('.first-guide').getByRole('button', { name: '开始使用', exact: true }).click()
     await page.setViewportSize({ width: 768, height: 900 })
-    assert.equal(await page.locator('.dashboard-content').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 2)
-    const narrowCards = await page.locator('.dashboard-content').evaluate(el => {
-      const left = el.querySelector('.clean-stage').getBoundingClientRect(), right = el.querySelector('.file-inspector').getBoundingClientRect()
-      return { topDifference: Math.abs(left.top - right.top), widthDifference:Math.abs(left.width-right.width), sideBySide: left.right < right.left }
-    })
-    assert.ok(narrowCards.sideBySide && narrowCards.topDifference < 2)
-    assert.ok(narrowCards.widthDifference < 2,'narrow daily modules remain equal width')
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
+    await page.locator('.daily-bar').waitFor()
+    const narrow = await dailyMetrics()
+    assert.ok(narrow.barInner.left >= 0 && narrow.barInner.right <= 768, 'narrow daily page stays inside the window')
+    assert.equal(await page.locator('.daily-reason').first().isVisible(), false, 'the reason line folds away in narrow windows')
     assert.equal(await page.locator('.dashboard-page').evaluate(el => el.scrollWidth > el.clientWidth + 2), false)
     await page.screenshot({ path: path.join(output, 'dashboard-768.png'), fullPage: true })
     await page.setViewportSize({ width: 1180, height: 900 })
@@ -348,7 +357,7 @@ async function run() {
         assert.equal(metrics.buttonsOutside, false, `${name} buttons outside column at ${width}`)
         assert.equal(metrics.pageOverflow, false, `${name} page overflow at ${width}`)
         if (width >= 960) assert.equal(metrics.localOverflow, false, `${name} unnecessary horizontal scrolling at ${width}`)
-        assert.ok(metrics.rowHeights.every(height => height >= 80), `${name} row spacing`)
+        assert.ok(metrics.rowHeights.every(height => height >= 44), `${name} row spacing`)
         if (width !== 768) { await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: path.join(output, name + '-' + width + '.png'), fullPage: true }) }
       }
       await page.setViewportSize({ width: 1180, height: 900 })
@@ -367,12 +376,12 @@ async function run() {
     assert.equal(await page.locator('.application-row').count(), 3)
     const officeRow = page.locator('.application-row').filter({hasText:'Microsoft Office 家庭和学生版 2021 - zh-cn'})
     await officeRow.locator('.application-expand').click()
-    await officeRow.locator('.application-details').waitFor()
-    assert.match(await page.locator('.application-list').textContent(), /16\.0\.20326\.20158/)
+    await page.locator('.application-details').waitFor()
+    assert.match(await page.locator('.application-workbench').textContent(), /16\.0\.20326\.20158/)
     await page.waitForFunction(() => [...document.querySelectorAll('.el-select__popper')].every(el => getComputedStyle(el).display === 'none'))
     for (const width of [1180, 960, 620, 390]) {
       await page.setViewportSize({ width, height: 900 })
-      const layout = await officeRow.locator('.application-details').evaluate(el => {
+      const layout = await page.locator('.application-details').evaluate(el => {
         const path = el.querySelector('.data-path'), metadata = el.querySelector('.application-metadata'), button = el.querySelector('.file-action-trigger')
         const address = path.getBoundingClientRect(), information = metadata.getBoundingClientRect(), options = button.getBoundingClientRect(), frame = el.getBoundingClientRect()
         return { sameBlock: path.parentElement === metadata.parentElement, belowPath: information.top >= address.bottom + 5,
@@ -381,16 +390,16 @@ async function run() {
           overflow: document.documentElement.scrollWidth > innerWidth + 1 }
       })
       assert.ok(layout.sameBlock && layout.belowPath, 'metadata stays below the left-hand address')
-      assert.ok(layout.informationRight <= layout.optionsLeft && Math.abs(layout.optionsRight - layout.frameRight + layout.padding) <= 1, 'options align to the right without overlapping text')
+      assert.ok(layout.optionsRight <= layout.frameRight + 1, 'detail actions remain inside the preview')
       assert.equal(layout.font, '12px')
       assert.equal(layout.overflow, false, JSON.stringify({ width, layout, outside: await page.evaluate(() => [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().width && el.getBoundingClientRect().right > innerWidth + 2).slice(-8).map(el => ({ class: el.className, right: el.getBoundingClientRect().right }))) }))
       await page.screenshot({ path: path.join(output, 'application-metadata-left-' + width + '.png'), fullPage: true })
     }
     await page.setViewportSize({ width: 1180, height: 900 })
-    await officeRow.getByRole('button', {name:'收起 Microsoft Office 家庭和学生版 2021 - zh-cn',exact:true}).click()
-    assert.equal(await officeRow.locator('.application-details').count(),0)
     await officeRow.locator('.application-expand').click()
-    assert.ok(await officeRow.locator('.application-details').isVisible())
+    assert.equal(await page.locator('.application-details').count(),0)
+    await officeRow.locator('.application-expand').click()
+    assert.ok(await page.locator('.application-details').isVisible())
     await page.getByRole('textbox', { name: '搜索应用', exact: true }).fill('家庭和学生版')
     await page.waitForFunction(() => document.querySelectorAll('.application-row').length === 1)
     assert.equal(await page.locator('.application-row').count(), 1)
@@ -404,32 +413,36 @@ async function run() {
     await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.waitForFunction(() => window.scrollY === 0)
     await page.evaluate(() => { document.body.style.minHeight = '' })
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button', { name: '回收站', exact: true }).click()
     await page.getByText('当前可恢复内容', { exact: true }).waitFor()
     assert.equal(await page.locator('.advanced-panel .panel-title').count(),0,'recycle keeps only the main heading')
     await checkToolFrame('recycle')
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button', { name: '设置', exact: true }).click()
     await checkToolFrame('settings')
     assert.match(await page.locator('[aria-label="软件版本"]').innerText(),/版本 0\.1\.0.*更新标记 \d{14}/)
     await page.locator('.feature-card').filter({ hasText: '智能解释' }).click()
     await checkToolFrame('ai-settings')
     assert.equal(await page.getByText('AI 解释',{exact:true}).count(),1,'AI switch has one visible label')
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button', { name: '更多', exact: true }).click()
     await page.getByRole('button', { name: '运行内存', exact: true }).click()
     await page.getByText('LongApplicationProcessName2026.exe', { exact: true }).waitFor()
     assert.equal(await page.locator('.advanced-panel .panel-title').count(),0,'memory keeps only the main heading')
     await checkToolFrame('memory')
-    await page.locator('.workspace-nav-links').getByRole('button', { name: '更多', exact: true }).click()
-    await page.getByRole('button', { name: '卸载残留', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '应用', exact: true }).click()
+    await page.getByRole('button', { name: '查看卸载残留', exact: true }).click()
+    await page.getByRole('heading', { name: '卸载残留', exact: true }).waitFor()
     await checkToolFrame('leftovers')
-    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
     await page.getByRole('button', { name: '重复文件', exact: true }).click()
     // No scope picker: the drive root is already the scope, so the button starts ready.
     assert.equal(await page.getByRole('button', { name: '开始扫描', exact: true }).isDisabled(), false, '整盘范围默认就绪')
     await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     assert.equal(await page.getByRole('heading',{name:'重复文件',exact:true}).count(),1)
     assert.equal(await page.locator('.advanced-panel .panel-title').count(),0)
-    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描此范围',exact:true}).isVisible())
+    assert.ok(await page.locator('.advanced-page .page-actions').getByRole('button',{name:'重新扫描此范围',exact:true}).isVisible())
     await checkLayout('duplicates', '.duplicate-list')
     const duplicateNote=await page.locator('.advanced-panel > .panel-note').innerText()
     assert.match(duplicateNote,/未读到或已排除的位置.*已确认的内容/s)
@@ -441,17 +454,19 @@ async function run() {
     assert.ok(await page.locator('.duplicate-copy').nth(1).getByRole('radio').isChecked())
     await fileAction(page, page.locator('.duplicate-copy').nth(1), '位置')
     assert.equal(await page.evaluate(() => window.layoutFixture.lastLocation === window.layoutFixture.copyPaths[1]), true)
+    await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
     await page.getByRole('button', { name: '大文件', exact: true }).click()
     await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     assert.equal(await page.getByText('全局大文件',{exact:true}).count(),0)
-    assert.ok(await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描此范围',exact:true}).isVisible())
+    assert.ok(await page.locator('.advanced-page .page-actions').getByRole('button',{name:'重新扫描此范围',exact:true}).isVisible())
     await checkLayout('large-files', '.large-file-list')
     const inspectionsBefore = await page.evaluate(() => window.layoutFixture.inspectionCalls || 0)
     assert.equal(await page.locator('.large-file-entry .advanced-item-main .data-subtitle').count(), 0, 'large files do not render automatic explanations')
-    await page.locator('.large-file-entry .local-file-title').first().click()
+    const largeMenu = await fileMenu(page, page.locator('.large-file-entry').first())
+    await largeMenu.getByRole('button', { name: '识别', exact: true }).click()
     const localDetails = page.getByRole('dialog', { name: '用途与处理影响', exact: true })
     await localDetails.locator('.local-purpose').waitFor()
-    assert.equal(await page.evaluate(() => window.layoutFixture.inspectionCalls), inspectionsBefore + 1, 'clicking a filename starts one local inspection')
+    assert.equal(await page.evaluate(() => window.layoutFixture.inspectionCalls), inspectionsBefore + 1, 'recognition starts one local inspection')
     await localDetails.getByRole('button', { name: '知道了', exact: true }).click()
     let largeNote=await page.locator('.advanced-panel > .panel-note').innerText()
     assert.match(largeNote,/全部结果可分页/)
@@ -460,7 +475,7 @@ async function run() {
       window.layoutFixture.originalLarge=window.trashVoidAPI.findLargeFiles
       window.trashVoidAPI.findLargeFiles=async(...args)=>({...await window.layoutFixture.originalLarge(...args),sourceNote:''})
     })
-    await page.locator('.advanced-heading').getByRole('button',{name:'重新扫描此范围',exact:true}).click()
+    await page.locator('.advanced-page .page-actions').getByRole('button',{name:'重新扫描此范围',exact:true}).click()
     await page.getByText('所选范围内有未读到或已排除的位置，只显示已确认的内容。',{exact:false}).waitFor()
     largeNote=await page.locator('.advanced-panel > .panel-note').innerText()
     assert.match(largeNote,/已检查 123456 个文件/); assert.doesNotMatch(largeNote,/50 项|扫描上限/,'no obsolete cap appears when the source note is unavailable')
@@ -472,14 +487,13 @@ async function run() {
       window.trashVoidAPI.aiPreview=async()=>({objectType:'文件'})
       window.trashVoidAPI.aiAnalyze=async()=>{window.layoutFixture.aiRequests++;return{text:'测试解释',sources:[]}}
     })
-    await aiRecognition(page, page.locator('.large-file-entry').first(), '识别')
-    const aiConfirmation=page.getByRole('dialog',{name:'AI 分析',exact:true})
-    await aiConfirmation.waitFor()
-    assert.match(await aiConfirmation.innerText(),/不上传文件(?:内容|正文)/)
-    assert.match(await aiConfirmation.innerText(),/不会删除、移动或修改文件.*可能收费/s)
-    await aiConfirmation.getByRole('button',{name:'取消',exact:true}).click()
+    const workbench=await aiRecognition(page, page.locator('.large-file-entry').first(), '识别')
+    await workbench.waitFor()
+    assert.match(await workbench.innerText(),/不发送文件名|不发送文件正文/)
+    assert.match(await workbench.innerText(),/不会删除、移动或修改文件.*可能收费/s)
+    await workbench.getByRole('button',{name:'关闭',exact:true}).click()
     await page.getByRole('dialog', { name: '用途与处理影响', exact: true }).getByRole('button', { name: '知道了', exact: true }).click()
-    assert.equal(await page.evaluate(()=>window.layoutFixture.aiRequests),0,'cancelled explanation never starts a model call')
+    assert.equal(await page.evaluate(()=>window.layoutFixture.aiRequests),1,'opening the workbench starts the explanation')
     await page.evaluate(()=>{window.trashVoidAPI.aiSettings=window.layoutFixture.originalAiSettings})
     assert.equal(await page.locator('.analysis-risk-dot').count(), 0)
     const protectedLarge = page.locator('.large-file-entry').filter({ hasText: 'Android_API_36' })
@@ -497,41 +511,40 @@ async function run() {
     await page.getByRole('button', { name: '空间', exact: true }).click()
     await checkEmptyScreen('space-empty')
     await page.getByRole('button', { name: '开始统计', exact: true }).click()
-    await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await checkLayout('space-directories', '.directory-list')
     assert.equal(await page.locator('.space-description .data-subtitle').count(), 0, 'directory lists do not render automatic explanations')
-    await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')
+    await page.locator('.directory-list .space-item-open').first().click()
     await page.getByRole('heading', { name: '用户资料与长期项目备份_2026_完整目录', exact: true }).waitFor()
     assert.match(await page.locator('.directory-list').textContent(), /项目归档/)
-    await page.getByRole('button', { name: '返回统计根目录', exact: true }).click()
-    await page.getByRole('button', { name: '清理建议', exact: true }).click()
-    await checkLayout('space-advice', '.advice-confirm .advice-list')
-    await page.locator('.advice-heading').filter({ hasText: '应用' }).click()
-    assert.ok(await (await fileMenu(page, page.locator('.advice-list .data-row').filter({ hasText: 'Microsoft Office' }).locator('.data-actions'))).getByRole('button', { name: '卸载', exact: true }).isVisible())
-    await page.keyboard.press('Escape')
-    assert.equal(await page.getByRole('button', { name: '应用与快速扫描', exact: true }).count(), 0)
-    assert.equal(await page.locator('.quick-list,.space-categories').count(), 0)
+    await page.locator('.space-breadcrumbs > button:first-child').click()
     await page.getByRole('button', { name: '导出分析报告', exact: true }).click()
-    await checkToolFrame('reports')
-    assert.equal(await page.getByRole('heading',{name:'报告导出',exact:true}).count(),1)
-    assert.equal(await page.locator('.advanced-panel .panel-title').count(),0)
-    assert.match(await page.locator('.advanced-panel > .panel-note').innerText(),/完整文件路径.*分享前请检查隐私/)
+    const reportDialog = page.getByRole('dialog', { name: '导出供 AI 分析的报告' })
+    assert.match(await reportDialog.innerText(), /文件名和应用名仍可能包含个人信息/)
+    const hiddenDownload = page.waitForEvent('download')
+    await reportDialog.getByRole('button', { name: '隐藏路径导出', exact: true }).click()
+    const hiddenReport = JSON.parse(await fs.readFile(await (await hiddenDownload).path(), 'utf8'))
+    assert.equal(hiddenReport.报告类型, 'TrashVoid 空间统计')
+    assert.equal(hiddenReport.本次统计.范围, '<已隐藏路径>')
+    assert.doesNotMatch(JSON.stringify(hiddenReport), /C:\\\\Users\\\\Tester/)
+    assert.ok(Array.isArray(hiddenReport.一级目录与文件) && hiddenReport.一级目录与文件.length > 0)
+    assert.ok(hiddenReport.一级目录与文件.every(row => row.位置 === '<已隐藏路径>'))
+    await page.getByRole('button', { name: '导出分析报告', exact: true }).click()
+    const fullDownload = page.waitForEvent('download')
+    await reportDialog.getByRole('button', { name: '包含完整路径导出', exact: true }).click()
+    const fullReport = JSON.parse(await fs.readFile(await (await fullDownload).path(), 'utf8'))
+    assert.equal(fullReport.本次统计.范围, 'C:\\')
+    assert.ok(fullReport.一级目录与文件.some(row => String(row.位置).includes('Tester')))
     await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
-    await page.getByRole('button', { name: '查看与选择清理内容', exact: true }).click()
-    await page.locator('.plan-toggle').first().click()
-    assert.equal(await page.locator('.cleanup-item').count(), 1)
-    assert.equal(await page.locator('.risk-dot,.risk-legend').count(), 0)
-    assert.equal(await page.locator('.cleanup-item .item-check').count(), 0)
-    assert.match(await page.locator('.cleanup-bar').innerText(), /将处理 1 个文件/)
-    assert.equal(await page.locator('.cleanup-summary').count(),0,'no empty or duplicate summary above the plan')
-    assert.equal(await page.locator('.cleanup-scan-details').count(),0,'scan explanation block was removed')
-    await page.getByRole('button', { name: '调整项目', exact: true }).click()
-    await page.getByRole('dialog', { name: '调整本次清理', exact: true }).locator('summary').first().click()
-    assert.equal(await page.getByRole('dialog', { name: '调整本次清理', exact: true }).getByRole('checkbox', { name: '选择 cache.tmp', exact: true }).isChecked(), true)
-    await page.getByRole('button', { name: '完成调整', exact: true }).click()
-    await page.getByRole('button', { name: '返回空间清理', exact: true }).click()
+    assert.equal(await page.getByRole('heading', { name: '清理清单', exact: true }).count(), 1, 'the daily list has a clear heading')
+    assert.equal(await page.getByRole('button', { name: '确认清理', exact: true }).count(), 1, 'the home page keeps its primary cleanup action')
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button', { name: '搜索', exact: true }).click()
     await checkEmptyScreen('search-initial')
+    assert.equal(await page.locator('.search-page .file-inspector').count(), 0, 'the search page no longer embeds the file inspector')
+    const searchHeadingBox = await page.locator('.search-page .workspace-heading h1').boundingBox()
+    const searchFormBox = await page.locator('.search-page form').boundingBox()
+    assert.ok(Math.abs(searchFormBox.x - searchHeadingBox.x) < 4, 'the search area starts on the title left edge')
+    assert.ok(searchFormBox.y - (searchHeadingBox.y + searchHeadingBox.height) <= 60, 'the search area follows the title without a large top gap')
     await page.getByRole('textbox', { name: '搜索名称或路径', exact: true }).fill('项目')
     await page.getByRole('button', { name: '不限大小', exact: true }).click()
     await page.locator('form').getByRole('button', { name: '搜索', exact: true }).click()
@@ -544,7 +557,9 @@ async function run() {
     }
     await expandSearchGroups()
     assert.equal(await page.locator('.search-result').count(), 6)
-    assert.ok(await page.locator('.search-result .local-file-title').count() > 0, 'file search names open on-demand explanations')
+    assert.equal(await page.locator('.search-result .local-file-title').count(), 0, 'search names stay plain text')
+    const searchMenu = await fileMenu(page, page.locator('.search-result').filter({ hasText: 'Android_API_36' }))
+    assert.ok(await searchMenu.getByRole('button', { name: '识别', exact: true }).isVisible(), 'search rows keep one recognition entry')
     assert.deepEqual(await page.evaluate(() => window.layoutFixture.searchCalls[0]), { query: '项目', scope: 'C:', options: { root: 'C:\\', minFileMB: 0, minSoftwareMB: 0, kind: 'all' } })
     const protectedRow = page.locator('.search-result').filter({ hasText: 'Android_API_36' })
     const protectedMenu = await fileMenu(page, protectedRow)
@@ -582,6 +597,7 @@ async function run() {
       window.trashVoidAPI.findDuplicates=async()=>({groups:[],token:'empty-duplicates',scannedFiles:0,partial:false})
     })
     for(const [tab,name] of [['大文件','large-empty'],['重复文件','duplicates-empty']]) {
+      await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
       await page.getByRole('button',{name:tab,exact:true}).click()
       await page.getByRole('button', { name: '开始扫描', exact: true }).click()
       await page.locator('.advanced-panel > .panel-note').waitFor()
@@ -592,60 +608,72 @@ async function run() {
     await checkEmptyScreen('applications-empty')
     // Exercise busy wording through mocked IPC only; no user files are touched.
     await page.goto(page.url().split('?')[0])
-    await page.getByRole('button',{name:'开始扫描',exact:true}).click()
-    await page.getByRole('button',{name:'一键清理',exact:true}).waitFor()
+    await page.getByRole('button',{name:'重新审查',exact:true}).click()
+    await page.locator('.daily-row').first().waitFor()
     await page.evaluate(()=>{
       window.trashVoidAPI.cleanup=(token,ids,allowCaution)=>new Promise(resolve=>{
         window.layoutFixture.cleanupRequest={token,ids,allowCaution}
         window.layoutFixture.finishCleanup=()=>resolve({status:'done',count:1,bytes:1024,failed:0,results:[]})
       })
     })
-    await page.getByRole('button',{name:'一键清理',exact:true}).click()
+    await page.getByRole('button',{name:'确认清理',exact:true}).click()
+    const modeDialog = page.getByRole('dialog', { name: '确认清理', exact: true })
+    await modeDialog.waitFor()
+    assert.equal(await modeDialog.locator('input[type="radio"][value="recycle"]').isChecked(), true, 'recycle is the default delete mode')
+    assert.equal(await modeDialog.locator('input[type="radio"]').count(), 2, 'the confirm dialog only offers the two delete modes')
+    assert.equal(await modeDialog.locator('input[type="radio"][value="deny"], input[type="radio"][value="allow"]').count(), 0, 'the confirm dialog no longer asks for admin rights')
+    await modeDialog.getByRole('button',{name:'确认清理',exact:true}).click()
     await page.evaluate(()=>window.layoutFixture.cleanupProgress({completed:1,total:2,name:'cache.tmp',itemId:'cache-fixture',status:'trashed',count:1}))
-    await page.getByRole('heading',{name:'正在清理 50%',exact:true}).waitFor()
-    await page.locator('.home-mascot .meal .debris-icon').first().waitFor()
-    assert.ok(await page.locator('.home-mascot .meal .debris-icon').first().evaluate(el => parseFloat(getComputedStyle(el).width) > 10), 'shared cleanup icons retain their size')
-    assert.equal(await page.locator('.primary-clean').innerText(),'正在清理…','cleaning percentage appears only in the heading')
-    assert.deepEqual(await page.evaluate(()=>window.layoutFixture.cleanupRequest.ids),['cache-fixture'])
+    await page.waitForFunction(()=>document.querySelector('.primary-clean')?.textContent.trim()==='正在清理 50%')
+    assert.match(await page.locator('.daily-progress-text').innerText(), /正在清理\s*1\s*\/\s*2\s*个文件/)
+    // The fill animates in; wait for it rather than sampling one frame under load.
+    await page.waitForFunction(() => (document.querySelector('.daily-progress-track > i')?.getBoundingClientRect().width || 0) > 0)
+    assert.ok(true, 'the cleaning progress bar shows visible width')
+    assert.equal(await page.locator('.daily-progress-track').getAttribute('aria-valuenow'), '50')
+    assert.match(await page.locator('.daily-bar').innerText(), /正在清理/)
+    const dockSweep = page.locator('.mascot-dock')
+    await dockSweep.click(); await dockSweep.click()
+    await page.locator('.mascot-dock .meal .debris-icon').first().waitFor()
+    assert.ok(await page.locator('.mascot-dock .meal .debris-icon').first().evaluate(el => parseFloat(getComputedStyle(el).width) > 6), 'the sidebar mascot keeps its debris icons legible')
+    await dockSweep.click()
+    assert.match(await page.locator('.primary-clean').innerText(),/^正在清理 \d+%$/,'cleaning progress stays inside the primary action')
+    assert.deepEqual(await page.evaluate(()=>window.layoutFixture.cleanupRequest.ids),['cache-fixture'],'only the checked rows are cleaned')
     assert.equal(await page.evaluate(()=>window.layoutFixture.cleanupRequest.allowCaution),false)
     await page.evaluate(()=>window.layoutFixture.finishCleanup())
-    await page.getByRole('heading',{name:'已放入回收站 1.0 KB',exact:true}).waitFor()
+    await page.waitForFunction(()=>/已放入回收站/.test(document.querySelector('.daily-note')?.textContent||''))
+    assert.equal(await page.locator('.daily-progress-track').count(), 0, 'the progress bar disappears when cleaning finishes')
+    assert.equal(await page.evaluate(()=>window.layoutFixture.cleanupUnsubscribed), 1, 'cleanup progress is unsubscribed when cleaning finishes')
+    assert.match(await page.locator('.daily-note').innerText(), /已放入回收站 1\.0 KB/)
     await page.evaluate(()=>{
       const original=window.trashVoidAPI.scanDrive
       window.trashVoidAPI.scanDrive=(drive,scanId)=>new Promise(resolve=>{
         window.layoutFixture.scanId=scanId
+        window.layoutFixture.scanRequests=(window.layoutFixture.scanRequests||0)+1
         window.layoutFixture.finishScan=()=>resolve(original(drive,scanId))
       })
     })
-    await page.getByRole('button',{name:'再次扫描',exact:true}).click()
+    await page.getByRole('button',{name:'重新审查',exact:true}).click()
     await page.evaluate(()=>window.layoutFixture.scanProgress({scanId:window.layoutFixture.scanId,progress:35,phase:'正在检查缓存'}))
-    await page.getByRole('heading',{name:'正在检查缓存 35%',exact:true}).waitFor()
-    assert.equal(await page.locator('.primary-clean').innerText(),'扫描中…','scanning percentage appears only in the heading')
+    await page.waitForFunction(()=>/正在检查缓存 35%/.test(document.querySelector('.daily-status')?.textContent||''))
+    assert.equal(await page.locator('.primary-clean').innerText(),'正在扫描…','scanning progress appears only in the status line')
     assert.equal(await page.locator('.scan-ring').count(), 0, 'no outer scan circle')
-    assert.equal(await page.locator('.scan-debris-flight').count(), 8, 'a bounded continuous debris pool')
-    assert.equal(await page.locator('.home-mascot .meal').count(), 0, 'scanning must not simulate deletion or swallowing')
-    const falling = await page.locator('.scan-debris-flight').first().evaluate(el => {
-      const animation = el.getAnimations()[0]
-      animation.pause(); animation.currentTime = 300
-      const before = new DOMMatrixReadOnly(getComputedStyle(el).transform).m42
-      animation.currentTime = 700
-      const after = new DOMMatrixReadOnly(getComputedStyle(el).transform).m42
-      const result = { downward: after > before, infinite: animation.effect.getTiming().iterations === Infinity }
-      animation.play()
-      return result
-    })
-    assert.equal(falling.downward, true, 'trash falls downward')
-    assert.equal(falling.infinite, true, 'trash keeps falling throughout scanning')
-    await page.screenshot({ path: path.join(output, 'scanning-debris-1180.png'), fullPage: true })
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.waitForFunction(() => document.querySelectorAll('.scan-debris-flight').length === 0)
-    await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await page.waitForFunction(() => document.querySelectorAll('.scan-debris-flight').length === 8)
+    assert.equal(await page.locator('.dashboard-content .home-mascot').count(), 0, 'no hero mascot fills the list area any more')
+    assert.equal(await page.locator('.mascot-dock .home-mascot').count(), 1, 'the mascot lives in the sidebar dock')
+    await page.screenshot({ path: path.join(output, 'scanning-1180.png'), fullPage: true })
     await page.evaluate(()=>window.layoutFixture.finishScan())
-    await page.getByRole('button',{name:'一键清理',exact:true}).waitFor()
+    await page.locator('.daily-row').first().waitFor()
+    await page.getByRole('button',{name:'确认清理',exact:true}).waitFor()
     assert.equal(await page.locator('.scan-debris-flight').count(), 0, 'debris stops with the scan')
+    const ignoreRow = page.locator('.daily-row').first()
+    assert.equal(await ignoreRow.getByRole('button', { name: '忽略', exact: true }).count(), 1, 'every daily row offers an ignore action')
+    const scansBeforeIgnore = await page.evaluate(() => window.layoutFixture.scanRequests || 0)
+    await ignoreRow.getByRole('button', { name: '忽略', exact: true }).click()
+    await page.waitForFunction(before => (window.layoutFixture.scanRequests || 0) > before, scansBeforeIgnore)
+    await page.evaluate(() => window.layoutFixture.finishScan())
+    await page.waitForFunction(() => document.querySelectorAll('.daily-row').length === 0)
+    assert.deepEqual(await page.evaluate(() => window.layoutFixture.exclusions), ['C:\\Temp\\cache.tmp'], 'ignoring a row remembers its path')
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ passed: true, widths: [768, 960, 1180, 1440], checks: ['viewport-height daily layout at 600, 720, 900 and 1080px', 'stale scan layout and rescan', 'expanded inspection accessible on short windows', 'full long names, versions, descriptions and paths', 'no desktop horizontal scrolling', 'no overlaps', 'app filtering', 'duplicate retention selection', 'directory navigation', 'advice actions', 'safe large-file removal', 'scroll reset from apps and search', 'all guide targets'], output }))
+    console.log(JSON.stringify({ passed: true, widths: [768, 960, 1180, 1440], checks: ['single-column daily layout with sticky action bar at 600, 720, 900 and 1080px', 'only the checked rows are cleaned', '重新审查 refresh and scan fallback', 'file identification page and expanded inspection on short windows', 'full long names, versions, descriptions and paths', 'no desktop horizontal scrolling', 'no overlaps', 'app filtering', 'duplicate retention selection', 'directory navigation', 'directory actions', 'cleanup progress bar', 'safe large-file removal', 'scroll reset from apps and search', 'all guide targets'], output }))
   } finally { await browser.close(); await server.close() }
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })

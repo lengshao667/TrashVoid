@@ -61,7 +61,7 @@ test('Packaged scheduled command does not append app.asar as an app argument', (
     drive: 'C:'
   })
 
-  assert.match(command, /--scheduled-clean C:$/)
+  assert.match(command, /--scheduled-audit C:$/)
   assert.doesNotMatch(command, /app\.asar/)
 })
 

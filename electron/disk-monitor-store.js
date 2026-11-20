@@ -6,6 +6,17 @@ const MB = 1024 ** 2
 const DAY = 86400000
 const normalized = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
 const inside = (target, root) => normalized(target) === normalized(root) || normalized(target).startsWith(normalized(root).replace(/[\\/]$/, '') + path.sep)
+function insideMatcher(roots) {
+  const exact = new Set(roots.map(normalized)), prefixes = new Set([...exact].map(value => value.replace(/[\\/]$/, '')))
+  return target => {
+    const value = normalized(target)
+    if (exact.has(value)) return true
+    for (let position = value.indexOf(path.sep); position !== -1; position = value.indexOf(path.sep, position + 1)) {
+      if (prefixes.has(value.slice(0, position))) return true
+    }
+    return false
+  }
+}
 function coverageChecker(prefixes) {
   const blocked = new Set(prefixes.map(normalized))
   return target => {
@@ -80,39 +91,74 @@ function beginSnapshot(db) {
   }
 }
 
+function selectSparseMatches(db, signal, isCancelled) {
+  const oldCount = db.prepare('SELECT count(*) AS n FROM files').get().n
+  const take = Math.min(64, oldCount)
+  if (!take) return false
+  const query = db.prepare('SELECT count(*) AS n FROM (SELECT key FROM files ORDER BY key LIMIT ? OFFSET ?) sample JOIN next_files n ON n.key=sample.key')
+  let matched = 0, tested = 0
+  for (let i = 0; i < 4; i++) {
+    if (signal?.aborted || isCancelled()) throw Error('磁盘检查已停止，原记录未改变。')
+    matched += query.get(take, Math.floor((oldCount - take) * i / 3)).n
+    tested += take
+  }
+  // Sampling selects an equivalent query plan; it never filters comparison results.
+  return matched * 3 >= tested
+}
+
 function finishSnapshot(db, { root, rootIdentity, at = Date.now(), usedBytes = null, uncertain = [], signal, isCancelled = () => false }) {
   validateState({ root, rootIdentity, at, uncertain }, '本次磁盘检查记录不完整，未保存，原记录已保留。')
   const previous = stateOf(db)
   const baseline = !previous || previous.rootIdentity !== rootIdentity
   const currentUnknown = coverageChecker(uncertain)
   const unknown = coverageChecker([...uncertain, ...(previous?.uncertain || [])])
+  // Build stored paths in SQLite so a large comparison does not allocate a JS
+  // string through full_path for every unchanged file.
+  const oldPath = `rtrim(f.path,'\\/')||'${path.sep}'||old.name`
+  const nextPath = `rtrim(f.path,'\\/')||'${path.sep}'||n.name`
   db.function('currently_unknown', target => currentUnknown(target) ? 1 : 0)
   db.function('known_change', target => unknown(target) ? 0 : 1)
   // An unreadable subtree is not an empty subtree. Preserve its previous observations.
   if (!baseline && uncertain.length) db.exec(`INSERT OR IGNORE INTO next_files
-    SELECT old.* FROM files old JOIN folders f ON f.id=old.folder WHERE currently_unknown(full_path(f.path,old.name))=1;`)
+    SELECT old.* FROM files old JOIN folders f ON f.id=old.folder WHERE currently_unknown(${oldPath})=1
+      AND NOT EXISTS(SELECT 1 FROM next_files present WHERE present.folder=old.folder AND present.name=old.name);`)
+  const hasUncertainty = Boolean(uncertain.length || previous?.uncertain?.length)
+  if (!baseline && hasUncertainty) {
+    const duplicates = db.prepare(`SELECT f.path,old.name FROM files old JOIN folders f ON f.id=old.folder
+      GROUP BY old.folder,old.name HAVING count(*)>1`).iterate()
+    for (const duplicate of duplicates) {
+      if (!unknown(path.join(duplicate.path, duplicate.name))) throw Error('磁盘记录中有无法确认的重复位置，原记录已保留。')
+      if (signal?.aborted || isCancelled()) throw Error('磁盘检查已停止，原记录未改变。')
+    }
+  }
   if (baseline) db.exec('DELETE FROM events; DELETE FROM checks;')
   const check = db.prepare('INSERT INTO checks(from_at,at,used_before,used_after,unreadable) VALUES(?,?,?,?,?)')
     .run(baseline ? null : previous.at, at, baseline ? null : previous.usedBytes, usedBytes, uncertain.length)
   if (!baseline) {
     // Match stable identities first, then replacement files at the same path. Renaming
     // a file cannot manufacture an equally large "download" and "deletion".
+    const sparse = selectSparseMatches(db, signal, isCancelled)
+    const insertPaths = hasUncertainty ? 'INSERT OR IGNORE' : 'INSERT'
     db.exec(`CREATE TEMP TABLE matches(old_key TEXT PRIMARY KEY,new_key TEXT NOT NULL UNIQUE);
-      INSERT INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.key=old.key;
-      INSERT INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.folder=old.folder AND n.name=old.name
+      ${sparse ? `${insertPaths} INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.folder=old.folder AND n.name=old.name
+        WHERE NOT EXISTS(SELECT 1 FROM next_files same WHERE same.key=old.key)
+          AND NOT EXISTS(SELECT 1 FROM files same WHERE same.key=n.key);` : `INSERT INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.key=old.key;
+      ${insertPaths} INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.folder=old.folder AND n.name=old.name
         WHERE NOT EXISTS(SELECT 1 FROM matches m WHERE m.old_key=old.key)
-          AND NOT EXISTS(SELECT 1 FROM matches m WHERE m.new_key=n.key);`)
-    const known = (uncertain.length || previous.uncertain?.length) ? ' AND known_change(full_path(f.path,n.name))=1' : ''
+          AND NOT EXISTS(SELECT 1 FROM matches m WHERE m.new_key=n.key);`}`)
+    const changed = 'n.bytes!=COALESCE(old.bytes,0)'
+    const known = (uncertain.length || previous.uncertain?.length) ? `CASE WHEN ${changed} THEN known_change(${nextPath}) ELSE 0 END=1` : changed
     db.prepare(`INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
-      SELECT ?,?,CASE WHEN f.path=? THEN full_path(f.path,n.name) ELSE f.path END,f.path=?,full_path(f.path,n.name),
+      SELECT ?,?,CASE WHEN f.path=? THEN ${nextPath} ELSE f.path END,f.path=?,${nextPath},
         COALESCE(old.bytes,0),n.bytes,MAX(0,n.bytes-COALESCE(old.bytes,0)),MAX(0,COALESCE(old.bytes,0)-n.bytes),1,n.key
-      FROM next_files n JOIN folders f ON f.id=n.folder LEFT JOIN matches m ON m.new_key=n.key LEFT JOIN files old ON old.key=m.old_key
-      WHERE n.bytes!=COALESCE(old.bytes,0)${known}`)
+      FROM next_files n JOIN folders f ON f.id=n.folder LEFT JOIN matches m ON m.new_key=n.key LEFT JOIN files old ON old.key=${sparse ? 'COALESCE(m.old_key,n.key)' : 'm.old_key'}
+      WHERE ${known}`)
       .run(check.lastInsertRowid, at, root, root)
-    const deletedKnown = (uncertain.length || previous.uncertain?.length) ? ' AND known_change(full_path(f.path,old.name))=1' : ''
+    const deleted = sparse ? 'm.old_key IS NULL AND n.key IS NULL AND old.bytes>0' : 'm.old_key IS NULL AND old.bytes>0'
+    const deletedKnown = (uncertain.length || previous.uncertain?.length) ? `CASE WHEN ${deleted} THEN known_change(${oldPath}) ELSE 0 END=1` : deleted
     db.prepare(`INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
-      SELECT ?,?,CASE WHEN f.path=? THEN full_path(f.path,old.name) ELSE f.path END,f.path=?,full_path(f.path,old.name),old.bytes,0,0,old.bytes,0,old.key
-      FROM files old JOIN folders f ON f.id=old.folder LEFT JOIN matches m ON m.old_key=old.key WHERE m.old_key IS NULL AND old.bytes>0${deletedKnown}`)
+      SELECT ?,?,CASE WHEN f.path=? THEN ${oldPath} ELSE f.path END,f.path=?,${oldPath},old.bytes,0,0,old.bytes,0,old.key
+      FROM files old JOIN folders f ON f.id=old.folder LEFT JOIN matches m ON m.old_key=old.key ${sparse ? 'LEFT JOIN next_files n ON n.key=old.key' : ''} WHERE ${deletedKnown}`)
       .run(check.lastInsertRowid, at, root, root)
   }
   if (signal?.aborted || isCancelled()) throw Error('磁盘检查已停止，原记录未改变。')
@@ -138,12 +184,12 @@ function selection(db, period, now) {
   return { latest, where: period === 0 ? 'check_id=?' : 'events.at>=? AND events.at<=?', args: period === 0 ? [latest.id] : [since, now], since }
 }
 function queryOptions(input = {}) {
-  const period = Number(input.period ?? 0), minimumMb = Number(input.minimumMb ?? 100), offset = Number(input.offset ?? 0), dateCategory = input.dateCategory
+  const period = Number(input.period ?? 0), minimumMb = Number(input.minimumMb ?? 200), offset = Number(input.offset ?? 0), dateCategory = input.dateCategory
   if (![0, 1, 7, 30].includes(period) || !Number.isFinite(minimumMb) || minimumMb < 0 || minimumMb > 1048576 ||
       !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000 || (dateCategory != null && !['known', 'uncertain'].includes(dateCategory))) throw Error('磁盘查看条件无效。')
   return { period, threshold: minimumMb * MB, offset, dateCategory }
 }
-function fileTotals(db, where, since) {
+function fileTotals(db, where, since, groupFilter = false) {
   const state = stateOf(db), blocked = coverageChecker(state.uncertain), dates = new Map()
   db.function('monitor_root', () => state.root)
   db.function('current_known', target => blocked(target) ? 0 : 1)
@@ -164,25 +210,33 @@ function fileTotals(db, where, since) {
     FROM events JOIN checks ON checks.id=events.check_id JOIN files current ON current.key=events.file_key
     JOIN folders location ON location.id=current.folder
     WHERE ${where} AND current.bytes>0 AND events.file_key NOT LIKE 'path:%'
+    ${groupFilter ? `AND (CASE WHEN location.path=monitor_root() THEN ${currentPath} ELSE location.path END)=?` : ''}
     ${state.uncertain.length ? `AND current_known(${currentPath})=1` : ''}
     GROUP BY events.file_key,location.path,current.name),
     changes AS(SELECT c.*,MIN(c.currentBytes,last.after_bytes) afterBytes,
       MAX(0,MIN(c.currentBytes,last.after_bytes)-first.before_bytes) added
       FROM observations c JOIN events first ON first.id=c.first_id JOIN events last ON last.id=c.last_id)`
 }
-function monitorReport(db, input = {}, now = Date.now()) {
+function monitorReport(db, input = {}, now = Date.now(), { includeEvidence = false } = {}) {
   const { period, threshold, offset } = queryOptions(input)
   const state = stateOf(db), choice = db && selection(db, period, now)
   if (!choice) return { recorded: false, groups: [], totalGroups: 0, added: 0, removed: 0, period,
     filterFromAt: period === 0 ? null : rangeStart(period, now), filterToAt: now }
   const { latest, where, args } = choice
   const first = period === 0 ? latest : db.prepare('SELECT * FROM checks WHERE at>=? AND at<=? ORDER BY id LIMIT 1').get(choice.since, now) || latest
+  // Read recorded disk usage only; missing measurements remain gaps in the chart.
+  const history = db.prepare(`SELECT at,used_after AS usedBytes FROM
+    (SELECT id,at,used_after FROM checks WHERE at>=? AND at<=? ORDER BY at DESC,id DESC LIMIT 513)
+    ORDER BY at,id`).all(period === 0 ? first.from_at ?? first.at : choice.since, period === 0 ? latest.at : now)
+  const historyTruncated = history.length > 512
+  if (historyTruncated) history.shift()
   const metadata = { recorded: true, at: state.at, fromAt: first.from_at ?? (period > 0 ? first.at : null), baseline: latest.from_at == null,
+    history, historyTruncated,
     unreadable: latest.unreadable, limitedHistory: now < (state.limitedUntil || 0), period, minimumMb: threshold / MB, offset,
     filterFromAt: period === 0 ? first.from_at ?? first.at : choice.since, filterToAt: period === 0 ? latest.at : now }
   if (!hasEventIdentity(db)) return { ...metadata, groups: [], totalGroups: 0, added: 0, removed: 0, knownAdded: 0, uncertainAdded: 0, legacyUnverified: true, nextOffset: offset }
   const aggregate = fileTotals(db, where, period === 0 ? null : choice.since)
-  const grouped = `${aggregate} SELECT c.group_path path,c.is_file,c.dateCategory,SUM(c.added) added,SUM(c.removed) removed,COUNT(*) count,1 present,
+  const grouped = `SELECT c.group_path path,c.is_file,c.dateCategory,SUM(c.added) added,SUM(c.removed) removed,COUNT(*) count,1 present,
     MIN(c.fromAt) fromAt,MAX(c.toAt) toAt,
     SUM(CASE WHEN c.added<? THEN c.added ELSE 0 END) smallAdded,
     SUM(CASE WHEN c.added<? THEN c.removed ELSE 0 END) smallRemoved,
@@ -191,20 +245,39 @@ function monitorReport(db, input = {}, now = Date.now()) {
     FROM changes c JOIN events last ON last.id=c.last_id WHERE c.added>0
     GROUP BY c.group_path,c.is_file,c.dateCategory HAVING SUM(c.added)>=?`
   const binds = [...args, threshold, threshold, threshold, threshold, threshold, threshold]
-  const page = db.prepare(`SELECT g.*,COUNT(*) OVER() total FROM(${grouped}) g ORDER BY added DESC,path LIMIT 50 OFFSET ?`).all(...binds, offset)
-  const totalGroups = page[0]?.total ?? (offset ? db.prepare(`SELECT COUNT(*) total FROM(${grouped})`).get(...binds).total : 0)
-  const groups = page.map(({ total, ...row }) => ({
+  // One report shares the same file changes for totals, group count and the page.
+  // Materialize the grouped rows so an out-of-range page does not rerun the scan.
+  const evidenceCte = includeEvidence ? `, ranked AS (
+    SELECT c.path,c.fileKey,c.group_path groupPath,c.dateCategory,ROW_NUMBER() OVER(PARTITION BY c.group_path,c.dateCategory ORDER BY c.added DESC,c.path) rank
+    FROM changes c WHERE c.added>0 AND EXISTS(SELECT 1 FROM page p WHERE p.path=c.group_path AND p.dateCategory=c.dateCategory))` : ''
+  const evidenceColumn = includeEvidence ? `,CASE WHEN ROW_NUMBER() OVER(ORDER BY p.added DESC,p.path)=1 THEN
+    (SELECT json_group_array(json_object('path',path,'fileKey',fileKey,'groupPath',groupPath,'dateCategory',dateCategory,'rank',rank)) FROM ranked WHERE rank<=8) END evidenceJSON` : ''
+  const combined = `${aggregate}, grouped AS MATERIALIZED (${grouped}), totals AS (
+    SELECT COALESCE(SUM(added),0) totalAdded,
+      COALESCE(SUM(CASE WHEN dateCategory='known' THEN added ELSE 0 END),0) totalKnownAdded,
+      COALESCE(SUM(CASE WHEN dateCategory='uncertain' THEN added ELSE 0 END),0) totalUncertainAdded FROM changes),
+    page AS MATERIALIZED (SELECT * FROM grouped ORDER BY added DESC,path LIMIT 50 OFFSET ?)${evidenceCte}
+    SELECT t.*, (SELECT COUNT(*) FROM grouped) totalGroups,p.*${evidenceColumn} FROM totals t
+    LEFT JOIN page p ON 1=1 ORDER BY p.added DESC,p.path`
+  const rows = db.prepare(combined).all(...binds, offset), firstRow = rows[0]
+  const totals = { added: firstRow.totalAdded, knownAdded: firstRow.totalKnownAdded, uncertainAdded: firstRow.totalUncertainAdded }
+  const totalGroups = firstRow.totalGroups
+  const page = rows.filter(row => row.path != null)
+  const groups = page.map(({ totalAdded, totalKnownAdded, totalUncertainAdded, totalGroups, evidenceJSON, ...row }) => ({
     ...row, kind: row.is_file ? 'file' : 'folder', name: path.basename(row.path) || row.path,
     locationPath: row.present ? row.path : path.dirname(row.path)
   }))
-  const totals = db.prepare(`${aggregate} SELECT COALESCE(SUM(added),0) added,
-    COALESCE(SUM(CASE WHEN dateCategory='known' THEN added ELSE 0 END),0) knownAdded,
-    COALESCE(SUM(CASE WHEN dateCategory='uncertain' THEN added ELSE 0 END),0) uncertainAdded FROM changes`).get(...args)
   const diagnostic = db.prepare(`SELECT COALESCE(SUM(removed),0) removed,COALESCE(SUM(CASE WHEN (file_key IS NULL OR file_key LIKE 'path:%') AND added>0 THEN 1 ELSE 0 END),0) legacy FROM events WHERE ${where}`).get(...args)
   const usedBefore = first.used_before ?? (period > 0 ? first.used_after : null)
-  return { ...metadata, ...totals, removed: diagnostic.removed, legacyUnverified: diagnostic.legacy > 0,
+  const result = { ...metadata, ...totals, removed: diagnostic.removed, legacyUnverified: diagnostic.legacy > 0,
     usedDelta: usedBefore == null || latest.used_after == null ? null : latest.used_after - usedBefore,
     groups, totalGroups, nextOffset: offset + page.length }
+  if (includeEvidence) {
+    const evidenceRow = rows.find(row => typeof row.evidenceJSON === 'string')
+    if (!evidenceRow) throw Error('磁盘记录核对信息不完整。')
+    Object.defineProperty(result, 'verificationEvidence', { value: JSON.parse(evidenceRow.evidenceJSON) })
+  }
+  return result
 }
 function monitorDetails(db, input, now = Date.now()) {
   const { period, threshold, offset, dateCategory } = queryOptions(input)
@@ -212,10 +285,10 @@ function monitorDetails(db, input, now = Date.now()) {
   const choice = db && selection(db, period, now)
   if (!choice) return { items: [], total: 0 }
   if (!hasEventIdentity(db)) return { at: stateOf(db).at, items: [], total: 0, nextOffset: offset, legacyUnverified: true }
-  const sql = `${fileTotals(db, choice.where, period === 0 ? null : choice.since)} SELECT c.path,c.fileKey,c.dateCategory,c.currentBytes,c.added,c.removed,first.before_bytes beforeBytes,c.afterBytes,1 present,c.fromAt,c.toAt
+  const sql = `${fileTotals(db, choice.where, period === 0 ? null : choice.since, true)} SELECT c.path,c.fileKey,c.dateCategory,c.currentBytes,c.added,c.removed,first.before_bytes beforeBytes,c.afterBytes,1 present,c.fromAt,c.toAt
     FROM changes c JOIN events first ON first.id=c.first_id
     WHERE c.group_path=? AND c.added>0 AND c.added>=? ${dateCategory ? 'AND c.dateCategory=?' : ''}`
-  const args = [...choice.args, input.groupPath, threshold, ...(dateCategory ? [dateCategory] : [])]
+  const args = [...choice.args, input.groupPath, input.groupPath, threshold, ...(dateCategory ? [dateCategory] : [])]
   const page = db.prepare(`SELECT d.*,COUNT(*) OVER() total FROM(${sql}) d ORDER BY added DESC,path LIMIT 30 OFFSET ?`).all(...args, offset)
   const total = page[0]?.total ?? (offset ? db.prepare(`SELECT COUNT(*) total FROM(${sql})`).get(...args).total : 0)
   return { at: stateOf(db).at, items: page.map(({ total, ...row }) => ({ ...row, name: path.basename(row.path) })), total, nextOffset: offset + page.length }
@@ -231,4 +304,4 @@ function monitorEvidence(db, input, groups, now = Date.now()) {
     FROM changes c WHERE c.added>0 AND (${where})) SELECT * FROM ranked WHERE rank<=8`).all(...choice.args, ...pairs)
 }
 
-module.exports = { MB, inside, openMonitorDatabase, beginSnapshot, finishSnapshot, stateOf, monitorReport, monitorDetails, monitorEvidence, queryOptions }
+module.exports = { MB, inside, insideMatcher, openMonitorDatabase, beginSnapshot, finishSnapshot, stateOf, monitorReport, monitorDetails, monitorEvidence, queryOptions }

@@ -127,6 +127,9 @@ function clearInstalledSoftwareIndex() {
 function installedSoftwareLocationCount() {
   return index.size
 }
+function installedSoftwareLocations() {
+  return [...index].map(([directory, value]) => ({ directory, ...value, ...(value.names ? { names: [...value.names] } : {}) }))
+}
 
 // Walks up from the given directory so the most specific known location always wins, and
 // stops before a drive root can match anything.
@@ -193,6 +196,7 @@ module.exports = {
   buildInstalledSoftwareLocations,
   clearInstalledSoftwareIndex,
   installedSoftwareLocationCount,
+  installedSoftwareLocations,
   lookupInstalledSoftwareOwner,
   setInstalledSoftwareLocations
 }

@@ -2,7 +2,7 @@ const path = require('node:path')
 const { Worker } = require('node:worker_threads')
 
 // Keep bounded recognition and SQLite aggregation away from the window's event loop.
-function createFileReadSession(data = {}, { signal, timeoutMs = 15000, workerPath = path.join(__dirname, 'file-read-worker.js') } = {}) {
+function createFileReadSession(data = {}, { signal, timeoutMs = 15000, onProgress = () => {}, workerPath = path.join(__dirname, 'file-read-worker.js') } = {}) {
   const worker = new Worker(workerPath, { workerData: data, resourceLimits: { maxOldGenerationSizeMb: 256 } })
   const pending = new Map()
   let nextId = 0, live = true, termination
@@ -23,6 +23,7 @@ function createFileReadSession(data = {}, { signal, timeoutMs = 15000, workerPat
   worker.on('exit', () => { if (live) stop(Error('后台读取意外结束，请重试。')) })
   worker.on('message', message => {
     if (!live) return
+    if (message.type === 'progress') { try { onProgress(message.value) } catch {}; return }
     const request = pending.get(message.id)
     if (!request) return
     pending.delete(message.id); clearTimeout(request.timer)
@@ -35,7 +36,7 @@ function createFileReadSession(data = {}, { signal, timeoutMs = 15000, workerPat
     if (!live) return Promise.reject(signal?.reason || Error('后台读取已结束，请重试。'))
     return new Promise((resolve, reject) => {
       const id = ++nextId
-      const timer = setTimeout(() => { stop(Object.assign(Error('读取超时，已停止。请缩小范围后重试。'), { code: 'ETIMEDOUT' })) }, timeoutMs)
+      const timer = timeoutMs > 0 ? setTimeout(() => { stop(Object.assign(Error('读取超时，已停止。请缩小范围后重试。'), { code: 'ETIMEDOUT' })) }, timeoutMs) : null
       pending.set(id, { resolve, reject, timer })
       try { worker.postMessage({ id, operation, input }) } catch (error) { stop(error) }
     })

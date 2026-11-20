@@ -1,9 +1,9 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const os = require('node:os')
 const { createServer } = require('vite')
-const { fileAction } = require('./fixtures/file-menu.cjs')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 
 async function run() {
@@ -20,7 +20,7 @@ async function run() {
     page.on('pageerror', e => errors.push(e.message))
     await page.addInitScript(() => {
       localStorage.setItem('trashvoid-onboarding-v1', 'done')
-      const state = window.unifiedFixture = { requests: [], scoped: [], daily: 0, cleared: 0, pageReads: [], busy: false, skips: [], retries: [], cleanCalls: [], exits: 0, deferLarge: true }
+      const state = window.unifiedFixture = { requests: [], scoped: [], daily: 0, cleared: 0, inventoryCalls: 0, pageReads: [], busy: false, skips: [], retries: [], cleanCalls: [], exits: 0, deferLarge: true }
       const row = i => ({ id: String(i), name: `marker-${i}.tmp`, path: `C:\\Fixture\\marker-${i}.tmp`, bytes: 2048, kind: 'file', canDelete: false, plainSummary: '虚拟临时样本。' })
       const listeners = new Set()
       let cleared
@@ -40,7 +40,16 @@ async function run() {
           if (localStorage.getItem('fixture-drive-error')) throw Error('无法读取磁盘信息，请重试。')
           return [{ letter: 'C:', totalGb: 100, usedGb: 50 }, { letter: 'D:', totalGb: 100, usedGb: 50 }]
         }, aiSettings: async () => ({ enabled: false }), cancelSearch: async () => {},
-        getApplicationInventory: async () => ({ items: [], phase: 'complete', warnings: [] }),
+        openStorageSettings: async () => { state.storageSettings = (state.storageSettings || 0) + 1; return { opened: true } },
+        getApplicationInventory: async () => { state.inventoryCalls++; return { items: [], phase: 'complete', warnings: [] } },
+        listCleanupExclusions: async () => state.exclusions || [],
+        removeCleanupExclusion: async target => {
+          state.removedExclusions ||= []
+          state.removedExclusions.push(target)
+          state.exclusions = (state.exclusions || []).filter(row => typeof target === 'string' ? row.path !== target : row.groupId !== target.groupId)
+          return state.exclusions
+        },
+        ignoreCleanupSelection: async (token, selection) => { window.unifiedFixture.ignoredBatches = (window.unifiedFixture.ignoredBatches || []).concat([{ token, selection }]); return { items: [], ignored: (selection.included || []).map(id => ({ id: String(id), path: 'C:/Fixture/' + id })) } },
         onUnifiedScanProgress: callback => { listeners.add(callback); return () => listeners.delete(callback) },
         cancelUnifiedScan: async () => state.stop?.(), exitAfterScan: async () => { state.exits++ },
         skipUnifiedPermissions: async (drive, generation) => { state.skips.push({ drive, generation }) },
@@ -53,7 +62,7 @@ async function run() {
         selectScanScope: async () => 'C:\\Fixture',
         scopedPermissionPlan: async () => { throw Error('已移除的侧栏不应请求补扫授权') },
         retryScopedPermissions: async input => { state.retries.push(input); throw Error('已移除的侧栏不应启动补扫') },
-        onCleanupProgress: () => () => {},
+        onCleanupProgress: callback => { state.cleanupProgress = callback; state.cleanupSubscribed = (state.cleanupSubscribed || 0) + 1; return () => { state.cleanupUnsubscribed = (state.cleanupUnsubscribed || 0) + 1 } },
         unifiedScan: async (drive, refresh) => {
           state.requests.push({ drive, refresh })
           await new Promise((resolve, reject) => { state.stop = () => { state.emitProgress({ root: drive + '\\', state: 'stopped', message: '本次扫描已停止。' }); reject(Error('本次扫描已停止。')) }; state.complete = () => {
@@ -63,17 +72,23 @@ async function run() {
           } })
           return { root: drive + '\\', files: 63, unreadable: 0, partial: false, generation: 'fixture-generation' }
         },
-        scanDrive: async drive => { state.daily++; return { drive: { letter: drive, totalGb: 100, usedGb: 50 }, cleanupGroups: [{ key: 'safe', items: [], totalItems: 85, totalBytes: 174080 }], indexedCleanup: { token: 'indexed-token', summary: summary(null) }, categories: [], partial: false, scanToken: 'fixture-cleanup' } },
+        scanDrive: async drive => { state.daily++; return { drive: { letter: drive, totalGb: 100, usedGb: 50 }, cleanupGroups: [{ key: 'safe', items: [], totalItems: 85, totalBytes: 174080 }],
+          cleanupScanStats: [
+            { ruleLabel: '隔离临时缓存', ruleResult: '这些文件只是本机缓存，删了下次打开会重新生成。' },
+            { ruleLabel: '隔离旧故障记录', ruleResult: '这些是上次异常留下的记录，删了不影响使用，但也没法再用来排查。' }
+          ],
+          indexedCleanup: { token: 'indexed-token', summary: summary(null) }, categories: [], partial: false, scanToken: 'fixture-cleanup' } },
         indexedCleanupSummary: async (_token, choice) => summary(choice),
         indexedCleanupPage: async (_token, group, offset, choice, selectedOnly) => {
           const items = cleanupFiles.filter(item => item.bucket === group && (!selectedOnly || selected(item, choice)))
           return { total: items.length, items: items.slice(offset, offset + 40).map(item => ({ ...item, selected: selected(item, choice) })) }
         },
-        cleanupIndexed: async (token, choice, caution) => {
-          state.cleanCalls.push({ token, choice, caution }); filesChanged?.()
-          await new Promise(resolve => setTimeout(resolve, 30))
+        cleanupIndexed: async (token, choice, caution, deleteMode) => {
+          state.cleanCalls.push({ token, choice, caution, deleteMode }); filesChanged?.()
+          state.cleanupProgress?.({ completed: 1, total: 86, name: 'cache-fixture.tmp' })
+          await new Promise(resolve => { state.finishIndexed = resolve })
           const value = summary(choice)
-          return { count: value.total, bytes: value.bytes, failed: 0, results: cleanupFiles.slice(0, 50).map(item => ({ ...item, status: 'trashed', count: 1 })), resultsToken: 'results-token', totalResults: value.total }
+          return { count: value.total, bytes: value.bytes, failed: 0, skipped: [{ path: 'C:\\Locked\\admin-only.tmp', reason: '当前账户没有足够的权限，已跳过。' }], results: cleanupFiles.slice(0, 50).map(item => ({ ...item, status: 'trashed', count: 1 })), resultsToken: 'results-token', totalResults: value.total }
         },
         cleanupResultsPage: async (_token, offset) => ({ total: 86, items: cleanupFiles.slice(offset, offset + 50).map(item => ({ ...item, status: 'trashed', count: 1 })) }),
         scanRecordInfo: async () => ({ bytes: state.cleared ? 0 : 1048576, busy: state.busy }),
@@ -103,10 +118,16 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => window.unifiedFixture.requests), [])
     assert.equal(await syncStatus.count(), 0, 'idle startup has no scanner or progress')
     assert.equal(await page.getByRole('dialog').count(), 0)
+    assert.equal(await page.evaluate(() => window.unifiedFixture.inventoryCalls), 0, 'home must not fetch an unused application list')
+    await page.locator('.workspace-subnav').getByRole('button', { name: '应用', exact: true }).click()
+    await page.getByRole('heading', { name: '应用管理', exact: true }).waitFor()
+    await page.waitForFunction(() => window.unifiedFixture.inventoryCalls === 1)
+    await page.locator('.workspace-subnav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.locator('.workspace-drive select').selectOption('D:')
     await page.locator('.workspace-drive select').selectOption('C:')
     assert.equal(await page.evaluate(() => window.unifiedFixture.scoped.length), 0, 'switching disks cannot start a task')
-    await page.locator('.workspace-nav').getByRole('button', { name: '大文件', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
+    await page.getByRole('button', { name: '大文件', exact: true }).click()
     assert.equal(await page.evaluate(() => window.unifiedFixture.scoped.length), 0)
     // Without a scope picker the whole drive is the ready scope, so the button is
     // enabled immediately while nothing has been scanned yet.
@@ -118,15 +139,22 @@ async function run() {
     await page.getByRole('button', { name: '停止扫描', exact: true }).click()
     await page.getByRole('button', { name: '开始扫描', exact: true }).waitFor()
     assert.equal(await page.evaluate(() => window.unifiedFixture.busy), false)
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav').getByRole('button', { name: '设置', exact: true }).click()
+    // Scan records moved into the 其他 page when the settings group was split.
+    await page.locator('.feature-card').filter({ hasText: '提醒、记录与小游戏' }).click()
     await page.getByRole('region', { name: '扫描记录', exact: true }).waitFor()
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav').getByRole('button', { name: '日常清理', exact: true }).click()
     assert.equal(await page.evaluate(() => window.unifiedFixture.daily), 0, 'opening cleanup cannot scan')
-    await page.locator('.dashboard-page').getByRole('button', { name: '开始扫描', exact: true }).click()
-    await page.getByRole('button', { name: '查看与选择清理内容', exact: true }).waitFor()
+    await page.locator('.dashboard-page').getByRole('button', { name: '重新审查', exact: true }).click()
+    await page.locator('.daily-row').first().waitFor()
+    // Rows are listed directly now; the per-group expand control is gone.
+    assert.equal(await page.locator('.daily-expand').count(), 0)
     assert.equal(await page.evaluate(() => window.unifiedFixture.daily), 1)
     await page.evaluate(() => { window.unifiedFixture.deferLarge = false })
-    await page.locator('.workspace-nav').getByRole('button', { name: '大文件', exact: true }).click()
+    await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
+    await page.getByRole('button', { name: '大文件', exact: true }).click()
     await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     await page.getByText('marker-0.tmp', { exact: true }).waitFor()
     assert.equal(await page.locator('.large-file-entry').count(), 50)
@@ -134,6 +162,7 @@ async function run() {
     await page.getByText('marker-62.tmp', { exact: true }).waitFor()
     await page.screenshot({ path: path.join(output, 'large-page-2.png') })
     assert.deepEqual(await page.evaluate(() => window.unifiedFixture.pageReads), [50])
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav').getByRole('button', { name: '搜索', exact: true }).click()
     await page.getByRole('textbox', { name: '搜索名称或路径', exact: true }).fill('marker')
     await page.getByRole('button', { name: '不限大小', exact: true }).click()
@@ -153,45 +182,58 @@ async function run() {
     }
     assert.equal(await page.evaluate(() => window.unifiedFixture.retries.length), 0)
     assert.deepEqual(await page.evaluate(() => window.unifiedFixture.requests), [])
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav').getByRole('button', { name: '日常清理', exact: true }).click()
-    await page.getByRole('button', { name: '查看与选择清理内容', exact: true }).waitFor()
+    assert.equal(await page.locator('.daily-expand').count(), 0, 'rows are listed without a group expander')
     assert.equal(await page.evaluate(() => window.unifiedFixture.daily), 1, 'sidebar events cannot invalidate completed cleanup')
-    await page.getByRole('button', { name: '查看与选择清理内容', exact: true }).click()
-    await page.getByRole('heading', { name: '清理清单', exact: true }).waitFor()
-    await page.getByRole('button', { name: /隔离临时缓存/ }).click()
-    const bucket = page.locator('.cleanup-plan-bucket').first()
-    await bucket.getByText('marker-1.tmp', { exact: true }).waitFor()
-    await bucket.locator('.btn-next').click(); await bucket.locator('.btn-next').click()
-    await bucket.getByText('marker-85.tmp', { exact: true }).waitFor()
-    await fileAction(page, bucket.locator('.cleanup-item').last(), '本次保留')
-    await page.getByText('将处理 84 个文件 · 168.0 KB', { exact: true }).waitFor()
-    await page.getByRole('button', { name: '调整项目', exact: true }).click()
-    const adjust = page.getByRole('dialog', { name: '调整本次清理', exact: true })
-    await adjust.locator('.choice-bucket').nth(1).locator('.el-checkbox').click()
-    await adjust.locator('.choice-bucket').first().locator('.el-checkbox').click()
-    await adjust.locator('.choice-bucket').first().locator('.el-checkbox').click()
-    await adjust.getByRole('button', { name: '完成调整', exact: true }).click()
-    await adjust.waitFor({ state: 'hidden' })
-    await page.getByText('将处理 86 个文件 · 172.0 KB', { exact: true }).waitFor()
-    await page.screenshot({ path: path.join(output, 'cleanup-indexed.png') })
-    await page.getByRole('button', { name: '确认清理', exact: true }).click()
-    const caution = page.getByRole('dialog', { name: '确认清理需确认项目', exact: true })
-    await caution.getByRole('button', { name: '返回检查', exact: true }).click()
-    assert.equal(await page.evaluate(() => window.unifiedFixture.cleanCalls.length), 0)
-    await page.getByRole('button', { name: '确认清理', exact: true }).click()
-    await caution.getByRole('button', { name: '确认放入回收站', exact: true }).click()
-    await page.getByText('86 个项目，可到系统回收站查看；项目仍在时可由 Windows 恢复。', { exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: '清理清单', exact: true }).count(), 0, 'the cleanup-list entry is gone')
+    const firstBar = await page.locator('.daily-bar').innerText()
+    assert.match(firstBar, /已选 85 项/, 'safe rows are selected by default on the home page')
+    assert.match(firstBar, /共 170\.0 KB/)
+    assert.equal(await page.locator('.daily-row').count(), 2, 'safe and caution groups are listed as home rows')
+    assert.equal(await page.locator('.daily-group').filter({ has: page.getByRole('heading', { name: '首要清理' }) }).locator('.daily-row').count(), 1)
+    assert.equal(await page.locator('.daily-group').filter({ has: page.getByRole('heading', { name: '可选' }) }).locator('.daily-row').count(), 1)
+    await page.locator('.daily-group').filter({ has: page.getByRole('heading', { name: '可选' }) }).locator('.daily-check').click()
+    const cautionBar = await page.locator('.daily-bar').innerText()
+    assert.match(cautionBar, /已选 86 项/)
+    assert.match(cautionBar, /共 172\.0 KB/)
+    await page.locator('.primary-clean').click()
+    let confirm = page.getByRole('dialog', { name: '确认清理', exact: true })
+    await confirm.waitFor()
+    assert.match(await confirm.innerText(), /将清理 86 项，文件大小共 172\.0 KB/)
+    assert.equal(await confirm.getByRole('radio').nth(1).isDisabled(), true, 'caution items cannot be permanently deleted')
+    assert.match(await confirm.innerText(), /这些只能放进回收站/)
+    await confirm.getByRole('button', { name: '取消', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.unifiedFixture.cleanCalls.length), 0, 'cancelling deletes nothing')
+    await page.locator('.primary-clean').click()
+    confirm = page.getByRole('dialog', { name: '确认清理', exact: true })
+    await confirm.getByRole('button', { name: '确认清理', exact: true }).click()
+    await page.waitForFunction(() => /正在清理\s*1\s*\/\s*86\s*个文件/.test(document.querySelector('.daily-progress-text')?.textContent || ''))
+    assert.ok(await page.locator('.daily-progress-track > i').evaluate(el => el.getBoundingClientRect().width) > 0, 'the home page shows a visible cleanup progress bar')
+    assert.equal(await page.locator('.daily-progress-track').getAttribute('aria-valuenow'), '1')
+    await page.evaluate(() => window.unifiedFixture.finishIndexed())
+    await page.locator('.daily-note').filter({ hasText: '已放入回收站 172.0 KB（86 项）' }).waitFor()
+    assert.equal(await page.locator('.daily-progress-track').count(), 0, 'the home progress bar disappears at the end')
+    assert.equal(await page.evaluate(() => window.unifiedFixture.cleanupUnsubscribed), 1, 'the cleanup progress listener is removed at the end')
     assert.equal(await page.evaluate(() => window.unifiedFixture.cleanCalls[0].caution), true)
-    await page.locator('.result-page .btn-next').click()
-    await page.locator('.result-details').getByText('marker-86.tmp', { exact: true }).waitFor()
-    await page.getByRole('button', { name: '回到首页', exact: true }).click()
+    assert.equal(await page.evaluate(() => window.unifiedFixture.cleanCalls[0].token), 'indexed-token')
+    assert.deepEqual(await page.evaluate(() => window.unifiedFixture.cleanCalls[0].choice), { groups: ['0:safe', '1:caution'], included: [], excluded: [] })
+    assert.equal(await page.evaluate(() => 'elevation' in window.unifiedFixture.cleanCalls[0]), false, 'the cleanup IPC carries no elevation field')
+    assert.equal(await page.evaluate(() => window.unifiedFixture.cleanCalls[0].deleteMode), 'recycle')
+    assert.equal(await page.locator('.daily-note').filter({ hasText: '已跳过 1 项' }).count(), 1, 'skipped items are explained on the home page')
+    assert.match(await page.locator('.system-cleanup-note').innerText(), /系统组件占用的文件只能由 Windows 自己清理。/)
+    await page.locator('.windows-cleanup-action').click()
+    assert.equal(await page.evaluate(() => window.unifiedFixture.storageSettings), 1, 'the Windows entry opens the system storage settings')
+    assert.equal(await page.locator('.result-page').count(), 0, 'there is no cleanup result page')
+    assert.equal(await page.getByRole('button', { name: '回到首页', exact: true }).count(), 0)
     await page.getByRole('button', { name: '设置', exact: true }).click()
-    await page.getByRole('button', { name: '清除扫描记录', exact: true }).click()
-    await page.getByRole('dialog', { name: '清除扫描记录', exact: true }).getByRole('button', { name: '取消', exact: true }).click()
+    await page.locator('.feature-card').filter({ hasText: '提醒、记录与小游戏' }).click()
+    await page.getByRole('button', { name: '整理记录', exact: true }).click()
+    await page.getByRole('dialog', { name: '整理记录', exact: true }).getByRole('button', { name: '取消', exact: true }).click()
     assert.equal(await page.evaluate(() => window.unifiedFixture.cleared), 0)
-    await page.getByRole('button', { name: '清除扫描记录', exact: true }).click()
-    await page.getByRole('dialog', { name: '清除扫描记录', exact: true }).getByRole('button', { name: '清除记录', exact: true }).click()
-    await page.getByText('范围记录已清除，不会自动重建。', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '整理记录', exact: true }).click()
+    await page.getByRole('dialog', { name: '整理记录', exact: true }).getByRole('button', { name: '开始整理', exact: true }).click()
+    await page.getByText(/范围记录已清除.*不会自动重建|没有可以清除的记录；正在使用的部分会保留/).waitFor()
     assert.equal(await page.evaluate(() => window.unifiedFixture.cleared), 1)
     assert.equal(await page.evaluate(() => window.unifiedFixture.requests.length), 0)
     for (const width of [1180, 680, 390]) {
@@ -200,6 +242,7 @@ async function run() {
       assert.equal(await syncStatus.count(), 0)
     }
     await page.setViewportSize({ width: 1180, height: 850 })
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav').getByRole('button', { name: '日常清理', exact: true }).click()
     await page.screenshot({ path: path.join(output, 'sidebar-without-scan-status.png') })
     await page.evaluate(() => localStorage.setItem('fixture-drive-error', '1'))
@@ -207,7 +250,7 @@ async function run() {
     await page.getByRole('alert').filter({ hasText: '无法读取磁盘信息，请重试。' }).waitFor()
     assert.equal(await syncStatus.count(), 0, 'disk-load failure uses a message instead of restoring sidebar status')
     assert.deepEqual(errors, [])
-    console.log(JSON.stringify({ passed: true, output, checks: ['no startup, drive-switch or navigation scan', 'explicit scope required', 'sidebar status and permission actions removed in every task state', 'page-local stop clears actual pending task', 'manual daily cleanup', 'large and search server pages', 'full cleanup paging, adjustment and caution confirmation', 'record clear never rebuilds', '390px layout'] }))
+    console.log(JSON.stringify({ passed: true, output, checks: ['no startup, drive-switch or navigation scan', 'explicit scope required', 'sidebar status and permission actions removed in every task state', 'page-local stop clears actual pending task', 'manual daily cleanup', 'large and search server pages', 'home-page cleanup with caution confirmation and the Windows entry', 'record clear never rebuilds', '390px layout'] }))
   } catch (error) {
     console.error(JSON.stringify({ errors, text: await page?.locator('body').innerText().then(value => value.slice(0, 1600)), output }))
     if (page) await page.screenshot({ path: path.join(output, 'failure.png'), fullPage: false })

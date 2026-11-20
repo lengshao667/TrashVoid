@@ -34,8 +34,8 @@ function isProvenRegenerable(extension) {
 function unprovenCacheExplanation(extension, evidence) {
   return createExplanation({
     kind: 'unknown',
-    what: '所在位置看起来是缓存或临时目录，但这个文件本身无法证明只是可再生内容。',
-    result: '不要只按所在目录删除；先确认它属于哪个软件，或先复制一份备份再处理。',
+    what: '看起来在缓存或临时目录里，但看不出它到底是什么。',
+    result: '可能只是能重新生成的缓存，也可能存着设置、进度或资料，现在还说不准。',
     confidence: 0.32,
     evidence: [...evidence, extension ? `扩展名 ${extension} 不能证明这是可再生缓存` : '没有扩展名']
   })
@@ -373,8 +373,8 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
 
   return createExplanation({
     kind: 'unknown',
-    what: '暂时无法仅根据文件名确认具体用途。',
-    result: '不要仅凭名称删除；请先查看所在位置或所属软件。',
+    what: '暂时看不出它是干什么用的。',
+    result: '可能只是缓存，也可能存着设置、进度或资料，现在还说不准。',
     source: 'unknown',
     confidence: 0.2,
     evidence: [extensionEvidence]
@@ -438,7 +438,7 @@ function buildPlainSummary(explanation = {}, risk = 'caution') {
   }
 
   if (kind === 'unknown') {
-    return `${lead}，不建议删除，先点“查找位置”看看它属于哪个软件。`
+    return `${lead}，先别删，可以用“AI 进一步识别”看看它是什么。`
   }
 
   const regenerableKinds = new Set([

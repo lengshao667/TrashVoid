@@ -19,7 +19,7 @@ async function run() {
     await electron.evaluate(() => global.residueWorkspaceReady)
     const page = await electron.firstWindow(); page.setDefaultTimeout(15000)
     await page.waitForFunction(() => window.trashVoidAPI?.uninstallResidueHistory)
-    await page.evaluate(() => localStorage.setItem('trashvoid-onboarding-v1', 'done')); await page.reload()
+    await page.evaluate(() => localStorage.setItem('trashvoid-onboarding-v1', 'done')); await page.reload({ waitUntil: 'load', timeout: 45000 })
     const history = await page.evaluate(() => window.trashVoidAPI.uninstallResidueHistory())
     assert.equal(history.records.length, 1); assert.equal(history.records[0].installed, false)
     assert.ok(!('baseline' in history.records[0]))

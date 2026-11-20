@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { planUninstall, splitArguments, quoteArgument, executePlan, createApplicationUninstaller: createService, inspectRemainder } = require('./application-uninstaller')
+const { planUninstall, splitArguments, quoteArgument, executePlan, createApplicationUninstaller: createService, inspectRemainder , findSelectedRecord } = require('./application-uninstaller')
 const createApplicationUninstaller = options => createService({ inspectExecutable: async () => null, ...options })
 const { parseRegisteredApps } = require('./advanced-tools')
 const { mergeInstalledSoftware } = require('./application-identity')
@@ -226,4 +226,18 @@ test('A preparation-stop request cannot claim to stop an already launched uninst
   const prepared = await manager.prepare(base, 7), job = await manager.execute(prepared.token, 7)
   assert.equal(job.state, 'running'); assert.deepEqual(manager.cancelPreparation(7), { stopped: false })
   finished.resolve(); await tick(); assert.equal((await manager.status(job.id, 7)).state, 'cancelled')
+})
+
+test('A selected application always resolves to its own installation, never a same-named one', async () => {
+  const second = { ...base, id: 'app-registry-second', registryKey: 'HKEY_LOCAL_MACHINE\\Software\\Uninstall\\Example App Pro', name: 'Example App', version: '1.0', publisher: 'Example', location: 'C:\\Program Files\\Example Pro', uninstallCommand: '"C:\\Program Files\\Example Pro\\uninstall.exe" /uninstall' }
+  const records = [base, second]
+  assert.equal(findSelectedRecord({ id: second.id, registryKey: second.registryKey }, records).uninstallCommand, second.uninstallCommand)
+  assert.equal(findSelectedRecord({ id: base.id }, records).registryKey, base.registryKey)
+  assert.equal(findSelectedRecord({ id: 'app-registry-unknown', registryKey: 'hkey_local_machine/software/uninstall/example app' }, records).id, base.id)
+  await assert.rejects(async () => findSelectedRecord({ id: 'app-registry-unknown', name: 'Example App' }, records), /无法唯一对应到安装登记/)
+})
+
+test('Two registrations sharing name, version, publisher and location are never guessed between', async () => {
+  const twin = { ...base, id: 'app-registry-twin' }
+  await assert.rejects(async () => findSelectedRecord({ id: 'app-registry-elsewhere', name: 'Example App', path: 'C:\\Program Files\\Example' }, [base, twin]), /无法唯一对应到安装登记/)
 })

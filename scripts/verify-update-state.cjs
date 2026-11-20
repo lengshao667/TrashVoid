@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -37,9 +38,11 @@ async function run() {
         }
       }, { scenario })
       await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
-      const tab = name => page.locator('.workspace-subnav').getByRole('button', { name, exact: true }).click()
-      const search = () => page.locator('.workspace-nav-links').getByRole('button', { name: '搜索', exact: true }).click()
+      // Large files moved into the space page, so these tabs are page-level buttons.
+      const tab = name => page.getByRole('button', { name, exact: true }).click()
+      const search = async () => { await revealWorkspaceTools(page); await page.locator('.workspace-nav-links').getByRole('button', { name: '搜索', exact: true }).click() }
       const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const closeLocal = () => page.getByRole('dialog', { name: '用途与处理影响', exact: true }).getByRole('button', { name: '知道了', exact: true }).click()
       if (scenario.startsWith('cache-')) {
         await page.getByRole('combobox', { name: '当前磁盘' }).waitFor()
         assert.equal(await page.evaluate(() => window.updateFixture.cacheReady), false, 'retired cache is not requested at startup')
@@ -47,23 +50,23 @@ async function run() {
         if (scenario === 'cache-page' || scenario === 'cache-return') await search()
         if (scenario === 'cache-return') await tab('日常清理')
         if (scenario === 'cache-fresh') {
-          await page.getByRole('button', { name: '开始扫描', exact: true }).click()
-          await page.getByRole('heading', { name: '安全规则需要重新加载', exact: true }).waitFor()
+          await page.locator('.refresh-action').click()
+          await page.getByText(/安全规则需要重新加载/).first().waitFor()
         }
-        const before = scenario !== 'cache-page' ? await page.locator('h2[title]').textContent() : null
+        const before = scenario !== 'cache-page' ? await page.locator('.daily-summary').textContent() : null
         if (scenario === 'cache-error') await page.evaluate(() => { window.trashVoidAPI.loadScanCache = () => { window.updateFixture.cacheReady = true; throw Error('old cache unavailable') } })
         await settle()
         if (scenario === 'cache-page') assert.equal(await page.locator('.workspace-nav-links').getByRole('button', { name: '搜索', exact: true }).getAttribute('aria-current'), 'page')
         else if (scenario === 'cache-initial-drive') {
-          await page.getByRole('button', { name: '开始扫描', exact: true }).waitFor()
+          await page.locator('.refresh-action').waitFor()
           assert.equal(await page.getByRole('combobox', { name: '当前磁盘' }).inputValue(), 'D:')
-        } else assert.equal(await page.locator('h2[title]').textContent(), before)
+        } else assert.equal(await page.locator('.daily-summary').textContent(), before)
         if (scenario === 'cache-error') assert.equal(await page.getByRole('combobox', { name: '当前磁盘' }).locator('option').count(), 2)
         assert.equal(await page.evaluate(() => window.updateFixture.cacheReady), false, 'navigation and fresh scans never read the retired cache')
         assert.equal(await page.evaluate(() => window.updateFixture.cacheDelivered), false)
       } else {
         const fileScenario = scenario.startsWith('ai-file')
-        await tab(fileScenario ? '大文件' : '应用')
+        if (fileScenario) { await tab('空间'); await tab('大文件') } else await tab('应用')
         if (fileScenario) {
           await page.getByRole('button', { name: '开始扫描', exact: true }).click()
         }
@@ -71,14 +74,14 @@ async function run() {
           const expand = page.locator('.application-row').getByRole('button', { name: '应用 A', exact: true }); await expand.waitFor()
           if (await expand.getAttribute('aria-expanded') !== 'true') await expand.click()
         }
-        const local = await aiRecognition(page, page.locator(fileScenario ? '.large-file-entry .data-actions' : '.application-actions'), fileScenario ? '识别' : '分析')
-        await page.getByRole('dialog', { name: 'AI 分析', exact: true }).getByRole('button', { name: '开始分析', exact: true }).click()
+        const dialog = await aiRecognition(page, page.locator(fileScenario ? '.large-file-entry .data-actions' : '.application-actions'), fileScenario ? '识别' : '分析')
         await page.waitForFunction(() => !!window.updateFixture.ai)
         if (scenario !== 'ai-file-current-page') {
-          await local.getByRole('button', { name: '知道了', exact: true }).click()
+          await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+          await closeLocal()
           if (scenario === 'ai-file-change') {
             await page.evaluate(() => { window.updateFixture.useFileB = true })
-            await page.locator('.advanced-heading').getByRole('button', { name: '重新扫描此范围', exact: true }).click()
+            await page.locator('.advanced-page .page-actions').getByRole('button', { name: '重新扫描此范围', exact: true }).click()
             const nextLocal = await localRecognition(page, page.locator('.large-file-entry .data-actions'), '识别')
             assert.match(await nextLocal.locator('.local-path').textContent(), /file-B\.bin/)
           } else if (scenario === 'ai-disk') await page.getByRole('combobox', { name: '当前磁盘' }).selectOption('D:')
@@ -88,12 +91,11 @@ async function run() {
         else await page.evaluate(() => window.updateFixture.ai.resolve({ text: '这是先前目标 A 的解释。建议保留。', sources: [] }))
         await settle()
         if (scenario === 'ai-file-current-page') {
-          const dialog = page.getByRole('dialog', { name: '文件用途说明', exact: true })
-          await dialog.locator('.ai-analysis-copy').waitFor(); assert.match(await dialog.textContent(), /先前目标 A/)
+          await dialog.locator('.ai-part').first().waitFor(); assert.match(await dialog.textContent(), /先前目标 A/)
           assert.equal(await page.locator('.large-file-entry').count(), 1, 'AI remains in the current page'); await page.screenshot({ path: path.join(output, 'valid-current-page.png') })
-          await dialog.getByRole('button', { name: '知道了', exact: true }).click()
+          await dialog.getByRole('button', { name: '关闭', exact: true }).click()
         } else {
-          assert.equal(await page.locator('.ai-analysis-copy').count(), 0, 'retired request must not create a popup')
+          assert.equal(await page.locator('.ai-part').count(), 0, 'retired request must not render a result')
           assert.equal(await page.getByText('OLD-AI-ERROR-SENTINEL', { exact: true }).count(), 0)
         }
       }

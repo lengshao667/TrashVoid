@@ -29,7 +29,9 @@ async function main() {
   }
   const before = await sourceTree(project), runtimeBefore = await runtimeFiles(sourceManifest?.project || project), harnessBefore = await harnessHashes()
   const preparationStarted = performance.now(), storageRoots = await refreshStorageRoots({ force: true })
-  const cancellation = new SharedArrayBuffer(4), excludedRoots = [path.join(process.env.APPDATA, 'trashvoid-app', 'scan-records'), path.resolve(__dirname, '../.trashvoid-private')]
+  const cancellation = new SharedArrayBuffer(4), appData = path.join(process.env.APPDATA, 'trashvoid-app')
+  const excludedRoots = ['scan-records', 'scoped-records', 'reader-profiles'].map(name => path.join(appData, name))
+  excludedRoots.push(path.resolve(__dirname, '../.trashvoid-private'))
   let active, stopRequested = false, stopAt = 0, phase = 'first-index', latest = {}, started = performance.now()
   const preparationMs = Math.round(started - preparationStarted)
   let publication = Promise.resolve()
@@ -94,7 +96,7 @@ async function main() {
     const report = { kind: 'TV-readonly-scan-benchmark-v1', completedAt: new Date().toISOString(), root, smoke, actualUserFileMutations: 0,
       runtime: { node: process.versions.node, platform: process.platform, arch: process.arch }, scanMethod: state.scanMethod || 'node',
       reusedExistingIndex: false, osCacheWasNotCleared: true, administratorRequested: false, productionRecordsUntouched: true,
-      existingTVRecordCacheExcluded: true, privateVerificationFolderExcluded: true, preparationMs, firstIndexMs, capacityAggregationMs,
+      existingTVRecordCacheExcluded: true, privateVerificationFolderExcluded: true, excludedRoots, preparationMs, firstIndexMs, capacityAggregationMs,
       totalMeasuredMs: Math.round(performance.now() - started), files: state.files, directories: state.directories,
       unreadable: state.unreadable, permissionLocations: state.permissions, linksSkipped: state.linksSkipped,
       partial: state.partial, enumerationComplete: state.enumerationComplete, issueCodes, logicalBytes: result.bytes,

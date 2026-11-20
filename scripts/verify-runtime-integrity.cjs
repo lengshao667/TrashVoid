@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto')
 const builder = path.dirname(require.resolve('app-builder-lib/package.json', { paths: [require.resolve('electron-builder')] }))
 const resedit = require(require.resolve('resedit', { paths: [builder] }))
 const { readAsarHeader } = require(path.join(builder, 'out/asar/asar.js'))
+const { applyFusesToBuffer } = require('./after-pack-fuses.cjs')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function expectedRuntime(original, archives) {
@@ -39,7 +40,7 @@ async function verifyRuntimeIntegrity(candidateDirectory, root = path.resolve(__
   if (!defaultArchive.equals(await fs.readFile(path.join(runtimeDirectory, 'resources/default_app.asar')))) throw Error('候选默认 ASAR 与原运行组件不同。')
   const headers = {}
   for (const name of archives) headers[path.win32.join('resources', name)] = sha256((await readAsarHeader(path.join(resources, name))).header)
-  const expected = expectedRuntime(original, headers)
+  const expected = await applyFusesToBuffer(expectedRuntime(original, headers))
   const candidate = await fs.readFile(path.join(candidateDirectory, 'TrashVoid.exe'))
   assertRuntime(expected, candidate)
   return { passed: true, exactExpectedRuntime: true, originalSHA256: sha256(original), candidateSHA256: sha256(candidate), asarHeaders: headers }

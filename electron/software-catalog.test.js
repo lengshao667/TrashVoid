@@ -4,6 +4,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const {
+  attributeSharedSizes,
   isLikelySoftwareExecutableName,
   mergeSoftwareEntries,
   softwareDirectoryForShortcut,
@@ -192,4 +193,23 @@ test('Cleanup results are ordered by size within every risk group', () => {
   ])
   assert.deepEqual(groups.find((group) => group.key === 'safe').items.map((item) => item.name), ['large', 'small'])
   assert.deepEqual(groups.find((group) => group.key === 'caution').items.map((item) => item.name), ['middle'])
+})
+
+test('One measured folder is charged to a single application, not to every shortcut', () => {
+  const shared = 'D:\miHoYo Launcher'
+  const entries = [
+    { name: '崩坏：星穹铁道', sizePath: shared, bytes: 88.27 * 1024 ** 3, sizeGb: 88.27, sizeScope: 'shortcut-directory' },
+    { name: '绝区零', sizePath: shared, bytes: 88.27 * 1024 ** 3, sizeGb: 88.27, sizeScope: 'shortcut-directory' },
+    { name: 'Other App', sizePath: 'D:\Other', bytes: 1024, sizeGb: 0.000001, sizeScope: 'shortcut-directory' }
+  ]
+  const result = attributeSharedSizes(entries)
+  const [owner, sharedApp, other] = result
+  assert.equal(owner.bytes, 88.27 * 1024 ** 3)
+  assert.equal(owner.sharedDirectory, true)
+  assert.equal(owner.sharedCount, 2)
+  assert.equal(sharedApp.bytes, null)
+  assert.equal(sharedApp.sizeScope, 'shared-directory')
+  assert.equal(sharedApp.sharedWith, '崩坏：星穹铁道')
+  assert.equal(other.bytes, 1024)
+  assert.equal(result.reduce((total, item) => total + (item.bytes || 0), 0), 88.27 * 1024 ** 3 + 1024)
 })

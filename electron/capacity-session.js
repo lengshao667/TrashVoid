@@ -5,7 +5,7 @@ const path = require('node:path')
 function createCapacitySession(root, { signal, onProgress = () => {}, stopTimeoutMs = 2000, pageTimeoutMs = 5000,
   workerPath = path.join(__dirname, 'capacity-worker.js'), workerData = {} } = {}) {
   const worker = new Worker(workerPath, { workerData: { ...workerData, root }, resourceLimits: { maxOldGenerationSizeMb: 768 } })
-  let live = true, settled = false, stopTimer, counter = 0, latest = {}, resolveResult, rejectResult, termination
+  let live = true, settled = false, ready = false, stopTimer, counter = 0, latest = {}, resolveResult, rejectResult, termination
   const requests = new Map()
   const result = new Promise((resolve, reject) => { resolveResult = resolve; rejectResult = reject })
   function settle(error, value) {
@@ -22,7 +22,12 @@ function createCapacitySession(root, { signal, onProgress = () => {}, stopTimeou
     if (!live) return termination || Promise.resolve()
     live = false; clearTimeout(stopTimer); signal?.removeEventListener('abort', cancel)
     fail(new Error('容量结果已失效，请重新统计。'))
-    return termination = worker.terminate().catch(() => {})
+    if (!ready) return termination = worker.terminate().catch(() => {})
+    return termination = new Promise(resolve => {
+      const timer = setTimeout(() => worker.terminate().catch(() => {}).finally(resolve), 1000)
+      worker.once('exit', () => { clearTimeout(timer); resolve() })
+      try { worker.postMessage({ type: 'dispose' }) } catch { clearTimeout(timer); worker.terminate().catch(() => {}).finally(resolve) }
+    })
   }
   function cancel() {
     if (!live || settled || stopTimer) return
@@ -30,7 +35,7 @@ function createCapacitySession(root, { signal, onProgress = () => {}, stopTimeou
     stopTimer = setTimeout(() => {
       settle(null, { root, bytes: latest.bytes || 0, files: latest.files || 0, directories: latest.directories || 0,
         unreadable: latest.unreadable || 0, linksSkipped: latest.linksSkipped || 0, duplicateLinks: latest.duplicateLinks || 0,
-        roots: [], rootCount: 0, issues: [], adviceCandidates: [], cancelled: true, partial: true,
+        roots: [], rootCount: 0, issues: [], cancelled: true, partial: true,
         scannedAt: new Date().toISOString(), stopReason: '磁盘未及时响应，已停止后台统计；这里只保留最后上报的数量，没有可展开的目录结果。' })
       dispose()
     }, stopTimeoutMs)
@@ -38,7 +43,7 @@ function createCapacitySession(root, { signal, onProgress = () => {}, stopTimeou
   worker.on('message', message => {
     if (!live) return
     if (message.type === 'progress') { latest = message.progress; try { onProgress(latest) } catch {} }
-    else if (message.type === 'done') settle(null, message.result)
+    else if (message.type === 'done') { ready = true; settle(null, message.result) }
     else if (message.type === 'error') { fail(Object.assign(new Error(message.error), { code: message.code })); dispose() }
     else if (message.type === 'page') {
       const request = requests.get(message.id)

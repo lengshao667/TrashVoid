@@ -92,10 +92,35 @@ const PROTECTED_RULE_PREFIXES = [
   '%APPDATA%\\TENCENT\\QQ',
   '%APPDATA%\\TENCENT\\WXWORK'
 ]
+// A rule may look inside a cache folder, but never at a whole system or
+// profile area: those hold settings, documents and installed programs.
+const WHOLE_AREA_TARGETS = new Set([
+  '%PROFILE%',
+  '%USERPROFILE%',
+  '%PROFILE%\\APPDATA',
+  '%PROFILE%\\APPDATA\\LOCAL',
+  '%PROFILE%\\APPDATA\\LOCALLOW',
+  '%PROFILE%\\APPDATA\\ROAMING',
+  '%SYSTEMDRIVE%\\USERS',
+  '%APPDATA%',
+  '%LOCALAPPDATA%',
+  '%PROGRAMDATA%',
+  '%WINDIR%',
+  '%SYSTEMROOT%',
+  '%SYSTEMDRIVE%',
+  '%PROGRAMFILES%',
+  '%PROGRAMFILES(X86)%',
+])
 const REVIEWED_APP_CACHE_PREFIXES = new Set([
   '%APPDATA%\\TENCENT\\XWECHAT\\RADIUM\\CACHE',
   '%APPDATA%\\TENCENT\\QQ\\WEBKIT_CACHE'
 ])
+
+function isWholeAreaTarget(template) {
+  if (typeof template !== 'string') return false
+  const name = template.replace(/\//g, '\\').toUpperCase().replace(/\\+$/, '')
+  return WHOLE_AREA_TARGETS.has(name)
+}
 
 function normalize(targetPath) {
   return path.win32.normalize(targetPath).replace(/[\\/]$/, '').toLowerCase()
@@ -127,6 +152,10 @@ function validateRuleTargetScope(rule, normalizedTemplate) {
   const sensitiveSegment = findSensitivePathSegment(normalizedTemplate)
   if (sensitiveSegment) {
     throw new Error(`Cleanup rule targets sensitive data (${sensitiveSegment}): ${rule.id}`)
+  }
+
+  if (isWholeAreaTarget(normalizedTemplate)) {
+    throw new Error(`Cleanup rule targets a whole system or profile area: ${rule.id}`)
   }
 
   const segments = normalizedTemplate.split('\\')
@@ -435,7 +464,12 @@ function buildPlaceholders(environment = process.env) {
   }
 }
 
-async function readWindowsFileVersions(filePaths) {
+function checkCancelled(signal) {
+  if (signal?.aborted) throw Object.assign(Error('扫描已停止。'), { code: 'ABORT_ERR' })
+}
+
+async function readWindowsFileVersions(filePaths, signal) {
+  checkCancelled(signal)
   if (process.platform !== 'win32' || filePaths.length === 0) return new Map()
   const pathPayload = Buffer.from(JSON.stringify(filePaths), 'utf8').toString('base64')
   const script = `$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pathPayload}')); $files = ConvertFrom-Json $json; $result = foreach ($file in $files) { try { $item = Get-Item -LiteralPath $file -ErrorAction Stop; $version = $item.VersionInfo.ProductVersion; if (-not $version) { $version = $item.VersionInfo.FileVersion }; [PSCustomObject]@{ path = $file; version = $version } } catch {} }; @($result) | ConvertTo-Json -Compress`
@@ -449,6 +483,7 @@ async function readWindowsFileVersions(filePaths) {
       encodedCommand
     ], {
       windowsHide: true,
+      signal,
       timeout: 15000,
       maxBuffer: 1024 * 1024
     })
@@ -458,11 +493,27 @@ async function readWindowsFileVersions(filePaths) {
       .filter((item) => item?.path && parseVersion(item?.version))
       .map((item) => [normalize(item.path), item.version]))
   } catch {
+    checkCancelled(signal)
     return new Map()
   }
 }
 
-async function detectRuleVersions(rules, environment = process.env) {
+async function existingPaths(paths, signal) {
+  const result = []
+  for (let start = 0; start < paths.length; start += 4) {
+    checkCancelled(signal)
+    const batch = paths.slice(start, start + 4)
+    const found = await Promise.all(batch.map(async target => {
+      try { await fsp.access(target); return true } catch { return false }
+    }))
+    checkCancelled(signal)
+    for (let index = 0; index < batch.length; index++) if (found[index]) result.push(batch[index])
+  }
+  return result
+}
+
+async function detectRuleVersions(rules, environment = process.env, signal) {
+  checkCancelled(signal)
   const detected = new Map()
   const probePathsByRule = new Map()
   const allFilePaths = new Set()
@@ -475,12 +526,12 @@ async function detectRuleVersions(rules, environment = process.env) {
     if (rule.compatibility?.kind !== 'file-version') continue
     const paths = rule.compatibility.paths
       .map((template) => substituteKnownBase(template, environment))
-      .filter((probePath) => probePath && fs.existsSync(probePath))
+      .filter(Boolean)
     probePathsByRule.set(rule.id, paths)
     paths.forEach((probePath) => allFilePaths.add(probePath))
   }
 
-  const fileVersions = await readWindowsFileVersions([...allFilePaths])
+  const fileVersions = await readWindowsFileVersions(await existingPaths([...allFilePaths], signal), signal)
   for (const [ruleId, probePaths] of probePathsByRule) {
     const matchedPath = probePaths.find((probePath) => fileVersions.has(normalize(probePath)))
     if (matchedPath) detected.set(ruleId, fileVersions.get(normalize(matchedPath)))
@@ -512,11 +563,12 @@ function assertResolvedTargetSafe(rule, targetPath, environment = process.env) {
   return targetPath
 }
 
-async function expandRuleTargets(rule, environment = process.env) {
+async function expandRuleTargets(rule, environment = process.env, signal) {
+  checkCancelled(signal)
   const resolved = substituteKnownBase(rule.target.template, environment)
   if (!resolved) return []
   const wildcardIndex = resolved.indexOf('*')
-  if (wildcardIndex < 0) return fs.existsSync(resolved) ? [assertResolvedTargetSafe(rule, resolved, environment)] : []
+  if (wildcardIndex < 0) return (await existingPaths([resolved], signal)).length ? [assertResolvedTargetSafe(rule, resolved, environment)] : []
 
   const separatorIndex = resolved.lastIndexOf(path.sep, wildcardIndex)
   const base = resolved.slice(0, separatorIndex)
@@ -525,34 +577,41 @@ async function expandRuleTargets(rule, environment = process.env) {
   try {
     entries = await fsp.readdir(base, { withFileTypes: true })
   } catch {
+    checkCancelled(signal)
     return []
   }
+  checkCancelled(signal)
   const profilePattern = new RegExp(rule.profilePattern || '^[^\\\\/]+$')
-  const targets = []
+  const possibleTargets = []
   for (const entry of entries) {
     if (!entry.isDirectory() || !profilePattern.test(entry.name)) continue
     const target = path.join(base, entry.name, suffix)
     if (findSensitivePathSegment(target)) continue
-    if (fs.existsSync(target)) targets.push(assertResolvedTargetSafe(rule, target, environment))
+    possibleTargets.push(target)
   }
-  return targets
+  return (await existingPaths(possibleTargets, signal)).map(target => assertResolvedTargetSafe(rule, target, environment))
 }
 
-async function buildCleanupRuleCandidates({ drive, environment = process.env, detectedVersions } = {}) {
+async function buildCleanupRuleCandidates({ drive, environment = process.env, detectedVersions, signal } = {}) {
+  checkCancelled(signal)
   const rules = loadCleanupRules()
-  const runningProcessNames = await listRunningProcessNames()
   const watchedServiceNames = [...new Set(rules.flatMap((rule) => rule.serviceNames || []))]
-  const runningServiceNames = await listRunningServiceNames(watchedServiceNames)
-  const versionByRule = detectedVersions
-    ? new Map(Object.entries(detectedVersions))
-    : await detectRuleVersions(rules, environment)
+  const [runningProcessNames, runningServiceNames, versionByRule] = await Promise.all([
+    listRunningProcessNames(signal),
+    listRunningServiceNames(watchedServiceNames, signal),
+    detectedVersions ? new Map(Object.entries(detectedVersions)) : detectRuleVersions(rules, environment, signal)
+  ])
+  checkCancelled(signal)
   const candidates = []
   const seen = new Map()
   const duplicateTargets = []
   const normalizedDrive = String(drive || '').slice(0, 2).toUpperCase()
 
-  for (const rule of rules) {
-    const targets = await expandRuleTargets(rule, environment)
+  let expanded = []
+  for (let index = 0; index < rules.length; index++) {
+    checkCancelled(signal)
+    if (index % 4 === 0) expanded = await Promise.all(rules.slice(index, index + 4).map(rule => expandRuleTargets(rule, environment, signal)))
+    const rule = rules[index], targets = expanded[index % 4]
     const compatibility = evaluateRuleCompatibility(rule, versionByRule.get(rule.id))
     const effectiveRisk = rule.risk === 'safe' && compatibility.status !== 'supported'
       ? 'caution'
@@ -645,11 +704,13 @@ async function buildCleanupRuleCandidates({ drive, environment = process.env, de
   }
 }
 
-async function listRunningProcessNames() {
+async function listRunningProcessNames(signal) {
+  checkCancelled(signal)
   if (process.platform !== 'win32') return new Set()
   try {
     const { stdout } = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], {
       windowsHide: true,
+      signal,
       timeout: 15000,
       maxBuffer: 4 * 1024 * 1024
     })
@@ -658,11 +719,13 @@ async function listRunningProcessNames() {
       return match ? [match[1].toLowerCase()] : []
     }))
   } catch {
+    checkCancelled(signal)
     return null
   }
 }
 
-async function listRunningServiceNames(serviceNames = []) {
+async function listRunningServiceNames(serviceNames = [], signal) {
+  checkCancelled(signal)
   const names = [...new Set(serviceNames.map((name) => String(name).toLowerCase()))]
   if (names.length === 0 || process.platform !== 'win32') return new Set()
   const namePayload = Buffer.from(JSON.stringify(names), 'utf8').toString('base64')
@@ -677,12 +740,14 @@ async function listRunningServiceNames(serviceNames = []) {
       encodedCommand
     ], {
       windowsHide: true,
+      signal,
       timeout: 15000,
       maxBuffer: 1024 * 1024
     })
     const parsed = stdout.trim() ? JSON.parse(stdout) : []
     return new Set((Array.isArray(parsed) ? parsed : [parsed]).map((name) => String(name).toLowerCase()))
   } catch {
+    checkCancelled(signal)
     return null
   }
 }
@@ -701,6 +766,7 @@ module.exports = {
   ruleMatchesSample,
   findCandidateOverlaps,
   compareVersions,
+  isWholeAreaTarget,
   evaluateRuleCompatibility,
   detectRuleVersions
 }

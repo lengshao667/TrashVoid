@@ -10,17 +10,20 @@ function decodeEntries(payload, count) {
   const items = new Array(count)
   for (let index = 0; index < count; index++) {
     if (offset + 71 > payload.length) throw invalid()
-    const fresh = payload[offset], id = payload.readBigUInt64LE(offset + 1), parent = payload.readBigUInt64LE(offset + 9)
+    const flags = payload[offset], extended = Boolean(flags & 2), id = payload.readBigUInt64LE(offset + 1), parent = payload.readBigUInt64LE(offset + 9)
     const nameBytes = payload.readUInt16LE(offset + 17) * 2
-    if (fresh > 1 || id < 1n || id > BigInt(Number.MAX_SAFE_INTEGER) || parent > BigInt(Number.MAX_SAFE_INTEGER) || !nameBytes || offset + 71 + nameBytes > payload.length) throw invalid()
+    if ((flags & ~3) || id < 1n || id > BigInt(Number.MAX_SAFE_INTEGER) || parent > BigInt(Number.MAX_SAFE_INTEGER) || !nameBytes || offset + 71 + nameBytes + (extended ? 8 : 0) > payload.length) throw invalid()
     // UTF-16 code units preserve Windows names, including unpaired surrogates.
     const name = payload.toString('utf16le', offset + 19, offset + 19 + nameBytes)
     offset += 19 + nameBytes
     const attributes = payload.readUInt32LE(offset), dev = BigInt(payload.readUInt32LE(offset + 4))
-    const ino = payload.readBigUInt64LE(offset + 8), size = payload.readBigInt64LE(offset + 16), links = BigInt(payload.readUInt32LE(offset + 24))
-    const birth = payload.readBigInt64LE(offset + 28), mtime = payload.readBigInt64LE(offset + 36), ctime = payload.readBigInt64LE(offset + 44)
-    offset += 52
-    items[index] = { type: 'entry', id: Number(id), parent: Number(parent), name, fresh: Boolean(fresh), attributes, stat: [dev, ino, size, links, birth, mtime, ctime] }
+    let ino = payload.readBigUInt64LE(offset + 8)
+    const shift = extended ? 8 : 0
+    if (extended) { const high = payload.readBigUInt64LE(offset + 16); if (!high) throw invalid(); ino |= high << 64n }
+    const size = payload.readBigInt64LE(offset + 16 + shift), links = BigInt(payload.readUInt32LE(offset + 24 + shift))
+    const birth = payload.readBigInt64LE(offset + 28 + shift), mtime = payload.readBigInt64LE(offset + 36 + shift), ctime = payload.readBigInt64LE(offset + 44 + shift)
+    offset += 52 + shift
+    items[index] = { type: 'entry', id: Number(id), parent: Number(parent), name, fresh: Boolean(flags & 1), attributes, stat: [dev, ino, size, links, birth, mtime, ctime] }
   }
   if (offset !== payload.length) throw invalid()
   return { type: 'binaryEntries', items }

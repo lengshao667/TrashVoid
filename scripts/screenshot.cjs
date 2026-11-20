@@ -44,19 +44,6 @@ async function goScan(page) {
   await page.waitForSelector('text=开始扫描', { timeout: 8000 })
 }
 
-async function goCleanup(page) {
-  await page.getByRole('button', { name: '开始扫描' }).click()
-  await page.waitForSelector('text=查看清理清单', { timeout: 20000 })
-  await page.getByRole('button', { name: '查看清理清单' }).click()
-  await page.waitForSelector('text=清理清单', { timeout: 8000 })
-}
-
-async function goResult(page) {
-  await page.locator('.cleanup-item', { hasText: '系统临时文件' }).locator('.el-checkbox').click()
-  await page.getByRole('button', { name: '开始吞噬' }).click()
-  await page.waitForSelector('text=本次吃掉', { timeout: 8000 })
-}
-
 async function goAdvanced(page) {
   await page.getByRole('button', { name: '进入进阶模式' }).click()
   await page.waitForSelector('text=重复文件', { timeout: 8000 })
@@ -80,10 +67,6 @@ async function run() {
   await shot(page, 'desktop-welcome')
   await goScan(page)
   await shot(page, 'desktop-scan')
-  await goCleanup(page)
-  await shot(page, 'desktop-cleanup')
-  await goResult(page)
-  await shot(page, 'desktop-result')
   await goAdvanced(page)
   await shot(page, 'desktop-advanced')
 
@@ -93,10 +76,6 @@ async function run() {
   await page.waitForTimeout(800)
   await shot(page, 'mobile-welcome')
   await goScan(page)
-  await goCleanup(page)
-  await shot(page, 'mobile-cleanup')
-  await goResult(page)
-  await shot(page, 'mobile-result')
   await goAdvanced(page)
   await shot(page, 'mobile-advanced')
 

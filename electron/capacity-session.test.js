@@ -68,6 +68,14 @@ test('Repeated scans fully terminate their workers and cannot reuse disposed pag
     await assert.rejects(session.getPage(root), /失效/)
   }
 })
+test('Completed workers close their resources before disposal returns', async t => {
+  const root = await fixture(t, 0), marker = path.join(root, 'closed.marker')
+  const session = createCapacitySession(root, { workerPath: path.resolve(__dirname, '../scripts/fixtures/capacity-dispose-worker.cjs'), workerData: { marker } })
+  t.after(() => session.dispose())
+  await session.result; await session.dispose()
+  assert.equal(await fs.readFile(marker, 'utf8'), 'closed')
+  assert.equal(session.isLive(), false)
+})
 test('Deferred explanations preserve capacity totals and mark inaccessible directories partial', async () => {
   const { virtualFs, loadScanner } = require('../scripts/fixtures/capacity-virtual-fs.cjs')
   const fixture = virtualFs({ files: 1000, denied: true })

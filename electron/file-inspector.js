@@ -2,6 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { buildPlainSummary } = require('./file-explainer')
+const { plainFileCopy } = require('./plain-file-copy')
 const { describeSoftwarePurpose } = require('./software-purpose')
 const { validateSearchDeletion } = require('./local-search')
 const { inspectRecognition } = require('./recognition-engine')
@@ -9,7 +10,7 @@ const { fileActionPolicy } = require('./file-action-policy')
 const { measureFolderSize: scanFolderSize } = require('./folder-size')
 const { fileIdentity } = require('./file-operation-guard')
 
-const EXPLANATION_VERSION = 11
+const EXPLANATION_VERSION = 12
 
 function createFileInspector({ trashItem, exclusions = async () => [], listRegisteredApps = async () => [], prepareRecognition = async () => {},
   recognize = inspectRecognition, storageRoots = () => [], inspectionTimeoutMs = 15000, now = Date.now } = {}) {
@@ -65,7 +66,14 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     let recognized
     try { recognized = await reading } finally { reads.delete(reading) }
     signal.throwIfAborted()
-    target = recognized.target || target
+    const resolved = recognized.target || target
+    if (resolved !== target) {
+      // Recognition may resolve a shortcut or link; the record has to describe the
+      // file that will actually be deleted, or the later identity check reports a
+      // change that never happened.
+      target = resolved
+      try { stat = await fs.lstat(target) } catch { stat = await fs.lstat(target).catch(() => stat) }
+    }
     const { type, explanation, signature, folderOverview } = recognized
     const extension = path.extname(target).toLowerCase()
     const isProgram = stat.isFile() && extension === '.exe' && (!signature.formatKind || signature.formatKind === 'executable')
@@ -91,13 +99,13 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
       folderOverview,
       owner: explanation.owner || (purpose?.purposeConfidence > 0 ? path.basename(target, '.exe') : '未确定'),
       formatKind: signature.formatKind, formatLabel: signature.formatLabel, signatureStatus: signature.status,
-      risk, what: explanation.what,
+      risk, what: explanation.what, source: explanation.source,
       impact: explanation.result,
       plainSummary: signature.status === 'verified' ? explanation.what : summary,
       evidence: [...(explanation.evidence || []), ...signature.evidence, ...(folderOverview?.summary ? [folderOverview.summary] : [])],
       label: stat.isSymbolicLink() ? '链接或目录联接' : purpose?.purposeLabel || (type === 'folder' ? '文件夹' : extension || '无扩展名文件'),
       recommendation: risk === 'forbidden' ? '建议保留' : '确认需要后再处理',
-      canDelete: decision.canDelete, actionReason: decision.reason,
+      canDelete: decision.canDelete, actionReason: decision.reason, contentKind: decision.contentKind,
       sizeNote: type === 'folder' ? '可按需递归统计完整大小：只读文件属性，不读取内容、不跟随链接；无法读取的项目会标为部分统计。' : ''
     }
     let validationStatus = 'blocked-by-policy'
@@ -106,6 +114,11 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
       catch (error) { item.canDelete = false; item.actionReason = error.message; item.risk = 'forbidden'; item.recommendation = '建议保留'; validationStatus = 'failed' }
     }
     item.recognitionTrace = { ...recognized.recognitionTrace, action: { canDelete: item.canDelete, validationStatus } }
+    // Consequence and advice settle after the delete decision, so the dialog never says
+    // "可以清" for a file the policy just blocked.
+    const copy = plainFileCopy({ ...item, result: explanation.result })
+    item.impact = copy.impact
+    item.advice = copy.advice
     signal.throwIfAborted()
     for (const [id, record] of records) {
       if (record.expires <= now() || record.ownerId === ownerId) {
@@ -124,9 +137,9 @@ function createFileInspector({ trashItem, exclusions = async () => [], listRegis
     const current = await fs.lstat(record.item.path)
     if (['size', 'mtimeMs', 'ctimeMs', 'ino', 'dev'].some(key => current[key] !== record.stat[key])) throw new Error('文件在分析后发生变化，请重新查看。')
     const context = await currentContext()
-    const target = await validateSearchDeletion(record.item, context.exclusions, context.apps)
+    const checked = await validateSearchDeletion(record.item, context.exclusions, context.apps, { details: true })
     if (!trashItem) throw new Error('回收站接口不可用。')
-    await trashItem(target)
+    await trashItem(checked.target, checked.fileIdentity)
     return { success: true }
   }
   async function measureFolderSize(id, ownerId, onProgress) {

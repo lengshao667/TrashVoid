@@ -75,7 +75,26 @@ test('AI summary leaves quoted identities and dotted paths intact, and never rep
   assert.equal(result.note, '（AI 解释仅供参考）')
   const location = aiExplanationParts('它位于 C:\\Apps\\Example.v2\\file.name，属于程序资料。\n建议先保留。')
   assert.ok(location.analysis.includes('C:\\Apps\\Example.v2\\file.name'))
-  assert.deepEqual(aiExplanationParts(''), { analysis: '', advice: '', note: '' })
+  assert.deepEqual(aiExplanationParts(''), { analysis: '', impact: '', advice: '', note: '' })
+})
+
+test('AI answers with the three labels show what, consequence and advice under their own headings', async () => {
+  const { aiExplanationParts } = await import('../src/utils/core-explanation.mjs')
+  const result = aiExplanationParts('是什么：这是 Chrome 的网页缓存，用来让网页下次打开更快。\n' +
+    '删了会怎样：网页下次打开会慢一点；登录状态和收藏夹不受影响。\n' +
+    '建议：可以清理。清完下次打开网页会稍微慢一点。\n（AI 解释仅供参考）')
+  assert.match(result.analysis, /^这是 Chrome 的网页缓存/)
+  assert.match(result.impact, /登录状态和收藏夹不受影响/)
+  assert.match(result.advice, /^可以清理/)
+  assert.equal(result.note, '（AI 解释仅供参考）')
+  assert.doesNotMatch(result.analysis + result.impact + result.advice, /仅供参考/)
+  const bold = aiExplanationParts('**是什么：**这是 Adobe 软件用到的程序组件。\n**删了会怎样：**依赖它的软件可能打不开。\n**建议：**别手动删，用软件自己的卸载。')
+  assert.match(bold.analysis, /Adobe/)
+  assert.match(bold.impact, /可能打不开/)
+  assert.match(bold.advice, /别手动删/)
+  const partial = aiExplanationParts('是什么：暂时看不出它是干什么用的。\n建议：先别删，可以用 AI 认一下。')
+  assert.equal(partial.impact, '')
+  assert.match(partial.advice, /先别删/)
 })
 
 test('AI summary uses a local purpose fallback rather than displaying an unbroken long paragraph', async () => {

@@ -4,7 +4,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { fileActionPolicy } = require('./file-action-policy')
 const { canOfferLargeDeletion, createLargeFileManager } = require('./large-file-manager')
-const { buildSpaceAdvice, createAdviceCollector, validateAdviceDeletion } = require('./space-advisor')
+const { createCandidateCollector } = require('./capacity-candidates')
 const { capacityLargeSnapshot } = require('./capacity-large-snapshot')
 const { scanCapacity } = require('./capacity-scanner')
 const { validateFileSnapshot } = require('./file-operation-guard')
@@ -12,8 +12,8 @@ const { createFileInspector } = require('./file-inspector')
 const { searchLocal, validateSearchDeletion } = require('./local-search')
 const { explainAdvancedFile } = require('./advanced-tools')
 const GB = 1024 ** 3
-const candidate = target => ({ path: target, bytes: GB, mtimeMs: Date.now() - 10 * 86400000, ...explainAdvancedFile(target) })
-test('Advice and large-file actions agree for databases, models, projects, packages and media', () => {
+const candidate = target => ({ path: target, bytes: GB, mtimeMs: Date.now() - 400 * 86400000, ...explainAdvancedFile(target) })
+test('Large-file actions agree for databases, models, projects, packages and media', () => {
   for (const [target, allowed] of [
     ['D:\\Data\\production.sqlite', false], ['D:\\Models\\model.safetensors', false],
     ['D:\\Downloads\\tool-setup.exe', true], ['C:\\Windows\\Installer\\component.msi', false],
@@ -22,9 +22,6 @@ test('Advice and large-file actions agree for databases, models, projects, packa
     const item = candidate(target), policy = fileActionPolicy(item, { apps: [], exclusions: [] })
     assert.equal(policy.canDelete, allowed, target)
     assert.equal(canOfferLargeDeletion(item, [], []), allowed, target)
-    const advice = buildSpaceAdvice({ candidates: [item], drive: target.slice(0, 2) }).items.find(row => row.itemType === 'file')
-    assert.ok(advice, target)
-    assert.equal(advice.canTrash, allowed, target)
   }
 })
 test('Every known application root, missing context and ignored paths prevent direct deletion', () => {
@@ -36,10 +33,9 @@ test('Every known application root, missing context and ignored paths prevent di
   assert.equal(fileActionPolicy(item, { apps: null, exclusions: [] }).canDelete, false)
   assert.equal(fileActionPolicy(item, { apps: [], exclusions: [{ path: 'D:\\Resources' }] }).canDelete, false)
 })
-test('The full traversal keeps exact top 50 even below advice thresholds, without retaining all file entries', () => {
-  const collector = createAdviceCollector()
+test('The full traversal keeps the exact top 50 files without retaining all file entries', () => {
+  const collector = createCandidateCollector()
   for (let i = 0; i < 1000; i++) collector.record('D:\\Media\\' + i + '.mp4', { size: i, mtimeMs: 1 })
-  assert.equal(collector.values().length, 0)
   const rows = collector.largestFiles()
   assert.equal(rows.length, 50); assert.equal(rows[0].bytes, 999); assert.equal(rows[49].bytes, 950)
   assert.equal(collector.stats().observedFiles, 1000)
@@ -81,6 +77,5 @@ test('Search and inspector recheck newly installed application ownership before 
   apps = [{ location: root }]
   await assert.rejects(inspector.trash(inspected.id, 1), /已安装应用/)
   await assert.rejects(validateSearchDeletion(search.items[0], [], apps), /已安装应用/)
-  await assert.rejects(validateAdviceDeletion({ ...search.items[0], canTrash: true, itemType: 'file' }, [], apps), /已安装应用/)
   assert.equal((await inspector.inspect(target, 1)).canDelete, false)
 })

@@ -7,7 +7,7 @@ const { buildIndex } = require('./unified-index-scan')
 const { indexReader, indexWriter } = require('./unified-index-store')
 const { createUnifiedIndex } = require('./unified-index')
 
-async function fixture(t, { nestedIssue = false, ancestorIssue = false } = {}) {
+async function fixture(t, { nestedIssue = false, ancestorIssue = false, unresolved = 0 } = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'qa-permission-repair-'))
   const root = path.join(base, 'data'), denied = path.join(root, 'denied')
   await fs.mkdir(denied, { recursive: true })
@@ -22,13 +22,25 @@ async function fixture(t, { nestedIssue = false, ancestorIssue = false } = {}) {
       writer.issue(denied, 'EACCES')
       if (ancestorIssue) writer.issue(root, 'EIO')
       if (nestedIssue) writer.issue(path.join(denied, 'private'), 'EACCES')
-      const next = { ...state, ...writer.counts(), partial: true }
+      const next = { ...state, ...writer.counts(), partial: true, journalUnresolved: unresolved }
       writer.finish(next); return next
     } })
   t.after(async () => { await index.dispose(); assert.equal(path.dirname(base), os.tmpdir()); assert.ok(path.basename(base).startsWith('qa-permission-repair-')); await fs.rm(base, { recursive: true, force: true }) })
   const before = await index.ensure(root)
   return { base, root, denied, before, index, progress }
 }
+test('Permission repair does not hide unrelated unresolved journal changes', async t => {
+  const f = await fixture(t, { unresolved: 1 })
+  const after = await f.index.retryPermissions(f.root, async (request, { onRecord }) => {
+    await entry(onRecord, f.denied, 'directory')
+    for (const name of ['gone.tmp', 'keep.tmp']) await entry(onRecord, path.join(f.denied, name), 'file')
+    if (request.coverageProtocol === 1) onRecord({ type: 'target-done', path: f.denied })
+  }, f.before.generation)
+  assert.equal(after.state.permissions, 0)
+  assert.equal(after.state.journalUnresolved, 1)
+  assert.equal(after.state.partial, true)
+  assert.equal(after.state.scopeComplete, false)
+})
 async function entry(onRecord, target, kind) {
   onRecord({ type: 'entry', path: target, kind, stat: await fs.lstat(target, { bigint: true }) })
 }

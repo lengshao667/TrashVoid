@@ -1,6 +1,37 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { trashReviewedItems } = require('./cleanup-orchestrator')
+const { trashReviewedItems, deferCleanupIndexUpdate } = require('./cleanup-orchestrator')
+
+test('Index is updated once after all cleanup batches finish', async () => {
+  const events = []
+  const index = { forgetMissingMany: async paths => events.push(['update', ...paths]) }
+  const result = await deferCleanupIndexUpdate(index, async moved => {
+    events.push('first batch'); moved(['one', 'two'])
+    events.push('second batch'); moved(['three'])
+    events.push('finished')
+    return 'done'
+  })
+  assert.equal(result, 'done')
+  assert.deepEqual(events, ['first batch', 'second batch', 'finished', ['update', 'one', 'two', 'three']])
+})
+
+test('Index is updated for completed moves even if cleanup stops with an error', async () => {
+  const updates = []
+  await assert.rejects(deferCleanupIndexUpdate({ forgetMissingMany: async paths => updates.push(paths) }, async moved => {
+    moved(['one'])
+    throw Error('stopped')
+  }), /stopped/)
+  assert.deepEqual(updates, [['one']])
+})
+
+test('Cleanup can return immediately after scheduling completed moves for background bookkeeping', async () => {
+  let scheduled
+  const result = await deferCleanupIndexUpdate({ scheduleMissing: paths => { scheduled = paths } }, async moved => {
+    moved(['one', 'two']); return { count: 2 }
+  }, { background: true })
+  assert.deepEqual(result, { count: 2 })
+  assert.deepEqual(scheduled, ['one', 'two'])
+})
 
 test('Main cleanup orchestration never sends needs-review items to the trash engine', async () => {
   const sentToEngine = []
@@ -14,12 +45,38 @@ test('Main cleanup orchestration never sends needs-review items to the trash eng
       sentToEngine.push(...items.map(item => item.id))
       return { count: items.length, bytes: 12, failed: 0, results: items.map(item => ({ id: item.id, status: 'trashed', count: 1, bytes: 12 })) }
     },
-    listRunningProcessNames: async () => new Set(),
-    listRunningServiceNames: async () => new Set()
+    listRunningProcessNames: async () => assert.fail('Ordinary cache cleanup needs no process scan'),
+    listRunningServiceNames: async () => assert.fail('Ordinary cache cleanup needs no service scan')
   })
 
   assert.deepEqual(sentToEngine, ['cache'])
   assert.equal(result.count, 1)
   assert.equal(result.failed, 1)
   assert.equal(result.results.find(item => item.id === 'secret').status, 'needs-review')
+})
+
+test('Direct cleanup hands the permanent deleter to the engine and never allows caution', async () => {
+  let seen
+  await trashReviewedItems([], {
+    trashSafeItems: async (items, remove, progress, options) => {
+      seen = { remove, options }
+      return { count: 0, bytes: 0, failed: 0, results: [], status: 'done' }
+    },
+    trashItem: async () => assert.fail('the recycle helper must not run in direct mode'),
+    deleteItem: async () => {},
+    afterTrash: async () => {},
+    listRunningProcessNames: async () => [],
+    listRunningServiceNames: async () => []
+  }, { allowCaution: true, deleteMode: 'direct' })
+  assert.equal(seen.options.deleteMode, 'direct')
+  assert.equal(seen.options.allowCaution, false)
+  assert.equal(typeof seen.options.deleteItem, 'function')
+  assert.equal(seen.remove, seen.options.deleteItem)
+})
+
+test('Direct cleanup refuses to run without a permanent deleter', async () => {
+  await assert.rejects(trashReviewedItems([], {
+    trashSafeItems: async () => assert.fail('nothing should be processed'),
+    trashItem: async () => {}
+  }, { deleteMode: 'direct' }), /永久删除组件没有加载成功/)
 })

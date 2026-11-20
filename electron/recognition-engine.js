@@ -69,7 +69,8 @@ function applyProductIdentity(explanation, signature, product) {
       : `这个程序自带的产品名称是${embeddedName}，具体功能还需要结合来源确认。`
     if (kind === 'unknown') kind = 'executable'
   } else if (embeddedName && signature?.formatKind === 'program-resource') {
-    what = `这是程序组件，自带产品名称为${embeddedName}。${explanation.owner ? `它位于${explanation.owner}的目录中；` : ''}组件的制作方不一定是使用它的软件。`
+    const productName = String(embeddedName).replace(/\s*\d{4}\/\d{1,2}\/\d{1,2}.*$/, '').trim()
+    what = `${explanation.owner ? `${explanation.owner}` : '某个软件'}用到的程序组件${productName ? `（${productName}）` : ''}，不能单独当成下载文件或垃圾删掉。`
   } else if (embeddedName && ['installer', 'update-package'].includes(kind)) {
     what = `这是标为${embeddedName}的安装或更新程序，用于安装、修复或更新软件。`
   }

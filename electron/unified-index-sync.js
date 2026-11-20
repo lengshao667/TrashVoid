@@ -16,8 +16,16 @@ async function changedDirectories(root, snapshot, journal, { excludedRoots = [],
   const reader = indexReader(snapshot.filename), parents = new Set([...pending.values()].map(row => row.parent)), entries = new Map(pending), forcedIds = new Set()
   let cursor = previous.next, count = 0
   const paths = new Map(), files = new Map(), recursive = new Set()
-  const add = target => { if (typeof target === 'string' && path.isAbsolute(target) && inside(target, root) && !excludedRoots.some(excluded => inside(target, excluded))) paths.set(path.resolve(target), path.resolve(target)) }
-  const addFile = target => { if (typeof target === 'string' && path.isAbsolute(target) && inside(target, root) && !excludedRoots.some(excluded => inside(target, excluded))) files.set(path.resolve(target), path.resolve(target)) }
+  const scopes = snapshot.state.scopes?.length ? snapshot.state.scopes : [root]
+  if (!Array.isArray(scopes) || scopes.some(scope => typeof scope !== 'string' || !path.isAbsolute(scope) || !inside(scope, root))) { reader.close(); throw gap('扫描范围无法核对，需要重新建立文件记录。') }
+  const selected = target => scopes.some(scope => inside(target, scope))
+  const valid = target => typeof target === 'string' && path.isAbsolute(target) && inside(target, root) && !excludedRoots.some(excluded => inside(target, excluded))
+  const add = target => {
+    if (!valid(target)) return
+    if (!selected(target) && scopes.some(scope => inside(scope, target))) throw gap('扫描范围的上级目录发生变化，需要重新核对所选范围。')
+    if (selected(target)) paths.set(path.resolve(target), path.resolve(target))
+  }
+  const addFile = target => { if (valid(target) && selected(target)) files.set(path.resolve(target), path.resolve(target)) }
   const check = () => { if (signal?.aborted) throw Object.assign(Error('同步已停止，原记录保持不变。'), { code: 'ABORT_ERR' }) }
   try {
     while (BigInt(cursor) < BigInt(point.next)) {
@@ -47,12 +55,14 @@ async function changedDirectories(root, snapshot, journal, { excludedRoots = [],
       if (!Array.isArray(locations) || locations.length !== batch.length || locations.some((row, index) => row.id !== batch[index])) throw gap('无法核对变动文件的位置。')
       for (const row of locations) { if (row.path && (!path.isAbsolute(row.path) || !inside(row.path, path.parse(root).root))) throw gap('变更位置不属于本次磁盘。'); resolved.set(row.id, row) }
     }
+    let processed = 0
     for (const [id, entry] of entries) {
+      if (++processed % 256 === 0) { check(); await new Promise(resolve => setImmediate(resolve)) }
       const row = resolved.get(id), parent = resolved.get(entry.parent)
       if (entry.directory) {
         const old = reader.folderByIdentity(id)
         if (old) add(old.path)
-        if (row.path) { add(row.path); if (forcedIds.has(id)) recursive.add(key(row.path)) }
+        if (row.path) { add(row.path); if (forcedIds.has(id) && selected(row.path)) recursive.add(key(row.path)) }
         else if (parent.path) add(parent.path)
         else if (!old && ![2, 3].includes(row.error)) unresolved++
       } else {
@@ -62,7 +72,7 @@ async function changedDirectories(root, snapshot, journal, { excludedRoots = [],
         else if (!old.length && ![2, 3].includes(row.error)) { if (parent.path) add(parent.path); else unresolved++ }
       }
       const currentPath = row.path || parent.path
-      if (currentPath && (!inside(currentPath, root) || excludedRoots.some(excluded => inside(currentPath, excluded))) || !row.path && [2, 3].includes(row.error)) pending.delete(id)
+      if (currentPath && (!inside(currentPath, root) || !selected(currentPath) && !scopes.some(scope => inside(scope, currentPath)) || excludedRoots.some(excluded => inside(currentPath, excluded))) || !row.path && [2, 3].includes(row.error)) pending.delete(id)
     }
     if (pending.size > 100000) throw gap('未完成的文件变化较多，需要重新核对文件记录。')
     return { point: { ...point, pending: [...pending.values()] }, paths: [...paths.values()], files: [...files.values()], recursive, unresolved, changedRecords: count }
@@ -72,11 +82,14 @@ async function changedDirectories(root, snapshot, journal, { excludedRoots = [],
 async function reconcileChanges(snapshot, filename, plan, { io = fs, probe = inspectStoragePath, excludedRoots = [], signal, onProgress = () => {} } = {}) {
   const root = snapshot.root, initial = await io.lstat(root, { bigint: true })
   if (stamp(initial) !== snapshot.state.rootIdentity) throw gap('磁盘身份已变化，需要重新建立文件记录。')
+  const scopes = snapshot.state.scopes?.length ? snapshot.state.scopes : [root]
+  if (!Array.isArray(scopes) || scopes.some(scope => typeof scope !== 'string' || !path.isAbsolute(scope) || !inside(scope, root)) ||
+      [...plan.paths, ...(plan.files || [])].some(target => !scopes.some(scope => inside(target, scope)))) throw gap('变更位置超出原扫描范围，已停止更新。')
   await io.copyFile(snapshot.filename, filename, require('node:fs').constants.COPYFILE_EXCL)
   require('./scan-record-ownership').claimCopiedRecord(filename)
-  const reader = indexReader(snapshot.filename), writer = indexWriter(filename, { append: true })
+  const reader = indexReader(snapshot.filename), writer = indexWriter(filename, { append: true, incrementalLinks: snapshot.state.linksDerived === true })
   const queue = plan.paths.map(target => ({ target, recursive: plan.recursive.has(key(target)) })).concat((plan.files || []).map(target => ({ target, file: true }))), visited = new Map()
-  let checked = 0, directories = 0
+  let checked = 0, directories = 0, cursor = 0
   const check = () => { if (signal?.aborted) throw Object.assign(Error('同步已停止，原记录保持不变。'), { code: 'ABORT_ERR' }) }
   const excluded = target => excludedRoots.some(value => inside(target, value))
   async function inspect(target) {
@@ -101,9 +114,10 @@ async function reconcileChanges(snapshot, filename, plan, { io = fs, probe = ins
     return id
   }
   try {
-    while (queue.length) {
+    while (cursor < queue.length) {
       check()
-      const { target, recursive, file } = queue.shift()
+      const { target, recursive, file } = queue[cursor]
+      queue[cursor++] = null
       if (file) {
         try {
           if (excluded(target)) continue
@@ -117,7 +131,7 @@ async function reconcileChanges(snapshot, filename, plan, { io = fs, probe = ins
             writer.file(target, stat, await parentDirectory(target)); writer.clearIssues(target, false); checked++
           }
         } catch (error) { if (error.code === 'ABORT_ERR') throw error; if (['ENOENT', 'ENOTDIR'].includes(error.code)) writer.remove(target); else writer.issue(target, error.code || 'EIO') }
-        onProgress({ phase: '正在更新变动文件', files: checked, changedDirectories: directories, pendingDirectories: queue.length })
+        onProgress({ phase: '正在更新变动文件', files: checked, changedDirectories: directories, pendingDirectories: queue.length - cursor })
         await new Promise(resolve => setImmediate(resolve)); continue
       }
       const previous = visited.get(target)
@@ -172,32 +186,39 @@ async function reconcileChanges(snapshot, filename, plan, { io = fs, probe = ins
         if (['ENOENT', 'ENOTDIR'].includes(error.code) && key(target) !== key(root)) writer.remove(target)
         else writer.issue(target, error.code || 'EIO')
       }
-      onProgress({ phase: '正在更新变动位置', files: checked, changedDirectories: directories, pendingDirectories: queue.length })
+      onProgress({ phase: '正在更新变动位置', files: checked, changedDirectories: directories, pendingDirectories: queue.length - cursor })
       await new Promise(resolve => setImmediate(resolve))
     }
     check()
     if (stamp(await io.lstat(root, { bigint: true })) !== snapshot.state.rootIdentity) throw gap('同步期间磁盘已变化，原记录已保留。')
-    const counts = writer.counts(), state = { ...snapshot.state, ...counts, journal: plan.point, journalUnresolved: plan.unresolved,
-      scannedAt: new Date().toISOString(), partial: counts.unreadable > 0 || plan.unresolved > 0, syncMode: 'incremental',
+    // An unresolved earlier change is not proved resolved by a later successful update.
+    const unresolved = Math.max(snapshot.state.journalUnresolved || 0, plan.unresolved)
+    const counts = writer.counts(), partial = counts.unreadable > 0 || unresolved > 0 || Boolean(snapshot.state.excludedRoots?.length)
+    const state = { ...snapshot.state, ...counts, journal: plan.point, journalUnresolved: unresolved,
+      scannedAt: new Date().toISOString(), partial, ...(snapshot.state.scopeComplete === undefined ? {} : { scopeComplete: !partial }), syncMode: 'incremental',
       synchronizedFiles: checked, synchronizedDirectories: directories, changedRecords: plan.changedRecords,
-      permissionDecision: counts.permissions ? 'deferred' : undefined }
+      permissionDecision: snapshot.state.permissionDecision === 'attempted' ? 'attempted' : counts.permissions ? 'deferred' : undefined }
     writer.finish(state)
     return state
   } catch (error) { writer.close(); throw error }
   finally { reader.close() }
 }
 async function hasMetadataChanges(snapshot, plan, { io = fs, probe = inspectStoragePath, signal } = {}) {
-  if (plan.paths.length || plan.unresolved) return true
+  if (plan.paths.length || plan.unresolved && !snapshot.state.partial) return true
   const reader = indexReader(snapshot.filename)
   try {
-    for (const target of plan.files) {
+    for (let start = 0; start < plan.files.length; start += 8) {
       if (signal?.aborted) throw Object.assign(Error('同步已停止。'), { code: 'ABORT_ERR' })
-      const old = reader.file(target)
-      try {
-        if (!(await probe(target)).allowed) return true
-        const stat = await io.lstat(target, { bigint: true })
-        if (!old || old.path !== target || !stat.isFile() || stat.isSymbolicLink() || BigInt(old.bytes) !== stat.size || old.fileIdentity.ino !== String(stat.ino) || old.fileIdentity.dev !== String(stat.dev) || old.mtimeNs !== String(stat.mtimeNs) || old.ctimeNs !== String(stat.ctimeNs) || old.birthtimeNs !== String(stat.birthtimeNs) || old.links !== Number(stat.nlink)) return true
-      } catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(error.code) || old) return true }
+      const batch = plan.files.slice(start, start + 8).map(target => ({ target, old: reader.file(target) }))
+      const changed = await Promise.all(batch.map(async ({ target, old }) => {
+        try {
+          if (!(await probe(target)).allowed) return true
+          const stat = await io.lstat(target, { bigint: true })
+          return !old || old.path !== target || !stat.isFile() || stat.isSymbolicLink() || BigInt(old.bytes) !== stat.size || old.fileIdentity.ino !== String(stat.ino) || old.fileIdentity.dev !== String(stat.dev) || old.mtimeNs !== String(stat.mtimeNs) || old.ctimeNs !== String(stat.ctimeNs) || old.birthtimeNs !== String(stat.birthtimeNs) || old.links !== Number(stat.nlink)
+        } catch (error) { return !['ENOENT', 'ENOTDIR'].includes(error.code) || Boolean(old) }
+      }))
+      if (signal?.aborted) throw Object.assign(Error('同步已停止。'), { code: 'ABORT_ERR' })
+      if (changed.some(Boolean)) return true
     }
     return false
   } finally { reader.close() }

@@ -390,7 +390,7 @@ test('Turning AI off while search is in progress prevents the subsequent model r
     entered(); await held; return [{ url: 'https://example.com', title: 'Test', snippet: 'Docs' }]
   }, request: async () => assert.fail('No LLM call after switch off') })
   await service.save({ enabled: true, provider: 'compatible', baseUrl: 'http://127.0.0.1:1', model: 'fixture', searchProvider: 'none' })
-  await service.saveSearch({ searchProvider: 'brave', searchKey: 'test-key' })
+  await service.saveSearch({ searchProvider: 'bocha', searchKey: 'test-key' })
   const pending = service.analyze('C:\\public-test.txt', false, false, { searchTerm: 'ImHex' })
   const rejected = assert.rejects(pending, /已关闭或设置已变化/)
   await started; await service.setEnabled(false); release(); await rejected
@@ -466,7 +466,7 @@ test('Loading an older native configuration preserves its model and never applie
 test('Compatible automatic explanations request natural wording and strip a model lead-in', async t => {
   const { service } = await aiFixture(t, async (_config, _key, body) => {
     assert.doesNotMatch(JSON.stringify(body), /保持两句格式|第二句以|回答严格分两句/)
-    assert.match(JSON.stringify(body), /清理结论另起一段.*不再需要时可以清理.*不是删除教程/)
+    assert.match(JSON.stringify(body), /固定输出三段.*是什么：.*删了会怎样：.*建议：.*不是删除教程/)
     return { choices: [{ message: { content: '简单说，这是这个软件的资料文件，具体作用尚未确认。' } }] }
   })
   await service.setEnabled(true, (await service.settings()).consentScope)
@@ -499,4 +499,39 @@ test('Native Bailian search does not require an unused external search key', asy
   await service.save({ provider: 'qwen', enabled: true, model: 'qwen-plus', key: 'fixture-native-key', searchProvider: 'tavily' })
   await service.setEnabled(true, (await service.settings()).consentScope)
   assert.equal((await service.settings()).autoExplain, true)
+})
+
+test('A connection test never fails because the web search is unconfigured or empty', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-test-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const encryption = { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() }
+  let searches = 0
+  const service = createAiService({ directory, encryption,
+    request: async () => { searches++; return { choices: [{ message: { content: '连接正常。' } }] } } })
+  // 搜索配了 Tavily 但密钥为空、搜索也搜不到东西，都不该让“测试连接”失败。
+  await service.save({ enabled: true, provider: 'compatible', baseUrl: 'https://example.com/v1', model: 'fixture-model', key: 'fixture-key', searchProvider: 'tavily' })
+  const result = await service.analyze('', true)
+  assert.equal(searches, 1, '只发一次模型请求')
+  assert.ok(result.text)
+  assert.equal(result.search.status, 'disabled', '测试连接不跑联网搜索')
+})
+
+test('HTTP failures explain the real cause instead of blaming web search', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-ai-http-'))
+  try {
+    const encryption = { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() }
+    const server = http.createServer((request, response) => { request.resume(); response.writeHead(401, { 'content-type': 'application/json' }); response.end('{"error":"invalid api key"}') })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address()
+    try {
+      const service = createAiService({ directory, encryption, request: undefined })
+      await service.save({ enabled: true, provider: 'compatible', baseUrl: `http://127.0.0.1:${port}/v1`, model: 'fixture-model', key: 'bad-key', searchProvider: 'none' })
+      await assert.rejects(() => service.analyze('', true), error => {
+        assert.match(error.message, /HTTP 401/)
+        assert.match(error.message, /密钥无效或已失效/)
+        assert.doesNotMatch(error.message, /联网搜索/)
+        return true
+      })
+    } finally { server.close() }
+  } finally { await fs.rm(directory, { recursive: true, force: true }) }
 })

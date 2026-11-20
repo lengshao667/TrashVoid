@@ -2,13 +2,22 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
 const { expectedRuntime, assertRuntime } = require('../scripts/verify-runtime-integrity.cjs')
+const { applyFusesToBuffer } = require('../scripts/after-pack-fuses.cjs')
 const { requiredCheckSteps } = require('../scripts/release-check.cjs')
+
+test('Packaged Electron starts with intact ASAR and rejects altered header or payload', { skip: process.platform !== 'win32', timeout: 90000 }, async () => {
+  const { stdout } = await promisify(execFile)(process.execPath, [path.join(__dirname, '../scripts/verify-asar-integrity-fixture.cjs')], { windowsHide: true, timeout: 60000 })
+  const result = JSON.parse(stdout.trim())
+  assert.equal(result.passed, true); assert.equal(result.alteredPayloadBlocked, true); assert.equal(result.alteredHeaderBlocked, true)
+})
 
 test('Runtime verification accepts only the exact trusted Electron plus current ASAR integrity bytes', async () => {
   const original = await fs.readFile(path.join(__dirname, '../node_modules/electron/dist/electron.exe'))
   const headers = { 'resources\\app.asar': 'a'.repeat(64), 'resources\\default_app.asar': 'b'.repeat(64) }
-  const expected = expectedRuntime(original, headers)
+  const expected = await applyFusesToBuffer(expectedRuntime(original, headers))
   assert.doesNotThrow(() => assertRuntime(expected, expected))
   assert.throws(() => assertRuntime(expected, original), /停止更新/)
   const modified = Buffer.from(expected)

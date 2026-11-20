@@ -1,22 +1,25 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import DashboardView from './views/DashboardView.vue'
-import MoreView from './views/MoreView.vue'
-import LeftoversView from './views/LeftoversView.vue'
-import SearchView from './views/SearchView.vue'
-import CleanupView from './views/CleanupView.vue'
-import IndexedCleanupView from './views/IndexedCleanupView.vue'
-import ResultView from './views/ResultView.vue'
-import AdvancedView from './views/AdvancedView.vue'
-import SpaceView from './views/SpaceView.vue'
-import DiskMonitorView from './views/DiskMonitorView.vue'
+import ViewLoadFailure from './components/ViewLoadFailure.vue'
+import ViewLoading from './components/ViewLoading.vue'
 import WorkspaceNav from './components/WorkspaceNav.vue'
 import FirstRunGuide from './components/FirstRunGuide.vue'
 import ApplicationUninstallDialog from './components/ApplicationUninstallDialog.vue'
 import ResidueRecoveryDialog from './components/ResidueRecoveryDialog.vue'
 import { aiRequestScope } from './utils/ai-request-scope.mjs'
 import { drives as mockDrives, categories as mockCategories, cleanupGroups as mockCleanupGroups } from './data/mock.js'
+
+const asyncView = loader => defineAsyncComponent({ loader, loadingComponent: ViewLoading, errorComponent: ViewLoadFailure, delay: 200, timeout: 15000,
+  onError(_error, retry, fail, attempts) { if (attempts < 2) retry(); else fail() } })
+const MoreView = asyncView(() => import('./views/MoreView.vue'))
+const LeftoversView = asyncView(() => import('./views/LeftoversView.vue'))
+const SearchView = asyncView(() => import('./views/SearchView.vue'))
+const FileIdentifyView = asyncView(() => import('./views/FileIdentifyView.vue'))
+const AdvancedView = asyncView(() => import('./views/AdvancedView.vue'))
+const SpaceView = asyncView(() => import('./views/SpaceView.vue'))
+const DiskMonitorView = asyncView(() => import('./views/DiskMonitorView.vue'))
 
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 const previewMode = !isElectronRuntime
@@ -25,36 +28,27 @@ const view = ref('dashboard')
 const cleanSection = ref('daily')
 const workspaceBusy = ref(false)
 let stopFileChanges
+const stopCleanupRecordError = window.trashVoidAPI?.onCleanupRecordError?.(() => ElMessage.warning('清理记录更新未完成，下次查看相关文件时会重新检查。已清理的文件可在回收站查看。'))
+onBeforeUnmount(() => stopCleanupRecordError?.())
 const drives = ref(previewMode ? mockDrives : [])
 const categories = ref(previewMode ? mockCategories : [])
 const cleanupGroups = ref(previewMode ? mockCleanupGroups : [])
 const indexedCleanup = ref(null)
 const currentDrive = ref('C:')
-let stopRecordClear
+let stopRecordClear, stopShowDaily
 onBeforeUnmount(() => { stopRecordClear?.() })
-const freedBytes = ref(0)
-const diskSpaceChange = ref(null)
-const eatenCount = ref(0)
-const failedCount = ref(0)
-const cleanupResults = ref([])
-const cleanupResultsToken = ref(null), cleanupResultsTotal = ref(0)
-const cleanupWarning = ref('')
-const lastRestoreToken = ref(null)
-const lastRestoreCount = ref(0)
 const scanPartial = ref(false)
-const cleanupScanTruncations = ref([])
-const cleanupScanStats = ref([])
-const cleanupReadStatus = ref(null)
-const cleanupRuleAudit = ref(null)
 const cleanupRuleError = ref(null)
 const scanToken = ref(null)
 const scanStale = ref(false)
-const quickFlow = ref(false)
 const scanReady = ref(false)
+const scanFinishedAt = ref(0)
 const selectedFeature = ref('duplicates')
 const residueFocusId = ref('')
 const capacityResults = ref({})
 const guideActive = ref(false)
+const tipsRequested = ref(false)
+watch(view, next => { if (next !== 'more') tipsRequested.value = false }, { flush: 'sync' })
 let startupRevision = 0, initializingDrive = false
 watch([view, cleanSection, currentDrive, workspaceBusy, scanReady], () => { if (!initializingDrive) startupRevision++ }, { flush: 'sync' })
 const aiPageContext = computed(() => view.value === 'advanced'
@@ -66,10 +60,11 @@ const cleanWorkspace = computed(() => view.value === 'dashboard' || view.value =
 const drivePickerEnabled = computed(() => cleanWorkspace.value)
 const primaryNavigation = computed(() => {
   if (view.value === 'search') return 'search'
+  if (view.value === 'identify') return 'identify'
   if (view.value === 'more') return 'more'
   if (view.value === 'advanced' && selectedFeature.value === 'recycle') return 'recycle'
   if (view.value === 'advanced' && ['schedule', 'ai'].includes(selectedFeature.value)) return 'settings'
-  if (view.value === 'advanced' && ['memory', 'rules'].includes(selectedFeature.value)) return 'more'
+  if (view.value === 'advanced' && selectedFeature.value === 'memory') return 'more'
   return 'clean'
 })
 watch(view, async (next, previous) => {
@@ -96,12 +91,12 @@ onMounted(() => {
   window.addEventListener('trashvoid-open-leftovers', openLeftovers)
   stopFileChanges = window.trashVoidAPI?.onFilesChanged?.(invalidateScan)
   stopRecordClear = window.trashVoidAPI?.onScanRecordsCleared?.(invalidateScan)
+  stopShowDaily = window.trashVoidAPI?.onShowDaily?.(() => { view.value = 'dashboard'; cleanSection.value = 'daily' })
 })
-onBeforeUnmount(() => { aiRequestScope.setContext('app-unmounted'); window.removeEventListener('trashvoid-open-leftovers', openLeftovers); stopFileChanges?.() })
+onBeforeUnmount(() => { aiRequestScope.setContext('app-unmounted'); window.removeEventListener('trashvoid-open-leftovers', openLeftovers); stopFileChanges?.(); stopRecordClear?.(); stopShowDaily?.() })
 
 onMounted(async () => {
   const revision = startupRevision
-  window.trashVoidAPI?.getApplicationInventory?.().catch(() => {})
   if (!window.trashVoidAPI?.listDrives) return
 
   try {
@@ -127,13 +122,7 @@ function handleScanDone(result) {
   cleanupGroups.value = Array.isArray(result?.cleanupGroups) ? result.cleanupGroups : []
   scanToken.value = result?.scanToken || null
   scanPartial.value = result?.partial === true
-  cleanupScanTruncations.value = Array.isArray(result?.cleanupScanTruncations)
-    ? result.cleanupScanTruncations
-    : []
-  cleanupRuleAudit.value = result?.cleanupRuleAudit || null
   indexedCleanup.value = result?.indexedCleanup || null
-  cleanupScanStats.value = Array.isArray(result?.cleanupScanStats) ? result.cleanupScanStats : []
-  cleanupReadStatus.value = result?.cleanupReadStatus || null
   cleanupRuleError.value = result?.cleanupRuleError || null
   const liveDrive = drives.value.find((drive) => drive.letter === result?.drive?.letter)
   scanStale.value = Boolean(
@@ -142,18 +131,15 @@ function handleScanDone(result) {
     Math.abs(Number(liveDrive.usedGb) - Number(result.drive.usedGb)) >= 0.01
   )
   scanReady.value = true
+  scanFinishedAt.value = Date.now()
   cleanSection.value = 'daily'
   view.value = 'dashboard'
-}
-
-function openCleanup(mode = 'quick') {
-  quickFlow.value = mode === 'quick'
-  view.value = 'cleanup'
 }
 
 function navigatePrimary(section) {
   if (section === 'clean') { goHome(); return }
   if (section === 'search') { view.value = 'search'; return }
+  if (section === 'identify') { view.value = 'identify'; return }
   if (section === 'more') { view.value = 'more'; return }
   selectedFeature.value = section === 'settings' ? 'schedule' : section
   view.value = 'advanced'
@@ -161,16 +147,26 @@ function navigatePrimary(section) {
 
 function openCleanSection(section) {
   cleanSection.value = section
-  if (section === 'leftovers') { residueFocusId.value = ''; view.value = 'leftovers'; window.scrollTo(0, 0); return }
+  if (section === 'leftovers') { residueFocusId.value = ''; cleanSection.value = 'leftovers'; view.value = 'leftovers'; window.scrollTo(0, 0); return }
   if (section === 'daily') { goHome(); return }
   if (section === 'space') { view.value = 'space'; return }
   if (section === 'monitor') { view.value = 'monitor'; window.scrollTo(0, 0); return }
+  // Duplicate and large-file checks now live inside the space page; keep that
+  // section highlighted so the sidebar never shows nothing as current.
+  if (section === 'duplicates' || section === 'large') cleanSection.value = 'space'
   selectedFeature.value = section
   view.value = 'advanced'
 }
 
 function openFeature(feature) {
   if (feature === 'search') { navigatePrimary('search'); return }
+  if (feature === 'more') { navigatePrimary('more'); return }
+  if (feature === 'recycle') { selectedFeature.value = 'recycle'; view.value = 'advanced'; return }
+  if (feature === 'tips') {
+    view.value = 'more'
+    tipsRequested.value = true
+    return
+  }
   if (feature === 'space') { openCleanSection('space'); return }
   const aliases = { software: 'apps', settings: 'schedule' }
   const selected = aliases[feature] || feature
@@ -181,39 +177,20 @@ function openFeature(feature) {
 }
 
 
-function recordCleanupResult({ bytes, count, failed = 0, results = [], restoreToken = null, restoreCount = 0, diskSpaceChange: spaceChange = null, resultsToken = null, totalResults = results.length, warning = '' }) {
+// The dashboard finishes the cleanup in place: after a run the scan data is
+// dropped so the page shows the summary and keeps the outcome note visible.
+function handleInlineCleanupDone() {
   capacityResults.value = {}
-  freedBytes.value = bytes
-  diskSpaceChange.value = spaceChange
-  eatenCount.value = count
-  failedCount.value = failed
-  cleanupResults.value = results
-  cleanupWarning.value = warning
-  cleanupResultsToken.value = resultsToken; cleanupResultsTotal.value = totalResults
-  lastRestoreToken.value = restoreToken
-  lastRestoreCount.value = restoreCount
   scanReady.value = false
   scanToken.value = null
-}
-
-function handleCleanupDone(result) {
-  recordCleanupResult(result)
-  view.value = 'result'
-}
-
-function handleInlineCleanupDone(result) {
-  recordCleanupResult(result)
+  indexedCleanup.value = null
 }
 
 function invalidateScan() {
-  if (view.value !== 'cleanup') indexedCleanup.value = null
+  indexedCleanup.value = null
   capacityResults.value = {}
   scanReady.value = false
   scanToken.value = null
-}
-
-function showCleanupResult() {
-  view.value = 'result'
 }
 
 function changeDrive(drive) {
@@ -243,7 +220,6 @@ function handleCleanupExcluded(itemId) {
 
 function goHome() {
   const alreadyHome = view.value === 'dashboard'
-  quickFlow.value = false
   cleanSection.value = 'daily'
   view.value = 'dashboard'
   if (alreadyHome) window.scrollTo(0, 0)
@@ -251,9 +227,9 @@ function goHome() {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'has-workspace-nav': view !== 'cleanup' && view !== 'result' }">
+  <div class="app-shell has-workspace-nav">
     <WorkspaceNav
-      v-if="view !== 'cleanup' && view !== 'result'"
+      :tools-expanded="guideActive"
       :active="primaryNavigation"
       :clean-section="cleanSection"
       :clean-workspace="cleanWorkspace"
@@ -266,7 +242,7 @@ function goHome() {
       @update:drive="changeDrive"
     />
     <SearchView v-if="view === 'search'" :drives="drives" @daily-cleanup="openCleanSection('daily')" />
-    <MoreView v-else-if="view === 'more'" @feature="openFeature" @guide="replayGuide" />
+    <MoreView v-else-if="view === 'more'" :focus-tip="tipsRequested" @tip-opened="tipsRequested = false" @feature="openFeature" @guide="replayGuide" />
     <LeftoversView v-else-if="view === 'leftovers'" :focus-id="residueFocusId" :drive="currentDrive" @busy-change="workspaceBusy = $event" @changed="invalidateScan" />
     <DashboardView
       v-if="view === 'dashboard'"
@@ -281,52 +257,21 @@ function goHome() {
       :rule-error="cleanupRuleError"
       :scan-token="scanToken"
       :indexed-cleanup="indexedCleanup"
+      :scan-at="scanFinishedAt"
       @update:drive="changeDrive"
       @scan-done="handleScanDone"
-      @cleanup="openCleanup"
       @quick-cleanup-done="handleInlineCleanupDone"
       @scan-invalid="invalidateScan"
-      @show-cleanup-result="showCleanupResult"
-      @inspection-changed="invalidateScan"
-      @inspection-started="inspectionStarted"
       @busy-change="workspaceBusy = $event"
+    />
+    <FileIdentifyView
+      v-else-if="view === 'identify'"
+      :disabled="workspaceBusy"
+      @changed="invalidateScan"
+      @started="inspectionStarted"
     />
     <SpaceView v-else-if="view === 'space'" :key="currentDrive" :drive="currentDrive" :capacity-snapshot="capacityResults[currentDrive]" @capacity-done="handleCapacityDone" @scope-change="clearCapacityScope" @feature="openFeature" @busy-change="workspaceBusy = $event" />
     <DiskMonitorView v-else-if="view === 'monitor'" :key="currentDrive" :drive="currentDrive" />
-    <IndexedCleanupView v-if="view === 'cleanup' && indexedCleanup" :token="indexedCleanup.token" :initial-summary="indexedCleanup.summary" :scan-stats="cleanupScanStats" :scan-truncations="cleanupScanTruncations" :read-status="cleanupReadStatus" :partial="scanPartial" :rule-audit="cleanupRuleAudit" @done="handleCleanupDone" @back="goHome" @busy-change="workspaceBusy = $event" />
-    <CleanupView
-      v-else-if="view === 'cleanup'"
-      :groups="cleanupGroups"
-      :scan-truncations="cleanupScanTruncations"
-      :scan-stats="cleanupScanStats"
-      :read-status="cleanupReadStatus"
-      :partial="scanPartial"
-      :rule-audit="cleanupRuleAudit"
-      :rule-error="cleanupRuleError"
-      :scan-token="scanToken"
-      :quick-mode="quickFlow"
-      @done="handleCleanupDone"
-      @exclude="handleCleanupExcluded"
-      @back="goHome"
-    />
-    <ResultView
-      v-else-if="view === 'result'"
-      :freed-bytes="freedBytes"
-      :disk-space-change="diskSpaceChange"
-      :count="eatenCount"
-      :failed="failedCount"
-      :results="cleanupResults"
-      :results-token="cleanupResultsToken"
-      :result-total="cleanupResultsTotal"
-      :warning="cleanupWarning"
-      :restore-token="lastRestoreToken"
-      :restore-count="lastRestoreCount"
-      @recycle="openFeature('recycle')"
-      @again="goHome"
-      @advanced="openFeature('space')"
-      @home="goHome"
-      @restore-finished="lastRestoreToken = null; lastRestoreCount = 0"
-    />
     <AdvancedView
       v-else-if="view === 'advanced'"
       :drive="currentDrive"
@@ -334,6 +279,7 @@ function goHome() {
       @busy-change="workspaceBusy = $event"
       @daily-cleanup="openCleanSection('daily')"
       @leftovers="openCleanSection('leftovers')"
+      @space="view = 'space'"
     />
     <FirstRunGuide v-if="guideActive && view === 'dashboard'"
       :scan-ready="scanReady && !scanStale && !cleanupRuleError"

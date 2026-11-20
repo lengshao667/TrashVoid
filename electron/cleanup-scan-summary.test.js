@@ -76,3 +76,32 @@ test('Ordinary scanning records ignored locations without reading them and separ
   assert.equal(skipped.statistics[0].ignoredLocations, 1)
   assert.equal(skipped.statistics[0].scannedFiles, 0)
 })
+
+test('Ordinary cleanup scan protects ignored files and folders without hiding similarly named siblings', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qa-scan-ignored-index-'))
+  t.after(async () => { assert.equal(path.dirname(root), os.tmpdir()); await fs.rm(root, { recursive: true, force: true }) })
+  const ignoredDirectory = path.join(root, 'ignored'), ignoredFile = path.join(root, 'ignored.tmp')
+  await fs.mkdir(ignoredDirectory)
+  await Promise.all(['ignored.tmp', 'ignored-sibling.tmp'].map(name => fs.writeFile(path.join(root, name), 'fixture')))
+  const measurement = { id: 'fixture', root, name: '缓存', type: 'cache', cleanupCandidate: true, risk: 'safe', ruleRisk: 'safe', ruleId: 'fixture', cleanupOperation: 'delete-matches', includePatterns: ['*.tmp'] }
+  const result = await collectCleanupEntries([measurement], { safeRoots: [root], protectedRoots: [] }, null, null, {
+    exclusions: [{ path: ignoredDirectory }, { path: ignoredFile }],
+    fs: { readdir: async (target, options) => { assert.notEqual(target, ignoredDirectory); return fs.readdir(target, options) },
+      lstat: async (target, options) => { assert.notEqual(target, ignoredFile); return fs.lstat(target, options) } }
+  })
+  assert.deepEqual(result.entries.map(item => item.name), ['ignored-sibling.tmp'])
+  assert.equal(result.statistics[0].ignoredFiles, 1)
+  assert.equal(result.statistics[0].ignoredLocations, 1)
+})
+
+test('Each cleanup group carries the consequence of deleting it', async () => {
+  const { cleanupGroupImpact, cleanupGroupReason } = await import('../src/utils/cleanup-scan-summary.mjs')
+  assert.equal(cleanupGroupImpact({ ruleResult: '不会删除收藏夹和密码，网页第一次打开会慢一点。' }), '不会删除收藏夹和密码，网页第一次打开会慢一点。')
+  assert.equal(cleanupGroupImpact({ ruleResult: '   ' }), '')
+  assert.equal(cleanupGroupImpact({}), '')
+  // Reasons tell you why part of the group is held back; the impact says what
+  // deleting it costs. One must not borrow the other's wording.
+  const row = { ruleResult: '不会删除收藏夹。', tooNewFiles: 2, softwareRunning: true }
+  assert.equal(cleanupGroupImpact(row), '不会删除收藏夹。')
+  assert.doesNotMatch(cleanupGroupReason(row), /不会删除收藏夹/)
+})

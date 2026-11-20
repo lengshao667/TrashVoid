@@ -1,6 +1,7 @@
 const path = require('node:path').win32
 const { explainFile } = require('./file-explainer')
 const { isSystemContentPath, isWindowsDirectoryPath } = require('./system-content')
+const { isPreparedIgnoredExclusions } = require('./file-operation-guard')
 const PRESERVED_KINDS = new Set(['system-data', 'security-data', 'account-data', 'chat-data', 'cloud-data', 'remote-data',
   'game-save', 'software-config', 'software-plugin', 'development-dependency', 'database', 'program-resource',
   'license-data', 'executable', 'unknown', 'design-project', 'personal-data', 'mail-data', 'ai-model', 'medical-data', 'development-data', 'virtual-disk'])
@@ -10,6 +11,22 @@ const PERSONAL_KINDS = new Set(['security-data', 'account-data', 'chat-data', 'c
 const PROGRAM_EXTENSIONS = /\.(?:exe|dll|sys|lnk|url|node|pyd|msi|msp|msix|appx|msixbundle|appxbundle)$/i
 const normalize = value => path.normalize(String(value || '')).replace(/\\+$/, '').toLowerCase()
 const inside = (target, root) => Boolean(root) && (normalize(target) === normalize(root) || normalize(target).startsWith(normalize(root) + '\\'))
+const ignoredIndexes = new WeakMap()
+function isExcluded(target, exclusions) {
+  if (!isPreparedIgnoredExclusions(exclusions)) return exclusions.some(rule => inside(target, rule.path))
+  if (!ignoredIndexes.has(exclusions)) {
+    const malformed = exclusions.some(rule => rule == null)
+    ignoredIndexes.set(exclusions, malformed ? null : new Set(exclusions.filter(rule => rule.path).map(rule => normalize(rule.path))))
+  }
+  const keys = ignoredIndexes.get(exclusions)
+  if (!keys) return exclusions.some(rule => inside(target, rule.path))
+  const value = normalize(target)
+  if (keys.has(value)) return true
+  for (let position = value.indexOf('\\'); position !== -1; position = value.indexOf('\\', position + 1)) {
+    if (keys.has(value.slice(0, position))) return true
+  }
+  return false
+}
 function applicationRoots(app) {
   return [app.location, app.installLocation, app.sizePath, app.executablePath, app.path, app.iconPath, ...(Array.isArray(app.canonicalActionRoots) ? app.canonicalActionRoots : [])]
     .filter(value => typeof value === 'string' && /^[a-z]:\\/i.test(value))
@@ -70,7 +87,7 @@ function fileActionPolicy(item, { apps = null, exclusions = null } = {}) {
   if (!item?.path || !/^[a-z]:\\/i.test(item.path) || item.kind === 'folder' || item.itemType === 'app') return blocked('文件夹或应用请通过对应管理入口处理。')
   if (!Number.isFinite(item.bytes) || item.bytes < 0 || !Number.isFinite(item.mtimeMs)) return blocked('文件快照不完整，请重新检查。')
   if (!Array.isArray(apps) || !Array.isArray(exclusions)) return blocked('应用归属或忽略清单未能完整核实，暂不提供删除。')
-  if (exclusions.some(rule => inside(item.path, rule.path))) return blocked('此文件已在忽略清单中。', { actionLabel: '已忽略', managementAction: null })
+  if (isExcluded(item.path, exclusions)) return blocked('此文件已在忽略清单中。', { actionLabel: '已忽略', managementAction: null })
   if (freshProtection || contentKind === 'system' || managed || isWindowsDirectoryPath(item.path) || item.risk === 'forbidden' || item.preserve === true) return blocked()
   if (owned) return blocked('此位置仍被已安装应用使用，请通过应用管理处理。')
   const installer = independentInstaller(item, kind)

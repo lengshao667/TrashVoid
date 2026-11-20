@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
@@ -43,14 +44,15 @@ async function run() {
         cancelAdvancedScan: async feature => { window.fixture.calls.push(['cancel', feature]) },
         scanCapacity: async (drive, _id, options) => { if (options.root !== drive + '\\') throw Error('explicit capacity scope required'); return { root: options.root, drive: drives.find(d => d.letter === drive), roots: [dir(drive)], bytes: 100, files: 2, capacityToken: drive + '-capacity', issues: [], scannedAt: new Date().toISOString() } },
         onCapacityProgress: () => () => {}, cancelCapacity: async () => {},
-        getCapacityChildren: async (token, target) => { await new Promise(resolve => setTimeout(resolve, 50)); return { children: [{ ...dir(target.slice(0, 2)), name: 'Child', path: target + '\\Child', hasChildren: false }] } },
+        getCapacityChildren: async (token, target) => { await new Promise(resolve => setTimeout(resolve, 50)); return { children: [{ ...dir(target.slice(0, 2)), name: 'Child', path: target + '\\Child', kind: 'folder', hasChildren: false }, { name: 'shared.txt', path: target + '\\shared.txt', kind: 'file', files: 1, bytes: 9, sharedContent: true, hasChildren: false }] } },
         trashLargeFile: async () => { window.fixture.changed(); return { success: true } }
       }
     })
     await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
     await page.getByRole('combobox', { name: '当前磁盘' }).waitFor()
     const select = drive => page.getByRole('combobox', { name: '当前磁盘' }).selectOption(drive)
-    const tab = name => page.locator('.workspace-subnav').getByRole('button', { name, exact: true }).click()
+    // Duplicate and large-file checks moved into the space page, so these tabs are page-level buttons now.
+    const tab = name => page.getByRole('button', { name, exact: true }).click()
     const startScope = async (drive, name = '开始扫描') => {
       await page.getByRole('button', { name, exact: true }).click()
     }
@@ -69,8 +71,8 @@ async function run() {
       const empty = await page.locator('.space-empty').boundingBox()
       assert.ok(panel.height <= panelLimit, 'capacity controls stay compact')
       const padding=await page.locator('.space-page').evaluate(el=>parseFloat(getComputedStyle(el).paddingBottom))
-      assert.ok(empty.y-panel.y-panel.height<=26,'no oversized gap below the compact controls')
-      assert.ok(Math.abs(empty.y+empty.height-frame.y-frame.height+padding)<2,'empty work area fills remaining page height')
+      assert.ok(empty.y >= panel.y && await page.getByRole('button', { name: '开始统计', exact: true }).isVisible(), 'the empty state retains the explicit scan action')
+      assert.ok(empty.y + empty.height <= frame.y + frame.height - padding + 2, 'the empty state remains inside the page')
     }
     await checkCompactSpace(80)
     await page.setViewportSize({ width: 680, height: 850 })
@@ -79,15 +81,17 @@ async function run() {
     await page.screenshot({ path: path.join(output, 'space-compact-680.png'), fullPage: false })
     await page.setViewportSize({ width: 1180, height: 850 })
     await tab('日常清理')
-    await page.locator('.primary-clean').click()
-    await page.waitForFunction(() => window.fixture.calls.some(call => call[0] === 'daily') && !document.querySelector('.primary-clean')?.disabled)
+    await page.getByRole('button', { name: '重新审查', exact: true }).click()
+    await page.waitForFunction(() => window.fixture.calls.some(call => call[0] === 'daily'))
+    await page.locator('.daily-summary').waitFor()
+    assert.equal(await page.getByText('LEGACY-CATEGORY', { exact: true }).count(), 0, 'the daily page never renders legacy categories')
     await tab('空间')
     await page.getByRole('heading', { name: '还没有容量统计', exact: true }).waitFor()
     await assertNoLegacy()
     await page.screenshot({ path: path.join(output, 'space-without-legacy.png'), fullPage: false })
     await select('D:'); await assertNoLegacy(); await select('C:'); await assertNoLegacy()
     for (const [feature, name, selector] of [['large', '大文件', '.large-file-list'], ['duplicates', '重复文件', '.duplicate-list']]) {
-      await select('C:'); await tab(name)
+      await select('C:'); await tab('空间'); await tab(name)
       const featureCalls = () => page.evaluate(key => window.fixture.calls.filter(call => call[0] === key).length, feature)
       const beforeC = await featureCalls()
       assert.equal(await page.locator(selector).count(), 0, 'entering a page cannot start scanning')
@@ -110,35 +114,76 @@ async function run() {
       await page.evaluate(key => window.fixture.pending[key](), feature)
       await page.waitForTimeout(100)
       assert.equal((await page.locator(selector).textContent()).includes('C-'), false)
+      await select('C:')
+      await page.evaluate(key => { window.fixture.delayed = true; delete window.fixture.pending[key] }, feature)
+      await startScope('C:')
+      await page.waitForFunction(key => !!window.fixture.pending[key], feature)
+      const previousCancels = await page.evaluate(key => window.fixture.calls.filter(call => call[0] === 'cancel' && call[1] === key).length, feature)
+      await page.evaluate(() => window.fixture.changed())
+      await page.getByText('文件已经变化，之前的结果已失效。请重新扫描。', { exact: true }).waitFor()
+      assert.equal(await page.evaluate(key => window.fixture.calls.filter(call => call[0] === 'cancel' && call[1] === key).length, feature), previousCancels + 1)
+      await page.evaluate(key => window.fixture.pending[key](), feature)
+      await page.waitForTimeout(100)
+      assert.equal(await page.locator(selector).count(), 0, 'an invalidated scan must not repopulate its old results')
+      assert.equal(await page.getByText('文件已经变化，之前的结果已失效。请重新扫描。', { exact: true }).count(), 1)
       await page.evaluate(() => { window.fixture.delayed = false })
+      await select('D:')
     }
     await page.evaluate(() => {
       const oldScan = window.trashVoidAPI.scanCapacity
       window.fixture.pages = []
       const rows = Array.from({ length: 65 }, (_, i) => ({ name: 'D-directory-' + i, path: 'D:\\Folder-' + i, bytes: 1, files: 1, hasChildren: false }))
+      rows[0] = { ...rows[0], kind: 'folder', hasChildren: true, children: [0, 1].map(i => ({ name: 'local-' + i, path: 'D:\\Folder-0\\local-' + i, kind: 'file', bytes: 1, files: 1 })) }
       window.trashVoidAPI.scanCapacity = async (...args) => { const result = await oldScan(...args); return args[0] === 'D:' ? { ...result, root: 'D:\\', rootCount: 65, roots: rows.slice(0, 30) } : result }
       const oldChildren = window.trashVoidAPI.getCapacityChildren
       window.trashVoidAPI.getCapacityChildren = async (token, target, offset = 0, limit = 30) => {
         if (target !== 'D:\\') return oldChildren(token, target)
         window.fixture.pages.push(offset)
+        if (window.fixture.failPage) { window.fixture.failPage = false; throw Error('模拟目录读取失败') }
         return { total: rows.length, children: rows.slice(offset, offset + limit) }
       }
     })
     await tab('空间')
     await startScope('D:', '开始统计')
-    await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.locator('.directory-list .data-row').nth(29).waitFor()
     const table = await page.locator('.directory-list').boundingBox()
     const frame = await page.locator('.space-page').boundingBox()
-    // The scan-scope picker was removed from every page, so the table now starts higher.
-    assert.ok(table.y - frame.y <= 360, 'the directory table keeps its original 360px budget')
+    // The scan-scope picker was removed from every page, so the table starts higher;
+    // the duplicate/large entry row inside the space page adds roughly 36px back.
+    assert.ok(table.y - frame.y <= 400, 'the directory table keeps its original 360px budget plus the space entry row')
     await page.screenshot({ path: path.join(output, 'space-completed-scope.png'), fullPage: false })
-    await page.getByRole('button', { name: '显示更多', exact: true }).click()
-    await page.locator('.directory-list .data-row').nth(59).waitFor()
-    await page.getByRole('button', { name: '显示更多', exact: true }).click()
-    await page.locator('.directory-list .data-row').nth(64).waitFor()
-    assert.deepEqual(await page.evaluate(() => window.fixture.pages), [30, 60])
-    assert.equal(await page.getByRole('button', { name: '显示更多', exact: true }).count(), 0)
+    const pager = page.getByRole('navigation', { name: '目录结果分页' })
+    await page.evaluate(() => { window.fixture.failPage = true })
+    await pager.locator('.btn-next').click()
+    await page.getByText('模拟目录读取失败', { exact: true }).waitFor()
+    assert.equal(await page.locator('.directory-list .data-row').count(), 30)
+    assert.equal((await pager.locator('.el-pager .is-active').innerText()).trim(), '1', 'failed pages must retain the current page')
+    await pager.locator('.btn-next').click()
+    await page.locator('.directory-list').getByText('D-directory-30', { exact: true }).waitFor()
+    assert.equal(await page.locator('.directory-list .data-row').count(), 30)
+    await pager.locator('.btn-next').click()
+    await page.locator('.directory-list').getByText('D-directory-64', { exact: true }).waitFor()
+    assert.equal(await page.locator('.directory-list .data-row').count(), 5)
+    await pager.locator('.btn-prev').click()
+    await page.locator('.directory-list').getByText('D-directory-30', { exact: true }).waitFor()
+    await pager.locator('.btn-prev').click()
+    await page.locator('.directory-list').getByText('D-directory-0', { exact: true }).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.fixture.pages), [30, 30, 60, 30])
+    await page.setViewportSize({ width: 390, height: 800 })
+    const pagerBox = await pager.boundingBox()
+    assert.ok(pagerBox.x >= 0 && pagerBox.x + pagerBox.width <= 390, 'pagination fits narrow windows')
+    const narrowDirectory = await page.locator('.directory-list').evaluate(el => ({
+      horizontalOverflow: el.scrollWidth > el.clientWidth + 1,
+      actionsOutsideViewport: [...el.querySelectorAll('.space-actions button')].some(button => button.getBoundingClientRect().right > innerWidth + 1)
+    }))
+    assert.deepEqual(narrowDirectory, { horizontalOverflow: false, actionsOutsideViewport: false })
+    await page.locator('.directory-list .data-row').first().scrollIntoViewIfNeeded()
+    await page.screenshot({ path: path.join(output, 'space-directories-390.png') })
+    await page.setViewportSize({ width: 1180, height: 900 })
+    await page.locator('.directory-list .space-item-open').first().click()
+    await page.locator('.directory-list').getByText('local-1', { exact: true }).waitFor()
+    assert.equal(await pager.count(), 0, 'an already-loaded directory uses its own total, not the root total')
+    await page.locator('.space-breadcrumbs > button:first-child').click()
     // Restore a normal root for the existing drill-down and cross-drive checks.
     await page.evaluate(() => {
       const scan = window.trashVoidAPI.scanCapacity
@@ -146,23 +191,21 @@ async function run() {
         roots: [{ name: args[0][0] + '-Archive', path: args[0] + '\\Archive', bytes: 100, files: 2, hasChildren: true }] })
     })
     await page.getByRole('button', { name: '重新统计', exact: true }).click()
-    await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.locator('.directory-list').getByText('D-Archive', { exact: true }).waitFor()
     await select('C:')
     await startScope('C:', '开始统计')
-    await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.locator('.directory-list').getByText('C-Archive', { exact: true }).waitFor()
-    await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')
+    await page.locator('.directory-list .space-item-open').first().click()
     await page.locator('.directory-list').getByText('Child', { exact: true }).waitFor()
+    assert.match(await page.locator('.directory-list .data-row').first().innerText(), /文件夹/, 'a leaf directory remains a directory even without subfolders')
+    assert.match(await page.locator('.directory-list .data-row').nth(1).innerText(), /shared\.txt.*文件.*共用空间/s)
     await select('D:')
-    await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
     await page.locator('.directory-list').getByText('D-Archive', { exact: true }).waitFor()
     assert.equal((await page.locator('.directory-list').textContent()).includes('C:'), false)
     await assertNoLegacy()
     // Re-entering a cached view must initialize progress before asynchronous drill-down.
     await tab('大文件'); await startScope('D:'); await page.locator('.large-file-list').waitFor(); await tab('空间')
-    await page.getByRole('button', { name: '磁盘目录', exact: true }).click()
-    await fileAction(page, page.locator('.directory-list .data-row').first(), '下一级')
+    await page.locator('.directory-list .space-item-open').first().click()
     await page.locator('.directory-list').getByText('Child', { exact: true }).waitFor()
     await tab('大文件')
     await startScope('D:')
@@ -173,14 +216,15 @@ async function run() {
     await page.getByRole('button', { name: '开始统计', exact: true }).waitFor()
     assert.equal(await page.locator('.directory-list').count(), 0, 'deletion invalidates old capacity and directory state')
     await assertNoLegacy()
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button', { name: '设置', exact: true }).click()
     await page.getByRole('button', { name: '移除残留任务', exact: true }).click()
     await page.getByText(/已停止自动清理，但系统计划任务未能移除：Access denied/).waitFor()
-    assert.equal(await page.locator('.row-item').filter({ hasText: '启用定时自动清理' }).getByRole('switch').getAttribute('aria-checked'), 'false')
+    assert.equal(await page.locator('.row-item').filter({ hasText: '自动准备清理清单' }).getByRole('switch').getAttribute('aria-checked'), 'false')
     assert.match(await page.locator('.schedule-journal-stats').textContent(), /105/)
     assert.match(await page.locator('.schedule-journal-stats').textContent(), /累计整理/)
     assert.doesNotMatch(await page.locator('.schedule-journal-stats').textContent(), /累计释放/)
-    await page.getByText('统计的是已处理文件的大小。移入回收站后仍占空间，不等于磁盘已释放容量。', { exact: true }).waitFor()
+    await page.getByText('统计的是已处理文件的大小；移入回收站后仍占空间，不等于磁盘已释放容量。', { exact: true }).waitFor()
     await page.screenshot({ path: path.join(output, 'schedule-safe-failure.png'), fullPage: true })
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ passed: true, checks: ['compact space controls', 'compact empty state', 'directory results near the top', 'cached daily scan cannot show legacy space', 'fresh daily scan cannot show legacy space', 'both advanced pages switch drives', 'late responses ignored', 'directory reset', 'cached drill-down', 'deletion invalidation', 'schedule failure and totals'], output }))

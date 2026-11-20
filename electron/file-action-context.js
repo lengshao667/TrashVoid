@@ -2,6 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { applicationRoots } = require('./file-action-policy')
 const { assertLocalStoragePath } = require('./file-storage-state')
+const { prepareIgnoredExclusions } = require('./file-operation-guard')
 
 // Per-operation metadata, never a lasting "allowed" cache. Keep original roots
 // too: resolving a root may add protection, but must not remove existing protection.
@@ -34,6 +35,6 @@ async function canonicalActionContext({ apps, exclusions }) {
     for (const root of applicationRoots(app)) roots.push(await expand(root))
     normalizedApps.push({ ...app, canonicalActionRoots: roots })
   }
-  return { apps: normalizedApps, exclusions: normalizedExclusions }
+  return { apps: normalizedApps, exclusions: Array.isArray(normalizedExclusions) ? prepareIgnoredExclusions(normalizedExclusions) : normalizedExclusions }
 }
 module.exports = { canonicalActionContext }

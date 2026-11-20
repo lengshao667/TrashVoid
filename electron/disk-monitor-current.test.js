@@ -159,6 +159,59 @@ test('Reading and expanding recheck actual files without a full scan; deletion a
   assert.equal(await fs.readFile(target, 'utf8'), 'a different new file')
 })
 
+test('Monitor verification does not probe metadata inside registered cloud roots', async t => {
+  const f = await fixture(t), cloud = path.join(f.root, 'custom-sync'), file = path.join(cloud, 'file.bin')
+  await fs.mkdir(cloud); await fs.writeFile(file, 'a')
+  await scanMonitor({ root: f.root, database: f.database })
+  await fs.appendFile(file, 'growth')
+  await scanMonitor({ root: f.root, database: f.database })
+  const { setStorageRoots } = require('./cloud-storage')
+  setStorageRoots([{ path: cloud, kind: 'cloud' }])
+  t.after(() => setStorageRoots([]))
+  const db = openMonitorDatabase(f.database, { readOnly: true })
+  try {
+    const input = { period: 30, minimumMb: 0, groupPath: cloud }
+    const result = monitorDetails(db, input)
+    assert.equal(result.items.length, 1)
+    const verified = await verifyMonitorView(db, input, result, { details: true,
+      readStates: async () => assert.fail('Cloud files must not be sent to the attribute probe'),
+      io: { ...fs, lstat: async (target, options) => { assert.notEqual(target, file); return fs.lstat(target, options) } }
+    })
+    assert.deepEqual(verified.items, [])
+    assert.equal(verified.liveHiddenItems, 1)
+  } finally { db.close() }
+})
+
+test('Pending folders are checked in bounded batches without changing order or protection', async t => {
+  const f = await fixture(t), cloud = path.join(f.root, 'custom-sync')
+  const { setStorageRoots } = require('./cloud-storage')
+  setStorageRoots([{ path: cloud, kind: 'cloud' }]); t.after(() => setStorageRoots([]))
+  const Module = require('node:module'), sourcePath = require.resolve('./disk-monitor-visible')
+  const source = await fs.readFile(sourcePath, 'utf8'), originalRequire = Module.createRequire(sourcePath)
+  const store = originalRequire('./disk-monitor-store'), rootStat = await fs.lstat(f.root, { bigint: true })
+  const checked = [], batches = []
+  let batchFails = false
+  const probe = async target => { checked.push(target); return { allowed: path.basename(target) !== 'denied' } }
+  const instance = new Module(sourcePath, module)
+  instance.filename = sourcePath; instance.paths = Module._nodeModulePaths(path.dirname(sourcePath))
+  instance.require = id => id === './disk-monitor-store' ? { ...store, stateOf: () => ({ root: f.root, rootIdentity: `${rootStat.dev}:${rootStat.ino}` }) }
+    : id === './file-storage-state' ? { inspectStoragePath: probe,
+      readWindowsPathStates: async paths => { batches.push(paths); if (batchFails) throw Error('probe failed'); return paths.map(target => ({ state: path.basename(target) === 'denied' ? 'denied' : 'local' })) },
+      stateDecision: row => ({ allowed: row?.state === 'local' }) } : originalRequire(id)
+  instance._compile(source, sourcePath)
+  const groups = ['first', 'custom-sync', 'denied', 'link', 'second', 'empty'].map(name => ({ path: path.join(f.root, name), kind: 'folder', count: name === 'empty' ? 0 : 10 }))
+  const io = { lstat: async target => target === f.root ? rootStat : { isDirectory: () => true, isSymbolicLink: () => path.basename(target) === 'link' } }
+  for (const failed of [false, true]) {
+    checked.length = 0; batches.length = 0; batchFails = failed
+    const result = await instance.exports.verifyMonitorView({}, {}, { groups, verificationEvidence: [] }, { io })
+    assert.deepEqual(result.groups.map(group => path.basename(group.path)), ['first', 'second'])
+    assert.equal(result.livePendingGroups, 2); assert.equal(result.liveHiddenGroups, 4)
+    assert.equal(batches.length, 1); assert.deepEqual(batches[0].map(target => path.basename(target)), ['first', 'denied', 'link', 'second'])
+    assert.ok(!checked.includes(cloud))
+    assert.equal(checked.length, failed ? 5 : 1)
+  }
+})
+
 test('Missing sampled files do not falsely erase a larger folder, and unverified individual files stay hidden', async t => {
   const f = await fixture(t), folder = path.join(f.root, 'many')
   await fs.mkdir(folder)

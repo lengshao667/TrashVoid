@@ -1,19 +1,23 @@
 <script setup>
 import { locatePath } from '../utils/file-actions.mjs'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElAlert, ElInputNumber, ElMessage } from 'element-plus'
+import 'element-plus/es/components/alert/style/css'
+import 'element-plus/es/components/input-number/style/css'
 import FileActionMenu from '../components/FileActionMenu.vue'
 import LocalExplainButton from '../components/LocalExplainButton.vue'
 import ScanProgress from '../components/ScanProgress.vue'
+import MonitorTrend from '../components/MonitorTrend.vue'
 import { scanRoot } from '../utils/scan-root.mjs'
+import { measuredPercent } from '../utils/scan-percent.mjs'
 
 const props = defineProps({ drive: { type: String, default: 'C:' } })
 const result = ref(null), loading = ref(false), saving = ref(false), checking = ref(false), error = ref('')
-const enabled = ref(false), minimumMb = ref(100), period = ref(1), expanded = ref([]), details = ref({})
-const intervalMinutes = ref(30), runInBackground = ref(true)
+const minimumMb = ref(200), period = ref(1), expanded = ref([]), details = ref({})
 const scanScope = ref(scanRoot(props.drive))
 let revision = 0, disposed = false, unsubscribe
 const api = () => window.trashVoidAPI
+const monitorPercent = ref(null)
 const running = computed(() => checking.value || result.value?.phase === 'checking' || result.value?.phase === 'stopping')
 const options = (offset = 0) => ({ drive: props.drive, scopeRoot: scanScope.value, minimumMb: minimumMb.value, period: Number(period.value), offset })
 function bytes(value) {
@@ -43,9 +47,6 @@ async function load(append = false, initial = false, pageOffset = null) {
     const next = await api().diskMonitorReport(input)
     if (disposed || request !== revision || drive !== props.drive) return
     if (append && result.value?.at !== next.at) { await load(); return }
-    enabled.value = next.enabled === true
-    intervalMinutes.value = Number(next.intervalMinutes ?? 30)
-    runInBackground.value = next.runInBackground !== false
     if (initial) minimumMb.value = Number(next.minimumMb ?? 100)
     result.value = { ...next, groups: [...new Map(next.groups.map(group => [groupKey(group), group])).values()] }
     if (!append) { expanded.value = []; details.value = {} }
@@ -61,7 +62,7 @@ async function configure() {
   const drive = props.drive
   saving.value = true; error.value = ''
   try {
-    await api().diskMonitorConfigure({ drive, enabled: enabled.value, minimumMb: Number(minimumMb.value ?? 100), intervalMinutes: Number(intervalMinutes.value), runInBackground: runInBackground.value })
+    await api().diskMonitorConfigure({ drive, minimumMb: Number(minimumMb.value ?? 100) })
     if (!disposed && props.drive === drive) await load()
   } catch (failure) {
     if (!disposed && props.drive === drive) {
@@ -74,7 +75,7 @@ async function configure() {
 async function check() {
   if (!api()?.diskMonitorCheck || running.value) return
   const drive = props.drive
-  checking.value = true; error.value = ''
+  checking.value = true; error.value = ''; monitorPercent.value = null
   try { await api().diskMonitorCheck(drive, { root: scanScope.value.trim() }); if (!disposed && props.drive === drive) await load() }
   catch (failure) { if (!disposed && props.drive === drive) error.value = failure.message || '检查失败，请重试。' }
   finally { if (!disposed && props.drive === drive) checking.value = false }
@@ -99,6 +100,7 @@ async function expand(group, append = false, pageOffset = null) {
     if (!disposed && request === revision) details.value = { ...details.value, [key]: { ...previous, items: [], total: 0, nextOffset: 0, loading: false, error: failure.message || '明细读取失败。' } }
   }
 }
+const monitorList = ref(null)
 function location(target) { return locatePath(target) }
 function refreshVisible() { if (!disposed && !loading.value && !saving.value && document.visibilityState !== 'hidden') load() }
 watch(period, () => load())
@@ -110,6 +112,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', refreshVisible)
   unsubscribe = api()?.onDiskMonitorChanged?.(value => {
     if (disposed || value.drive !== props.drive) return
+    if (value.phase === 'checking') monitorPercent.value = measuredPercent(value)
     result.value = { ...(result.value || {}), ...value }
     if (value.phase !== 'checking') load()
   })
@@ -120,49 +123,32 @@ onBeforeUnmount(() => { disposed = true; revision++; unsubscribe?.(); window.rem
 <template>
   <main class="monitor-page workspace-page">
     <section class="workspace-panel monitor-panel">
-      <header class="workspace-heading">
+      <header class="workspace-heading monitor-heading">
         <h1>磁盘监管</h1>
-        <div class="monitor-controls"><el-button v-if="running" @click="stop">停止检查</el-button><el-button type="primary" :loading="running" :disabled="saving || !api()?.diskMonitorCheck" @click="check">检查整个磁盘</el-button></div>
+
       </header>
-      <p class="monitor-status">比较前后检查，看看哪些文件多占了空间。打开页面先看已有记录，点击“检查整个磁盘”更新。</p>
+      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <ScanProgress v-if="running" :playable="result?.phase !== 'stopping'" :percentage="running ? monitorPercent : null" :label="result?.phase === 'stopping' ? '正在停止检查…' : result?.scanPhase || '正在检查磁盘…'" :detail="['checking', 'stopping'].includes(result?.phase) ? `已查看 ${Number(result?.files || 0).toLocaleString()} 个文件` : ''" />
+      <p v-else-if="result?.message" class="monitor-status">{{ result.message }}</p>
+      <p v-if="result?.verificationMessage" class="monitor-status">{{ result.verificationMessage }}</p>
+      <p v-if="result?.livePendingGroups" class="monitor-status">有 {{ result.livePendingGroups }} 组的部分文件待重新检查，数量先按上次记录展示。</p>
+      <div v-if="!running" class="monitor-overview">
+        <div class="monitor-hero"><span>{{ Number(period) === 1 ? '今天' : '近 ' + period + ' 天' }} · 已确认增长</span><strong>{{ result?.recorded && !result.baseline ? '+' + bytes(result.knownAdded ?? result.added) : '—' }}</strong><p v-if="result?.uncertainAdded" class="monitor-uncertain">另有 +{{ bytes(result.uncertainAdded) }} 的增加日期待确认</p><p v-else>看清哪些位置多占了空间。</p><span v-if="result?.at" class="monitor-last-check">上次检查 {{ time(result.at) }}</span></div>
+        <MonitorTrend :samples="result?.history || []" :truncated="result?.historyTruncated" :busy="loading || saving" />
+      </div>
       <div class="monitor-toolbar">
         <el-select v-model="period" aria-label="查看时间" class="monitor-period"><el-option :value="1" label="今天" /><el-option :value="7" label="近 7 天" /><el-option :value="30" label="近 30 天" /></el-select>
         <label class="monitor-minimum">增加至少 <el-input-number v-model="minimumMb" :min="0" :max="1048576" :step="50" :precision="0" controls-position="right" :disabled="loading || saving" aria-label="增加下限 MB" @change="configure" /> MB</label>
+        <div class="monitor-controls"><el-button v-if="running" @click="stop">停止检查</el-button><el-button type="primary" :loading="running" :disabled="saving || !api()?.diskMonitorCheck" @click="check">检查整个磁盘</el-button></div>
       </div>
-      <div v-if="result?.filterFromAt || result?.at" class="monitor-window monitor-time">
-        <span v-if="result?.filterFromAt">筛选范围：{{ time(result.filterFromAt) }} 至 {{ time(result.filterToAt) }}</span>
-        <span v-if="result?.fromAt && !result?.baseline">实际检查：{{ time(result.fromAt) }} 至 {{ time(result.at) }}</span><span v-else-if="result?.at">记录于 {{ time(result.at) }}</span>
-      </div>
-      <details v-if="result?.automaticScanningAvailable === true" class="monitor-settings">
-        <summary>后台设置</summary>
-        <div class="monitor-settings-controls">
-          <label class="monitor-interval">自动检查间隔 <el-input-number v-model="intervalMinutes" :min="5" :max="1440" :step="5" :precision="0" controls-position="right" :disabled="loading || saving || !api()?.diskMonitorConfigure" aria-label="自动检查间隔（分钟）" @change="configure" /> 分钟</label>
-          <span class="monitor-background">关闭窗口后继续运行 <el-switch v-model="runInBackground" :loading="saving" :disabled="loading || saving || !api()?.diskMonitorConfigure" aria-label="关闭窗口后继续后台运行" @change="configure" /></span>
-        </div>
-        <p>修改后自动保存。打开页面先显示已有记录；没有记录或间隔到期才自动检查，“立即检查”不受间隔限制。关闭窗口的选择对整个 TV 生效，彻底退出后不会继续记录；不会设置开机自启。</p>
-      </details>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <p v-if="result?.automaticScanningAvailable && result?.paused" class="monitor-status">自动检查已暂停，可在托盘菜单继续。</p>
-      <ScanProgress v-if="running" :playable="result?.phase !== 'stopping'" :label="result?.phase === 'stopping' ? '正在停止检查…' : result?.scanPhase || '正在检查磁盘…'" :detail="['checking', 'stopping'].includes(result?.phase) ? `已查看 ${Number(result?.files || 0).toLocaleString()} 个文件` : ''" />
-      <p v-else-if="result?.message" class="monitor-status">{{ result.message }}</p>
-      <p v-if="result?.unreadable" class="monitor-status">{{ result.unreadable }} 个位置无法读取，未计入增加量。</p>
-      <p v-if="result?.limitedHistory" class="monitor-status">历史记录不完整，仅显示已保存的增加记录。</p>
-      <p v-if="result?.legacyUnverified" class="monitor-status">旧版记录不能确认是否仍是同一文件，原记录已保留，不在当前列表中显示。</p>
-      <p v-if="result?.verificationMessage" class="monitor-status">{{ result.verificationMessage }}</p>
-      <p v-if="result?.liveHiddenGroups" class="monitor-status">已隐藏 {{ result.liveHiddenGroups }} 组已删除或无法核实的内容，可重新检查更新记录。</p>
-      <p v-if="result?.livePendingGroups" class="monitor-status">有 {{ result.livePendingGroups }} 组的部分文件待重新检查，数量先按上次记录展示。</p>
-      <p v-if="loading && result?.recorded && !running" class="monitor-status">正在核对当前文件…</p>
-      <div v-if="result?.recorded && !result.baseline" class="monitor-totals"><span>日期已明确 <strong class="monitor-added">+{{ bytes(result.knownAdded ?? result.added) }}</strong></span><span v-if="result?.uncertainAdded">日期待确认 <strong class="monitor-added">+{{ bytes(result.uncertainAdded) }}</strong></span></div>
-      <p v-if="result?.recorded && !result.baseline" class="monitor-status">显示上次检查记录的净增加，同一文件后来缩小的部分会扣除。时间段来自前后检查，不是精确下载时间。</p>
-      <p v-if="result?.groups?.length" class="monitor-status">数量和大小按保存的记录计算。展开明细时再次核对，已删除或无法确认仍是同一文件的内容会隐藏。</p>
       <ScanProgress v-if="loading && !result?.recorded && !running" playable label="正在读取磁盘记录…" />
-      <div v-else-if="!running && (!result?.recorded || result.baseline)" class="workspace-empty"><h2>{{ result?.baseline ? '首次记录已完成' : '尚无磁盘记录' }}</h2><p>{{ result?.baseline ? '这次记下现状，下次检查才能知道哪些内容多占了空间。' : '点“检查整个磁盘”开始记录。' }}</p></div>
+      <div v-else-if="!running && (!result?.recorded || result.baseline)" class="workspace-empty"><h2>{{ result?.baseline ? '首次记录已完成' : '尚无磁盘记录' }}</h2><p>{{ result?.baseline ? '这次记下现状，下次检查才能知道哪些内容多占了空间。' : '点击“检查整个磁盘”，先记下当前状态。' }}</p></div>
       <div v-else-if="!running && !result?.groups?.length" class="workspace-empty"><h2>{{ result?.legacyUnverified || result?.liveHiddenGroups || result?.verificationMessage ? '没有已核实的当前文件' : emptyTitle }}</h2><p>{{ result?.unreadable ? '部分位置无法读取，不代表这些位置没有增加。' : '可以重新检查、调整查看时间或增加下限。' }}</p></div>
-      <template v-else-if="result?.groups?.length" v-for="section in sections" :key="section.key">
-      <div class="monitor-section-heading"><h2>{{ section.title }}</h2><p>{{ section.note }}</p></div>
+      <div v-else-if="result?.groups?.length" ref="monitorList" class="monitor-results" tabindex="0" role="region" aria-label="目录增长清单"><template v-for="section in sections" :key="section.key">
+      <div v-if="section.key === 'uncertain'" class="monitor-section-heading"><h2>{{ section.title }}</h2><p>{{ section.note }}</p></div>
       <div class="monitor-list data-table">
         <div class="data-head"><span>文件夹与文件</span><span>增加</span><span>增加时间段</span><span>操作</span></div>
-        <div v-for="group in section.groups" :key="groupKey(group)" class="monitor-group">
+        <div v-for="group in section.groups" :key="groupKey(group)" class="monitor-group" :data-monitor-key="groupKey(group)">
           <div class="data-row monitor-row"><div class="data-cell monitor-ident"><button v-if="group.kind === 'folder'" type="button" class="monitor-folder" :aria-expanded="expanded.includes(groupKey(group))" @click="expand(group)"><span aria-hidden="true">{{ expanded.includes(groupKey(group)) ? '▾' : '▸' }}</span>{{ group.name }}</button><strong v-else class="data-title">{{ group.name }}</strong><span class="data-path">{{ group.path }}</span><span v-if="group.kind === 'folder'" class="data-subtitle">{{ group.count }} 个文件增加</span></div><strong class="data-size monitor-added">+{{ bytes(group.added) }}</strong><span class="monitor-range">{{ timeRange(group.fromAt, group.toAt) }}</span><div class="data-actions"><FileActionMenu :context="group.name"><el-button v-if="group.kind === 'folder'" size="small" @click="expand(group)">{{ expanded.includes(groupKey(group)) ? '收起明细' : '查看明细' }}</el-button><el-button size="small" @click="location(group.locationPath || group.path)">位置</el-button><LocalExplainButton v-if="group.present" :path="group.path" label="识别" /></FileActionMenu></div></div>
           <div v-if="expanded.includes(groupKey(group))" class="monitor-details">
             <p v-if="group.verificationPending" class="monitor-status">这组仍有文件待核对，以下只列出当前已确认的文件。</p>
@@ -175,8 +161,20 @@ onBeforeUnmount(() => { disposed = true; revision++; unsubscribe?.(); window.rem
           </div>
         </div>
       </div>
-      </template>
+      </template></div>
       <div class="monitor-pagination"><el-button v-if="result?.offset > 0" size="small" :disabled="loading" @click="load(false, false, Math.max(0, result.offset - 50))">上一页</el-button><el-button v-if="(result?.nextOffset ?? result?.groups?.length) < result?.totalGroups" size="small" :loading="loading" @click="load(true)">下一页</el-button></div>
+      <details v-if="result?.at || result?.filterFromAt" class="monitor-more">
+        <summary>检查详情</summary>
+        <div class="monitor-window monitor-time">
+          <span v-if="result?.filterFromAt">筛选范围：{{ time(result.filterFromAt) }} 至 {{ time(result.filterToAt) }}</span>
+          <span v-if="result?.fromAt && !result?.baseline">实际检查：{{ time(result.fromAt) }} 至 {{ time(result.at) }}</span><span v-else-if="result?.at">记录于 {{ time(result.at) }}</span>
+        </div>
+        <p v-if="result?.unreadable" class="monitor-status">{{ result.unreadable }} 个位置无法读取，未计入增加量。</p>
+        <p v-if="result?.limitedHistory" class="monitor-status">历史记录不完整，仅显示已保存的增加记录。</p>
+        <p v-if="result?.legacyUnverified" class="monitor-status">旧版记录不能确认是否仍是同一文件，原记录已保留，不在当前列表中显示。</p>
+        <p v-if="result?.liveHiddenGroups" class="monitor-status">已隐藏 {{ result.liveHiddenGroups }} 组已删除或无法核实的内容，可重新检查更新记录。</p>
+        <p v-if="loading && result?.recorded && !running" class="monitor-status">正在核对当前文件…</p>
+      </details>
     </section>
   </main>
 </template>
@@ -185,7 +183,37 @@ onBeforeUnmount(() => { disposed = true; revision++; unsubscribe?.(); window.rem
 .monitor-range{color:var(--muted);font-size:12px;line-height:1.55;white-space:pre-line;overflow-wrap:anywhere}
 .monitor-window{display:flex;flex-wrap:wrap;gap:6px 20px;margin:-4px 0 12px;line-height:1.6;overflow-wrap:anywhere}
 .monitor-section-heading{margin:18px 0 10px}.monitor-section-heading h2{margin:0;font-size:15px;font-weight:650}.monitor-section-heading p{margin:5px 0 0;font-size:12px;line-height:1.6;color:var(--muted)}
-.monitor-settings{margin-bottom:16px;border-block:1px solid var(--line);padding:10px 0}.monitor-settings summary{width:fit-content;cursor:pointer;color:var(--accent);font-size:12px;font-weight:600}.monitor-settings summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}.monitor-settings-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px 28px;margin-top:12px}.monitor-interval,.monitor-background{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}.monitor-interval :deep(.el-input-number){width:108px}.monitor-settings p{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:1.65;max-width:70em}
-.monitor-controls,.monitor-toolbar,.monitor-auto{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.monitor-auto{gap:8px;color:var(--muted);font-size:12px}.monitor-toolbar{margin-bottom:16px;gap:12px 20px}.monitor-period{width:126px}.monitor-minimum{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}.monitor-minimum :deep(.el-input-number){width:108px}.monitor-time{font-size:12px;color:var(--muted)}.monitor-status{margin:8px 0;color:var(--muted);font-size:12px}.monitor-totals{display:flex;align-items:center;flex-wrap:wrap;gap:12px 28px;margin:10px 0 20px;font-size:12px;color:var(--muted)}.monitor-totals strong{margin-left:7px;color:var(--text);font-size:16px}.monitor-added,.monitor-totals strong.monitor-added{color:var(--accent)}.monitor-list{--data-columns:minmax(220px,1fr) 100px 190px 76px;--data-min-width:0}.monitor-ident{display:flex;flex-direction:column;min-width:0;gap:4px}.monitor-ident .data-path{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px}.monitor-folder{display:flex;align-items:baseline;gap:8px;border:0;padding:0;background:none;color:var(--text);font:inherit;font-size:14px;font-weight:650;text-align:left;cursor:pointer;overflow-wrap:anywhere}.monitor-folder span{color:var(--accent);flex-shrink:0}.monitor-folder:hover{color:var(--accent)}.monitor-folder:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.monitor-details{margin:0 16px 16px;padding:0 14px;border-left:2px solid var(--accent);background:var(--accent-soft)}.monitor-detail-row{display:grid;grid-template-columns:minmax(0,1fr) 96px 180px 64px;gap:16px;padding:14px 0;border-bottom:1px solid var(--line);align-items:start;font-size:13px}.monitor-detail-row:last-child{border-bottom:0}.monitor-small{color:var(--muted)}.monitor-error{color:var(--red);font-size:12px}.monitor-more{align-self:flex-start;margin-top:14px!important}.monitor-row:has(.file-action-trigger[aria-expanded="true"]){background:#f8faff}
-@media(max-width:760px){.monitor-list{--data-columns:minmax(0,1fr) 76px 64px}.monitor-list .data-head>span:nth-child(3){display:none}.monitor-row>.monitor-range{grid-column:1/-1;grid-row:2}.monitor-row>.data-actions{grid-column:3;grid-row:1}.monitor-list .data-head{font-size:11px}.monitor-list .data-row{gap:8px;padding:14px 10px}.monitor-list .data-size{font-size:12px}.monitor-folder{font-size:13px}.monitor-details{margin-inline:8px;padding-inline:8px}.monitor-detail-row{grid-template-columns:minmax(0,1fr) 64px;gap:8px}.monitor-detail-row>.monitor-ident,.monitor-detail-row.monitor-small>span:first-child{grid-column:1/-1}.monitor-detail-row>strong,.monitor-detail-row>span:not(:first-child){grid-column:1}.monitor-detail-row>.file-action-menu{grid-column:2;grid-row:2/4}}
+.monitor-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.monitor-controls{display:flex;align-items:center;gap:8px}.monitor-page .workspace-heading{margin-bottom:10px}
+.monitor-hint{margin:0 0 14px;color:var(--muted);font-size:13px;line-height:1.6}
+.monitor-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-bottom:10px}.monitor-period{width:126px}.monitor-minimum{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}.monitor-minimum :deep(.el-input-number){width:108px}
+.monitor-time{font-size:12px;color:var(--muted)}.monitor-status{margin:6px 0;color:var(--muted);font-size:12px;line-height:1.65}
+.monitor-more{margin:18px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.monitor-more>summary{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--muted);list-style:none}.monitor-more>summary::-webkit-details-marker{display:none}.monitor-more>summary::before{content:'▸';color:var(--accent)}.monitor-more[open]>summary::before{content:'▾'}.monitor-more .monitor-window{margin:8px 0 4px}
+.monitor-totals{display:flex;align-items:center;flex-wrap:wrap;gap:12px 28px;margin:10px 0 20px;font-size:12px;color:var(--muted)}.monitor-totals strong{margin-left:7px;color:var(--text);font-size:16px}.monitor-added,.monitor-totals strong.monitor-added{color:var(--accent)}.monitor-list{--data-columns:minmax(220px,1fr) 100px 190px 76px;--data-min-width:0}.monitor-ident{display:flex;flex-direction:column;min-width:0;gap:4px}.monitor-ident .data-path{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px}.monitor-folder{display:flex;align-items:baseline;gap:8px;border:0;padding:0;background:none;color:var(--text);font:inherit;font-size:14px;font-weight:650;text-align:left;cursor:pointer;overflow-wrap:anywhere}.monitor-folder span{color:var(--accent);flex-shrink:0}.monitor-folder:hover{color:var(--accent)}.monitor-folder:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.monitor-details{margin:0 16px 16px;padding:0 14px;border-left:2px solid var(--accent);background:var(--accent-soft)}.monitor-detail-row{display:grid;grid-template-columns:minmax(0,1fr) 96px 180px 64px;gap:16px;padding:8px 0;border-bottom:1px solid var(--line);align-items:start;font-size:13px}.monitor-detail-row:last-child{border-bottom:0}.monitor-small{color:var(--muted)}.monitor-error{color:var(--red);font-size:12px}.monitor-more{align-self:flex-start;margin-top:14px!important}.monitor-row:has(.file-action-trigger[aria-expanded="true"]){background:#f8faff}
+@media(max-width:760px){.monitor-list{--data-columns:minmax(0,1fr) 76px 64px}.monitor-list .data-head>span:nth-child(3){display:none}.monitor-row>.monitor-range{grid-column:1/-1;grid-row:2}.monitor-row>.data-actions{grid-column:3;grid-row:1}.monitor-list .data-head{font-size:11px}.monitor-list .data-row{gap:8px;padding:8px 10px}.monitor-list .data-size{font-size:12px}.monitor-folder{font-size:13px}.monitor-details{margin-inline:8px;padding-inline:8px}.monitor-detail-row{grid-template-columns:minmax(0,1fr) 64px;gap:8px}.monitor-detail-row>.monitor-ident,.monitor-detail-row.monitor-small>span:first-child{grid-column:1/-1}.monitor-detail-row>strong,.monitor-detail-row>span:not(:first-child){grid-column:1}.monitor-detail-row>.file-action-menu{grid-column:2;grid-row:2/4}}
+@media(max-width:520px){.monitor-heading{flex-wrap:wrap}.monitor-heading h1{width:100%}.monitor-controls{margin-left:auto}.monitor-toolbar{gap:10px}.monitor-period{width:106px}.monitor-minimum :deep(.el-input-number){width:96px}}
+</style>
+
+
+<style scoped>
+.monitor-results{max-height:calc(100dvh - 430px);min-height:180px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:10px}.monitor-results:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.monitor-results .monitor-section-heading{margin-top:0;padding-top:10px}.monitor-results .data-head{position:sticky;top:0;z-index:2;background:var(--panel-2)}.monitor-pagination{padding:12px 0}.monitor-panel>.feature-graphic{margin:4px 0 14px;padding:12px 0}.monitor-panel>.workspace-heading{position:sticky;top:0;z-index:3;background:var(--panel);padding-block:8px}
+@media(max-width:760px){.monitor-results{max-height:55dvh;min-height:220px}}
+</style>
+
+<style scoped>
+.monitor-overview{display:grid;grid-template-columns:minmax(230px,.7fr) minmax(0,1.3fr);gap:54px;align-items:center;min-height:280px;padding:20px 0 30px}.monitor-hero{display:flex;flex-direction:column;align-items:flex-start;gap:16px;min-width:0}.monitor-hero>span{font-size:12px;color:var(--muted)}.monitor-hero>strong{font-size:42px;line-height:1.2;font-weight:500;letter-spacing:-1px;font-variant-numeric:tabular-nums;color:var(--accent)}.monitor-hero>p{margin:0;color:var(--muted);font-size:12px;line-height:1.7}.monitor-hero .monitor-last-check{font-size:11px;line-height:1.6}.monitor-hero .monitor-uncertain{color:var(--amber)}.monitor-toolbar{position:sticky;top:0;z-index:3;background:var(--panel);padding:16px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 0 16px;gap:12px 20px}.monitor-controls{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}.monitor-panel>.workspace-heading{position:static;padding:0}.monitor-results{max-height:calc(100dvh - 510px);min-height:190px}.monitor-section-heading p{font-size:11px}.monitor-panel .workspace-empty{min-height:190px}
+@media(max-width:1050px){.monitor-overview{gap:26px;grid-template-columns:minmax(190px,.7fr) minmax(0,1.3fr)}.monitor-hero>strong{font-size:34px}}@media(max-width:760px){.monitor-overview{grid-template-columns:1fr;gap:28px;padding-top:12px;min-height:0}.monitor-controls{margin-left:0}.monitor-results{max-height:55dvh}.monitor-toolbar{position:static}.monitor-hero{gap:12px}}
+</style>
+
+<style scoped>
+.monitor-overview{min-height:250px;padding:10px 0 16px;align-items:center}.monitor-toolbar{margin-bottom:8px;padding-block:12px}.monitor-results{max-height:calc(100dvh - 430px);min-height:220px}.monitor-results .monitor-section-heading{padding-top:12px}.monitor-section-heading:empty{display:none}@media(max-width:760px){.monitor-overview{min-height:0}.monitor-results{max-height:60dvh}}
+</style>
+<style scoped>
+.monitor-page.workspace-page{height:100dvh;min-height:0;padding-bottom:16px;overflow:hidden}
+.monitor-panel{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.monitor-panel>.monitor-results{flex:1 1 0;min-height:100px;max-height:none;overflow-y:auto;scrollbar-width:thin}
+.monitor-panel>.workspace-empty{flex:1 1 0;min-height:130px}
+.monitor-pagination{padding-block:8px;flex-shrink:0}.monitor-pagination:empty{display:none}
+.monitor-more{max-height:140px;min-height:28px;overflow-y:auto;scrollbar-width:thin;margin-top:8px!important;padding-top:8px}
+.monitor-more>summary{position:sticky;top:0;background:var(--panel);padding-bottom:4px}
+@media(max-height:740px){.monitor-overview{min-height:210px;padding-block:4px;gap:22px}.monitor-hero{gap:10px}.monitor-hero>strong{font-size:32px}.monitor-panel :deep(.trend-plot svg){height:140px}.monitor-toolbar{padding-block:8px}.monitor-more{max-height:100px}}
 </style>

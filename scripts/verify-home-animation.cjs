@@ -19,8 +19,14 @@ async function run() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
     const page = await browser.newPage({ viewport: { width: 600, height: 460 } })
-    const errors = []
+    const errors = [], workers = []
     page.on('pageerror', e => errors.push(e.message))
+    page.on('worker', worker => workers.push(worker.url()))
+    await page.addInitScript(() => {
+      const original = CanvasRenderingContext2D.prototype.getImageData
+      window.mainCanvasReads = 0
+      CanvasRenderingContext2D.prototype.getImageData = function (...args) { window.mainCanvasReads++; return original.apply(this, args) }
+    })
     await page.goto('http://127.0.0.1:5191')
     await page.evaluate(async () => {
       const { createApp, reactive, h } = await import('/node_modules/.vite/deps/vue.js')
@@ -33,12 +39,45 @@ async function run() {
     const mascot = page.locator('.home-mascot')
     await mascot.waitFor()
     const bounds = await mascot.boundingBox()
+    let workerImage
     for (const state of ['idle', 'scanning', 'ready', 'cleaning']) {
       await page.evaluate(state => { window.animationFixture.state = state }, state)
       await page.waitForTimeout(700)
-      if (state === 'ready') assert.equal(await page.locator('.prop-bag').count(), 1)
+      if (state === 'ready') {
+        await page.locator('.prop-bag[src^="data:image/png"]').waitFor()
+        workerImage = await page.locator('.prop-bag').getAttribute('src')
+        assert.ok(workers.length > 0, 'the mask must run in a worker')
+        assert.equal(await page.evaluate(() => window.mainCanvasReads), 0, 'worker path must not process pixels on the main thread')
+      }
       assert.deepEqual(await mascot.boundingBox(), bounds, 'state must not shift layout')
       await page.screenshot({ path: path.join(output, state + '.png') })
+    }
+    for (const failure of ['unsupported', 'startup']) {
+      const fallback = await browser.newPage()
+      try {
+      await fallback.addInitScript(failure => {
+        window.Worker = failure === 'unsupported' ? undefined : class { constructor() { throw Error('fixture worker failure') } }
+      }, failure)
+      await fallback.goto('http://127.0.0.1:5191')
+      await fallback.evaluate(async () => {
+        const { createApp, h } = await import('/node_modules/.vite/deps/vue.js')
+        const { default: Mascot } = await import('/src/components/HomeMascot.vue')
+        document.body.innerHTML = '<div id="fixture"></div>'
+        createApp({ render: () => h(Mascot, { state: 'ready' }) }).mount('#fixture')
+      })
+      await fallback.locator('.prop-bag[src^="data:image/png"]').waitFor()
+      const fallbackImage = await fallback.locator('.prop-bag').getAttribute('src')
+      assert.equal(await page.evaluate(async ([first, second]) => {
+        const pixels = async src => {
+          const image = new Image(); image.src = src; await image.decode()
+          const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight
+          const context = canvas.getContext('2d'); context.drawImage(image, 0, 0)
+          return context.getImageData(0, 0, canvas.width, canvas.height).data
+        }
+        const a = await pixels(first), b = await pixels(second)
+        return a.length === b.length && a.every((value, index) => value === b[index])
+      }, [workerImage, fallbackImage]), true, 'worker and fallback must render identical pixels')
+      } finally { await fallback.close() }
     }
     assert.equal(await page.locator('.debris-flight').count(), 0, 'no swallowing before successful result')
     await page.evaluate(() => { window.animationFixture.swallowCount = 2 })

@@ -41,7 +41,7 @@ test('A broken protection helper fails closed but does not prevent closing an id
 })
 
 test('Mutating channels are protected while analysis, search, cancellation and schedule-disable remain free', () => {
-  for (const channel of ['cleanup','trash-inspected-file','trash-search','trash-large-file','trash-duplicates','trash-space-advice','empty-recycle-bin','restore-last-cleanup','clean-uninstall-residue','restore-uninstall-residue','apply-rule-update','rollback-rule-update']) {
+  for (const channel of ['cleanup','audit-cleanup','trash-inspected-file','trash-search','trash-large-file','trash-duplicates','empty-recycle-bin','restore-last-cleanup','clean-uninstall-residue','restore-uninstall-residue','apply-rule-update','rollback-rule-update']) {
     assert.ok(FILE_MUTATION_CHANNELS.has('trashvoid:' + channel), channel)
   }
   for (const channel of ['scan-drive','search-local','inspect-file','ai-set-enabled','set-schedule','cancel-scan','application-uninstall-status']) {

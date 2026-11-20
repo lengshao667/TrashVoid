@@ -6,7 +6,7 @@ const { buildCleanupGroups, classifyPath, isSameOrInside } = require('./cleanup-
 const { explainFile, buildPlainSummary } = require('./file-explainer')
 const { listUserSoftware } = require('./software-catalog')
 const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
-const { fileIdentity, statTimeMs, isIgnored } = require('./file-operation-guard')
+const { fileIdentity, statTimeMs, isIgnored, prepareIgnoredExclusions } = require('./file-operation-guard')
 const { localReviewReason } = require('./cleanup-semantic-guard')
 const { assertLocalStoragePath } = require('./file-storage-state')
 
@@ -133,14 +133,15 @@ function listDrives() {
 
 async function measureDirectory(root, state) {
   const stack = [root]
-  const deadline = Date.now() + MAX_MEASURE_MS_PER_ROOT
+  const deadline = Date.now() + (Number(state.maxMs) || MAX_MEASURE_MS_PER_ROOT)
+  const maxEntries = Number(state.maxEntries) || MAX_ENTRIES_PER_ROOT
   let bytes = 0
   let fileCount = 0
   let folderCount = 0
   let unreadableCount = 0
   let truncated = false
 
-  while (stack.length > 0 && fileCount < MAX_ENTRIES_PER_ROOT && Date.now() < deadline) {
+  while (stack.length > 0 && fileCount < maxEntries && Date.now() < deadline) {
     if (state.signal?.aborted) throw new Error('Scan cancelled')
 
     const directory = stack.pop()
@@ -155,10 +156,14 @@ async function measureDirectory(root, state) {
     }
 
     for (const entry of entries) {
-      if (fileCount >= MAX_ENTRIES_PER_ROOT || Date.now() >= deadline) {
+      if (fileCount >= maxEntries || Date.now() >= deadline) {
         truncated = true
         break
       }
+      // App-side scaffolding (release checks, benchmark folders) lives under the
+      // temp root too; counting it makes the same page report a bigger number
+      // after every build, which looks like the cache is growing on its own.
+      if (state.skipNames && entry.isDirectory() && state.skipNames.test(entry.name)) continue
       const entryPath = path.join(directory, entry.name)
 
       try {
@@ -179,7 +184,7 @@ async function measureDirectory(root, state) {
     }
   }
 
-  if (stack.length > 0 || fileCount >= MAX_ENTRIES_PER_ROOT || Date.now() >= deadline) {
+  if (stack.length > 0 || fileCount >= maxEntries || Date.now() >= deadline) {
     truncated = true
   }
 
@@ -192,9 +197,9 @@ async function measureDirectory(root, state) {
   }
 }
 
-async function measureCandidates(candidates, signal, onProgress, indexedFs = null) {
+async function measureCandidates(candidates, signal, onProgress, indexedFs = null, limits = null) {
   const seen = new Set()
-  const state = { signal, visited: 0 }
+  const state = { signal, visited: 0, ...(limits || {}) }
   const jobs = []
   for (let index = 0; index < candidates.length; index += 1) {
     const candidate = candidates[index]
@@ -248,20 +253,23 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
   const truncations = []
   const statistics = []
   const io = options.fs || fsp
+  const exclusions = prepareIgnoredExclusions(options.exclusions || [])
   const maxEntries = options.maxEntries === Infinity ? Infinity : Math.min(MAX_CLEANUP_RESULT_ENTRIES, options.maxEntries || MAX_CLEANUP_RESULT_ENTRIES)
+  const deadline = Number.isFinite(options.deadline) ? options.deadline : Infinity
   const candidates = measurements.filter((measurement) => measurement.cleanupCandidate && measurement.risk !== 'forbidden')
 
   for (let index = 0; index < candidates.length; index += 1) {
     const measurement = candidates[index]
     const singleFile = measurement.cleanupOperation === 'delete-file'
-    const rootIgnored = isIgnored(measurement.root, options.exclusions || [])
+    const rootIgnored = isIgnored(measurement.root, exclusions)
     const queue = rootIgnored ? [] : [singleFile ? path.dirname(measurement.root) : measurement.root]
     const entryStartIndex = entries.length
     let queueIndex = 0
     let collectedForRoot = 0
-    let scannedFiles = 0, matchedFiles = 0, omittedFiles = 0, unreadableCount = 0, tooNewFiles = 0, excludedByPattern = 0
+    let scannedFiles = 0, matchedFiles = 0, omittedFiles = 0, unreadableCount = 0, busyCount = 0, tooNewFiles = 0, excludedByPattern = 0
     let eligibleFiles = 0, preservedFiles = 0, ignoredFiles = 0, ignoredLocations = rootIgnored ? 1 : 0
     let matchedBytes = 0, lastProgressAt = 0
+    let timedOut = false
     const notify = () => {
       if (Date.now() - lastProgressAt < 150) return
       lastProgressAt = Date.now()
@@ -274,6 +282,7 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
 
     while (queueIndex < queue.length) {
       if (signal?.aborted) throw new Error('Scan cancelled')
+      if (Date.now() >= deadline) { timedOut = true; break }
       const directory = queue[queueIndex]
       queueIndex += 1
       let children
@@ -284,22 +293,26 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
           : await io.readdir(directory, { withFileTypes: true })
       } catch (error) {
         if (signal?.aborted) throw new Error('Scan cancelled')
-        if (error.code !== 'ENOENT') unreadableCount += 1
+        // A file another program holds open is not a read failure: it is simply skipped,
+        // and calling the whole folder "partially read" made one busy file look alarming.
+        if (error.code === 'EBUSY') busyCount += 1
+        else if (error.code !== 'ENOENT') unreadableCount += 1
         continue
       }
 
       for (const child of children) {
         if (signal?.aborted) throw new Error('Scan cancelled')
+        if (Date.now() >= deadline) { timedOut = true; break }
         const childPath = path.join(directory, child.name)
         if (child.isDirectory()) {
-          if (isIgnored(childPath, options.exclusions || [])) { ignoredLocations++; continue }
+          if (isIgnored(childPath, exclusions)) { ignoredLocations++; continue }
           queue.push(childPath)
           continue
         }
         if (!child.isFile()) continue
         scannedFiles += 1
         notify()
-        if (isIgnored(childPath, options.exclusions || [])) { ignoredFiles++; preservedFiles++; continue }
+        if (isIgnored(childPath, exclusions)) { ignoredFiles++; preservedFiles++; continue }
         if (!ruleAllowsFile(measurement, child.name, path.relative(measurement.root, childPath))) { excludedByPattern += 1; continue }
 
         try {
@@ -381,16 +394,18 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
           collectedForRoot += 1
         } catch (error) {
           if (signal?.aborted) throw new Error('Scan cancelled')
-          // A disappearing file is not a reason to abandon its siblings.
-          if (error.code !== 'ENOENT') unreadableCount += 1
+          // A disappearing file is not a reason to abandon its siblings, and an
+          // in-use file is skipped by name instead of degrading the whole folder.
+          if (error.code === 'EBUSY') busyCount += 1
+          else if (error.code !== 'ENOENT') unreadableCount += 1
         }
       }
     }
 
     if (signal?.aborted) throw new Error('Scan cancelled')
-    const stopReason = omittedFiles ? 'result-limit' : unreadableCount ? 'unreadable' : null
+    const stopReason = timedOut ? 'time-limit' : omittedFiles ? 'result-limit' : unreadableCount ? 'unreadable' : null
     statistics.push({ ruleId: measurement.ruleId || null, ruleLabel: measurement.ruleLabel || measurement.name, root: measurement.root,
-      scannedFiles, matchedFiles, matchedBytes, listedFiles: collectedForRoot, omittedFiles, unreadableCount,
+      scannedFiles, matchedFiles, matchedBytes, listedFiles: collectedForRoot, omittedFiles, unreadableCount, busyCount,
       tooNewFiles, excludedByPattern, eligibleFiles, preservedFiles, ignoredFiles, ignoredLocations, softwareRunning: measurement.softwareRunning === true,
       servicesRunning: measurement.servicesRunning === true, ruleCompatibilityStatus: measurement.ruleCompatibilityStatus,
       // The review dialog needs the same "what happens after deleting" wording the rule already
@@ -413,7 +428,24 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
         matched: matchedFiles,
         omitted: omittedFiles,
         unreadableCount,
+        busyCount,
         maxEntries
+      })
+    }
+
+    if (busyCount > 0) {
+      // Reported separately so the page can say "N files in use, skipped" instead of
+      // marking a readable folder as partially read.
+      truncations.push({
+        id: measurement.id,
+        ruleId: measurement.ruleId || null,
+        ruleLabel: measurement.ruleLabel || measurement.name,
+        ruleRoot: measurement.root,
+        risk: measurement.risk,
+        reason: 'busy',
+        busyCount,
+        collected: collectedForRoot,
+        matched: matchedFiles
       })
     }
 
@@ -436,15 +468,17 @@ function isTrustedCleanupCandidate(measurement, targetPath, risks) {
   return !insideProtectedRoot || measurement.id === 'junk-windows-temp'
 }
 
-async function loadRuleCandidatesFailClosed(driveLetter, ruleBuilder = buildCleanupRuleCandidates) {
+async function loadRuleCandidatesFailClosed(driveLetter, ruleBuilder = buildCleanupRuleCandidates, signal) {
   try {
-    const build = await ruleBuilder({ drive: driveLetter })
+    const build = await ruleBuilder({ drive: driveLetter, signal })
+    if (signal?.aborted) throw Object.assign(Error('扫描已停止。'), { code: 'ABORT_ERR' })
     return {
       candidates: Array.isArray(build?.candidates) ? build.candidates : [],
       audit: build?.audit || null,
       error: null
     }
   } catch (error) {
+    if (signal?.aborted || error?.code === 'ABORT_ERR') throw error
     return {
       candidates: [],
       audit: null,
@@ -512,7 +546,7 @@ function buildUserFolderCandidate(home, name) {
   }
 }
 
-async function createCandidates(driveLetter) {
+async function createCandidates(driveLetter, signal) {
   const root = driveRoot(driveLetter)
   const home = os.homedir()
   const sameDrive = home.slice(0, 2).toUpperCase() === normalizeDriveLetter(driveLetter)
@@ -530,8 +564,9 @@ async function createCandidates(driveLetter) {
   })
 
   const [software, ruleBuild] = await Promise.all([
-    require('./unified-runtime').unifiedRuntime() ? Promise.resolve([]) : listUserSoftware({ drive: driveLetter }), loadRuleCandidatesFailClosed(driveLetter)
+    require('./unified-runtime').unifiedRuntime() ? Promise.resolve([]) : listUserSoftware({ drive: driveLetter }), loadRuleCandidatesFailClosed(driveLetter, buildCleanupRuleCandidates, signal)
   ])
+  if (signal?.aborted) throw Object.assign(Error('扫描已停止。'), { code: 'ABORT_ERR' })
   for (const item of software) {
     add({
       id: item.id,
@@ -709,12 +744,13 @@ function removeSoftwareOverlap(measurements) {
 }
 
 async function scanDrive(letter, { signal, onProgress, exclusions = [] } = {}) {
+  const { waitForTask } = require('./unified-runtime')
   reportProgress(onProgress, { progress: 2, phase: '正在读取磁盘信息' })
-  const drive = await readDriveStatsAsync(letter)
+  const drive = await waitForTask(() => readDriveStatsAsync(letter), signal)
   reportProgress(onProgress, { progress: 3, phase: '正在识别已安装应用' })
   const shared = require('./unified-runtime').unifiedRuntime()
-  const ruleBuild = shared?.scopeManaged ? await loadRuleCandidatesFailClosed(drive.letter) : null
-  const candidateBuild = ruleBuild ? { candidates: ruleBuild.candidates, cleanupRuleAudit: ruleBuild.audit, cleanupRuleError: ruleBuild.error } : await createCandidates(drive.letter)
+  const ruleBuild = shared?.scopeManaged ? await waitForTask(() => loadRuleCandidatesFailClosed(drive.letter, buildCleanupRuleCandidates, signal), signal) : null
+  const candidateBuild = ruleBuild ? { candidates: ruleBuild.candidates, cleanupRuleAudit: ruleBuild.audit, cleanupRuleError: ruleBuild.error } : await waitForTask(() => createCandidates(drive.letter, signal), signal)
   const candidates = candidateBuild.candidates
   reportProgress(onProgress, { progress: 5, phase: '正在准备安全扫描范围' })
   async function analyze(scanSignal = signal) {
@@ -778,9 +814,15 @@ async function scanDrive(letter, { signal, onProgress, exclusions = [] } = {}) {
       makeCategory('files', '文件夹', 'info', '下载、文档、图片、视频等用户文件夹的实际占用。', nonOverlappingClassified),
       makeCategory('junk', '临时文件', 'safe', '经过安全规则确认的缓存与临时目录占用。', nonOverlappingClassified)
     ],
-    cleanupGroups: indexedPlan ? ['safe', 'caution'].map(key => ({ key, items: [],
-      totalItems: indexedPlan.summary.groups.filter(group => group.risk === key).reduce((n, group) => n + group.count, 0),
-      totalBytes: indexedPlan.summary.groups.filter(group => group.risk === key).reduce((n, group) => n + group.bytes, 0) })) : buildCleanupGroups([
+    cleanupGroups: indexedPlan ? ['safe', 'caution'].map(key => {
+      const rules = indexedPlan.summary.groups.filter(group => group.risk === key)
+      return { key, items: [],
+        totalItems: rules.reduce((n, group) => n + group.count, 0),
+        totalBytes: rules.reduce((n, group) => n + group.bytes, 0),
+        // The home preview needs names and sizes, not an empty item list: the
+        // indexed plan only carries per-rule totals, not the files themselves.
+        rules: rules.map(group => ({ name: group.label || '缓存', path: group.root || '', count: group.count, bytes: group.bytes })).sort((a, b) => b.bytes - a.bytes) }
+    }) : buildCleanupGroups([
       ...cleanupCollection.entries.filter(item => ['safe', 'caution'].includes(item.risk) && !localReviewReason({ ...item, path: item.root })),
       ...nonOverlappingClassified.filter((measurement) => measurement.risk === 'forbidden')
     ])

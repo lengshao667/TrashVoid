@@ -36,43 +36,40 @@ async function reviewCleanupCandidates(items, { lstat = fsp.lstat, maxItems = 20
   const reasons = {}
   const rows = Array.isArray(items) ? items : []
 
-  for (let index = 0; index < rows.length; index += 1) {
+  async function check(index) {
     const item = rows[index]
-    if (!item?.id) continue
+    if (!item?.id) return null
     // Confirmation permits an audited caution rule, not bypassing file-use checks.
     if (!['safe', 'caution'].includes(String(item.risk || '').toLowerCase())) {
-      allowedIds.push(item.id)
-      continue
+      return { id: item.id }
     }
     if (index >= maxItems) {
-      reviewIds.push(item.id)
-      reasons[item.id] = '超过本次语义检查上限，需要单独确认。'
-      continue
+      return { id: item.id, reason: '超过本次语义检查上限，需要单独确认。' }
     }
     if (item.itemKind !== 'file') {
-      reviewIds.push(item.id)
-      reasons[item.id] = '不是已核对的单个普通文件，需要单独确认。'
-      continue
+      return { id: item.id, reason: '不是已核对的单个普通文件，需要单独确认。' }
     }
     const reason = localReviewReason(item)
     if (reason) {
-      reviewIds.push(item.id)
-      reasons[item.id] = reason
-      continue
+      return { id: item.id, reason }
     }
     try {
       const stat = await lstat(item.path)
       if (!stat.isFile() || stat.isSymbolicLink()) {
-        reviewIds.push(item.id)
-        reasons[item.id] = '文件类型或路径状态发生变化，需要重新扫描。'
-        continue
+        return { id: item.id, reason: '文件类型或路径状态发生变化，需要重新扫描。' }
       }
     } catch {
-      reviewIds.push(item.id)
-      reasons[item.id] = '当前无法重新读取文件，需要重新扫描。'
-      continue
+      return { id: item.id, reason: '当前无法重新读取文件，需要重新扫描。' }
     }
-    allowedIds.push(item.id)
+    return { id: item.id }
+  }
+  for (let start = 0; start < rows.length; start += 8) {
+    const checked = await Promise.all(rows.slice(start, start + 8).map((_, offset) => check(start + offset)))
+    for (const result of checked) {
+      if (!result) continue
+      if (result.reason) { reviewIds.push(result.id); reasons[result.id] = result.reason }
+      else allowedIds.push(result.id)
+    }
   }
 
   return { allowedIds, reviewIds, reasons }

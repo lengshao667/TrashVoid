@@ -8,7 +8,7 @@ const { webUrl, createPageTrust, guardedIpc, secureWindow, lockGuiInstance, PROD
 test('Web links reject executable/local/custom schemes, credentials and control characters', () => {
   for (const value of ['file:///C:/Windows/System32/cmd.exe', 'javascript:alert(1)', 'data:text/html,hi', 'ms-settings:appsfeatures', 'https://name:pass@example.com', 'https://example.com\n']) assert.equal(webUrl(value), null)
   assert.equal(webUrl('https://example.com/help'), 'https://example.com/help')
-  assert.equal(webUrl('http://example.com/help'), 'http://example.com/help')
+  assert.equal(webUrl('http://example.com/help'), null, 'plain http is not allowed for outbound links')
 })
 
 test('Only the exact packaged page or configured loopback dev page is trusted', () => {

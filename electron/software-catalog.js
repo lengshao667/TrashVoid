@@ -506,17 +506,44 @@ function mergeSoftwareEntries(desktopSoftware, portableSoftware) {
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
 }
 
+// Several shortcuts can point at one measured folder (a launcher owns the games).
+// Charging that folder to each of them would count the same gigabytes twice.
+function attributeSharedSizes(software) {
+  const byPath = new Map()
+  for (const item of software) {
+    if (!item.sizePath || item.bytes == null || item.sizeScope === 'executable-only') continue
+    const key = normalizeTarget(item.sizePath)
+    if (!byPath.has(key)) byPath.set(key, [])
+    byPath.get(key).push(item)
+  }
+  for (const group of byPath.values()) {
+    if (group.length < 2) continue
+    group.sort((a, b) => (b.bytes || 0) - (a.bytes || 0))
+    group[0].sharedDirectory = true
+    group[0].sharedCount = group.length
+    for (const item of group.slice(1)) {
+      item.sharedBytes = item.bytes
+      item.bytes = null
+      item.sizeGb = null
+      item.sizeScope = 'shared-directory'
+      item.sharedWith = group[0].name
+    }
+  }
+  return software
+}
+
 async function listUserSoftware({ drive, measureDirectories = true } = {}) {
   const [shortcutSoftware, portableSoftware] = await Promise.all([
     buildShortcutSoftware(drive, measureDirectories), buildPortableSoftware(drive)
   ])
-  const software = mergeSoftwareEntries(shortcutSoftware, portableSoftware)
+  const software = attributeSharedSizes(mergeSoftwareEntries(shortcutSoftware, portableSoftware))
   if (!drive) return software
   const normalizedDrive = String(drive).slice(0, 2).toUpperCase()
   return software.filter((item) => String(item.executablePath || item.shortcutPath || '').slice(0, 2).toUpperCase() === normalizedDrive)
 }
 
 module.exports = {
+  attributeSharedSizes,
   listUserSoftware,
   isLikelySoftwareExecutableName,
   readWindowsSubsystem,

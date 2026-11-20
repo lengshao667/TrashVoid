@@ -120,6 +120,35 @@ test('Native scoped scan preserves identity and scope with the production metada
   finally { reader.close() }
 })
 
+test('Native scoped scan retains hardlink identity for capacity and duplicate detection', { skip: !require('./native-index-scan').supportedHost() }, async t => {
+  const f = await fixture(t), first = path.join(f.selected, 'original.tmp'), second = path.join(f.sub, 'linked.tmp')
+  await fs.writeFile(first, 'same data'); await fs.link(first, second)
+  const state = await buildScopedIndex(f.data, f.output, { scopes: [f.selected] })
+  assert.equal(state.linksDerived, true)
+  const reader = indexReader(f.output)
+  try {
+    assert.equal(reader.file(first).links, 2); assert.equal(reader.file(second).links, 2)
+    const measurement = reader.measure(f.selected)
+    assert.equal(measurement.bytes, 9); assert.equal(measurement.fileCount, 2)
+    const result = await require('./indexed-capacity').scanIndexedCapacity(reader, f.data, { storageProbe: probe })
+    assert.equal(result.files, 2); assert.equal(result.bytes, 9); assert.equal(result.duplicateLinks, 1)
+  } finally { reader.close() }
+})
+
+test('Mixed scopes retain an exact higher link count for a separately selected file', { skip: !require('./native-index-scan').supportedHost() }, async t => {
+  const f = await fixture(t), first = path.join(f.selected, 'original.tmp'), direct = path.join(f.data, 'selected-file.tmp'), outside = path.join(f.privateDir, 'outside.tmp')
+  await fs.writeFile(first, 'same data'); await fs.link(first, direct); await fs.link(first, outside)
+  const state = await buildScopedIndex(f.data, f.output, { scopes: [f.selected, direct] })
+  assert.equal(state.linksDerived, true)
+  const reader = indexReader(f.output)
+  try {
+    assert.equal(reader.file(first).links, 2)
+    assert.equal(reader.file(direct).links, 3)
+    const result = await require('./indexed-capacity').scanIndexedCapacity(reader, f.data, { storageProbe: probe })
+    assert.equal(result.files, 2); assert.equal(result.bytes, 9); assert.equal(result.duplicateLinks, 1)
+  } finally { reader.close() }
+})
+
 test('Excluded internal trees are never opened and direct internal scopes never create a candidate', async t => {
   const f = await fixture(t), internalFile = path.join(f.privateDir, 'never-read.tmp')
   await fs.writeFile(path.join(f.selected, 'visible.tmp'), 'selected')

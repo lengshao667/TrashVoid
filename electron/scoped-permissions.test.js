@@ -6,7 +6,7 @@ const path = require('node:path')
 const { createScopedRuntime } = require('./scoped-runtime')
 const { buildScopedIndex } = require('./scoped-index-scan')
 
-async function fixture(t, { internalExclusion = false, cleanupDirectory = false } = {}) {
+async function fixture(t, { internalExclusion = false, cleanupDirectory = false, wholeScope = false } = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-scoped-permission-'))
   const root = path.join(base, 'data'), denied = path.join(root, cleanupDirectory ? 'Temp' : 'denied'), other = path.join(root, 'other')
   await fs.mkdir(denied, { recursive: true }); await fs.mkdir(other)
@@ -15,6 +15,8 @@ async function fixture(t, { internalExclusion = false, cleanupDirectory = false 
   const internal = path.join(denied, 'reader-profiles')
   if (internalExclusion) { await fs.mkdir(internal); await fs.writeFile(path.join(internal, 'keep.tmp'), 'internal fixture') }
   const events = [], scans = [], service = createScopedRuntime({ directory: path.join(base, 'records'), readerProfileDirectory: internalExclusion ? internal : undefined, onProgress: value => events.push(value),
+    ...(wholeScope ? { changeJournalFactory: () => ({ query: async () => ({ id: '1', first: '0', next: '10' }),
+      read: async (_root, _point, _start, end) => ({ next: end, rows: [] }), resolve: async () => [], dispose() {} }) } : {}),
     scan: (container, filename, config) => {
       scans.push([...config.scopes])
       return buildScopedIndex(container, filename, { scopes: config.scopes, excludedRoots: config.excludedRoots, native: false, probe: async () => ({ allowed: true }),
@@ -25,9 +27,9 @@ async function fixture(t, { internalExclusion = false, cleanupDirectory = false 
     await service.dispose(); assert.equal(path.dirname(base), os.tmpdir()); assert.ok(path.basename(base).startsWith('tv-scoped-permission-'))
     await fs.rm(base, { recursive: true, force: true })
   })
-  const options = { label: 'scoped fixture', root, scopes: [denied] }
+  const options = { label: 'scoped fixture', root, scopes: [wholeScope ? root : denied] }
   const count = async () => service.read(root, reader => reader.page(root).total)
-  assert.equal(await service.run(options, count), 0)
+  assert.equal(await service.run(options, count), wholeScope ? 1 : 0)
   const progress = events.at(-1)
   const input = { recordId: progress.recordId, taskId: progress.taskId, generation: progress.generation }
   const plan = service.permissionPlan(input)
@@ -71,6 +73,17 @@ test('Permission repair is generation/scope bound and its data is consumed by th
   assert.equal(await f.service.run(f.options, f.count), 0)
   assert.equal(f.scans.length, 2, 'ordinary later scans are not converted into a general stale-result cache')
   assert.equal(await fs.readFile(f.outside, 'utf8'), 'not approved')
+})
+
+test('An elevated repair stays with its initiating feature when normal scope records are shared', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t, { wholeScope: true })
+  await f.service.retryPermissions(f.approve, f.read)
+  assert.equal(await f.service.run({ ...f.options, label: 'another feature' }, f.count), 1)
+  assert.equal(f.scans.length, 2)
+  assert.equal(await f.service.run(f.options, f.count), 2)
+  assert.equal(f.scans.length, 2)
+  assert.equal(await f.service.run({ ...f.options, label: 'another feature' }, f.count), 1)
+  assert.equal(f.scans.length, 3)
 })
 
 test('Daily cleanup analyzes repaired records while preserving recent files, configuration and user exclusions', async t => {
@@ -182,4 +195,12 @@ test('Changing the next requested scope cannot reuse permission results from a d
   await f.service.retryPermissions(f.approve, f.read)
   assert.equal(await f.service.run({ ...f.options, scopes: [f.other] }, f.count), 1)
   assert.equal(f.scans.length, 2); assert.deepEqual(f.scans.at(-1), [f.other])
+})
+
+test('Returning to the old scope after switching scope cannot consume an earlier authorization', async t => {
+  const f = await fixture(t)
+  await f.service.retryPermissions(f.approve, f.read)
+  assert.equal(await f.service.run({ ...f.options, scopes: [f.other] }, f.count), 1)
+  assert.equal(await f.service.run(f.options, f.count), 0)
+  assert.equal(f.scans.length, 3)
 })

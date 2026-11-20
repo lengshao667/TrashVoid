@@ -1,4 +1,6 @@
 const path = require('node:path')
+const fs = require('node:fs')
+const { createHash } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { storageContext } = require('./cloud-storage')
 
@@ -105,6 +107,19 @@ public static class TvStorageAttributeProbe {
 [TvStorageAttributeProbe]::Serve()
 `
 
+function compiledProbe() {
+  try {
+    const match = PROBE_SCRIPT.match(/Add-Type -ReferencedAssemblies [^\n]+ -TypeDefinition @'\n([\s\S]*?)\n'@/)
+    const record = JSON.parse(fs.readFileSync(path.join(__dirname, 'storage-probe-precompiled.json'), 'utf8'))
+    const hash = value => createHash('sha256').update(value).digest('hex')
+    if (!match || record.kind !== 'TV-storage-probe-assembly-v1' || record.sourceSha256 !== hash(match[1]) || typeof record.assembly !== 'string' || record.assembly.length > 1024 * 1024) return null
+    const bytes = Buffer.from(record.assembly, 'base64')
+    if (!bytes.length || bytes.toString('base64') !== record.assembly || hash(bytes) !== record.assemblySha256) return null
+    const script = PROBE_SCRIPT.replace(match[0], `try { [Reflection.Assembly]::Load([Convert]::FromBase64String([Console]::ReadLine())) | Out-Null } catch {\n${match[0]}\n}`)
+    return { script, assembly: record.assembly }
+  } catch { return null }
+}
+
 let helper, output = '', requestId = 0, idleTimer
 const requests = new Map()
 function referenceHelper(value) {
@@ -120,8 +135,9 @@ function stopHelper(error) {
 }
 function startHelper() {
   if (helper) return
+  const compiled = compiledProbe()
   const exe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(PROBE_SCRIPT, 'utf16le').toString('base64')],
+  const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(compiled?.script || PROBE_SCRIPT, 'utf16le').toString('base64')],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   helper = child
   child.stdout.setEncoding('utf8')
@@ -149,6 +165,7 @@ function startHelper() {
   })
   const failed = () => { if (helper === child) stopHelper(new Error('无法检查 Windows 文件属性。')) }
   child.on('error', failed); child.on('close', failed); child.stdin.on('error', failed)
+  if (compiled) child.stdin.write(compiled.assembly + '\n')
 }
 async function readWindowsPathStates(paths, { siblings = false } = {}) {
   if (process.platform !== 'win32') return paths.map(() => ({ state: 'local' }))
@@ -214,4 +231,5 @@ async function assertLocalStoragePath(target, options) {
 }
 
 const readWindowsSiblingStates = paths => readWindowsPathStates(paths, { siblings: true })
-module.exports = { inspectStoragePath, assertLocalStoragePath, storageFailure, readWindowsPathStates, readWindowsSiblingStates, stateDecision }
+module.exports = { inspectStoragePath, assertLocalStoragePath, storageFailure, readWindowsPathStates, readWindowsSiblingStates, stateDecision,
+  closeStorageProbe: () => stopHelper(new Error('文件属性检查已结束。')) }

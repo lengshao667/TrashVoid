@@ -34,8 +34,8 @@ async function run() {
   try {
     let page = await launch()
     const initial = await page.evaluate(() => window.trashVoidAPI.diskMonitorReport({ drive: 'C:' }))
-    assert.equal(initial.enabled, false); assert.equal(initial.recorded, false)
-    await page.evaluate(() => window.trashVoidAPI.diskMonitorConfigure({ drive: 'C:', enabled: false, minimumMb: 1 }))
+    assert.equal(initial.recorded, false)
+    await page.evaluate(() => window.trashVoidAPI.diskMonitorConfigure({ drive: 'C:', minimumMb: 1 }))
     await electron.evaluate(() => global.monitorFixture.beginBusy())
     const busy = await page.evaluate(root => window.trashVoidAPI.diskMonitorCheck('C:', { root }), c)
     assert.equal(busy.phase, 'waiting')
@@ -72,7 +72,7 @@ async function run() {
     await electron.close(); electron = null
     page = await launch()
     const restored = await page.evaluate(scopeRoot => window.trashVoidAPI.diskMonitorReport({ drive: 'C:', scopeRoot }), c)
-    assert.equal(restored.minimumMb, 1); assert.equal(restored.enabled, false)
+    assert.equal(restored.minimumMb, 1)
     assert.equal(restored.added, report.added); assert.equal(restored.groups.length, 2)
     assert.equal((await fs.stat(sample)).size, 4 * MB)
     assert.equal(await fs.readFile(sentinel, 'utf8'), 'untouched synthetic fixture')

@@ -6,7 +6,6 @@ const os = require('node:os')
 const { createHash } = require('node:crypto')
 const { trashDuplicateGroup } = require('./duplicate-cleaner')
 const { fileIdentity, validateFileSnapshot } = require('./file-operation-guard')
-const { validateAdviceDeletion } = require('./space-advisor')
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-duplicate-guard-'))
@@ -22,10 +21,25 @@ async function fixture(t) {
 }
 test('Duplicate deletion verifies all contents and preserves the selected copy', async t => {
   const group = await fixture(t), moved = []
-  const result = await trashDuplicateGroup(group, group.files[0], async target => moved.push(target))
+  const result = await trashDuplicateGroup(group, group.files[0], async (target, identity) => {
+    assert.deepEqual(identity, fileIdentity(await fs.lstat(target, { bigint: true })))
+    moved.push(target)
+  })
   assert.deepEqual(moved, group.files.slice(1))
   assert.equal(result.count, 2)
   assert.deepEqual(result.remainingFiles, [group.files[0]])
+})
+
+test('A replaced duplicate is stopped at the recycle boundary', async t => {
+  const group = await fixture(t), target = group.files[1], original = target + '.original'
+  let primaryCalls = 0
+  const result = await trashDuplicateGroup(group, group.files[0], async (actual, expectedIdentity) => {
+    await fs.rename(actual, original); await fs.writeFile(actual, 'replacement')
+    await require('./safe-recycle').recycleWithCheckedFallback(actual, async () => { primaryCalls++ }, async () => assert.fail('fallback'), { expectedIdentity })
+  })
+  assert.equal(result.count, 0); assert.equal(result.failed, 2); assert.equal(primaryCalls, 0)
+  assert.equal(await fs.readFile(target, 'utf8'), 'replacement')
+  assert.equal(await fs.readFile(original, 'utf8'), 'identical content')
 })
 
 test('Selecting a non-first protected keeper deletes every other copy, not the clicked row', async t => {
@@ -63,16 +77,6 @@ test('Keeper disappearing mid-batch stops the next move and reports actual progr
   assert.equal(result.failed, 1)
   assert.equal(result.status, 'partial')
 })
-test('Identity and exclusion checks apply to advice as well as explicit file deletion', async t => {
-  const group = await fixture(t), item = { ...group.copies[1], canTrash: true, itemType: 'file' }
-  await assert.rejects(validateAdviceDeletion(item, [{ path: group.root }]), /忽略/)
-  await fs.rename(item.path, item.path + '.original')
-  await fs.writeFile(item.path, 'identical content')
-  const stat = await fs.stat(item.path)
-  item.mtimeMs = stat.mtimeMs
-  await assert.rejects(validateFileSnapshot(item), /已经变化/)
-  await assert.rejects(validateAdviceDeletion(item), /已经变化/)
-})
 test('A substituted parent junction is rejected in every shared deletion check', async t => {
   const group = await fixture(t)
   const child = path.join(group.root, 'child'), moved = path.join(group.root, 'original')
@@ -84,7 +88,6 @@ test('A substituted parent junction is rejected in every shared deletion check',
   await fs.rename(child, moved)
   await fs.symlink(moved, child, process.platform === 'win32' ? 'junction' : 'dir')
   await assert.rejects(validateFileSnapshot(item), /目录链接/)
-  await assert.rejects(validateAdviceDeletion(item), /目录链接/)
 })
 test('Aborted duplicate verification cannot move any files', async t => {
   const group = await fixture(t), controller = new AbortController()

@@ -142,4 +142,40 @@ async function retireArtifacts(root, { assertHeld, recycle = recycleArtifact } =
   }
   return results
 }
-module.exports = { createArtifact, planRetirement, retireArtifacts, retainReport, manifest }
+async function directoryBytes(directory) {
+  let total = 0
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue
+    const filename = path.join(directory, entry.name), stat = await fs.lstat(filename, { bigint: true })
+    if (stat.isDirectory()) total += await directoryBytes(filename)
+    else if (stat.isFile()) total += Number(stat.size)
+  }
+  return total
+}
+
+// A verification copy is 600-800 MB and worthless once the run that made it is gone. Registered
+// artifacts are retired through planRetirement; this sweeps only directories the registry never
+// learned about, and never touches one that is still fresh.
+async function sweepStaleWorkspaces(root, { maxAgeHours = Number(process.env.TV_TEMP_KEEP_HOURS || 12) } = {}) {
+  const parent = path.resolve(os.tmpdir())
+  let names
+  try { names = await fs.readdir(parent) } catch { return { removed: [], bytes: 0 } }
+  const registered = new Set((await readRecords(root)).map(record => record.output))
+  const cutoff = Date.now() - maxAgeHours * 60 * 60 * 1000, removed = []
+  let bytes = 0
+  for (const name of names) {
+    if (!/^trashvoid-release-check-[0-9a-f-]{36}$/.test(name)) continue
+    const output = path.join(parent, name)
+    if (registered.has(output)) continue
+    let before
+    try { before = await fs.lstat(output, { bigint: true }) } catch { continue }
+    if (!before.isDirectory() || before.isSymbolicLink() || Number(before.mtimeMs) > cutoff) continue
+    let size = 0
+    try { size = await directoryBytes(output) } catch { size = 0 }
+    try { await fs.rm(output, { recursive: true, force: true }) } catch { continue }
+    removed.push(name); bytes += size
+  }
+  return { removed, bytes }
+}
+
+module.exports = { createArtifact, planRetirement, retireArtifacts, retainReport, manifest, sweepStaleWorkspaces }

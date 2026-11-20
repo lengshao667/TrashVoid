@@ -20,7 +20,8 @@
     "build:icon": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/generate-icon.ps1",
     "dist": "node scripts/deliver.cjs",
     "dist:signed": "pnpm build:icon && electron-builder --config.win.signAndEditExecutable=true --config.win.signExecutable=true --config.forceCodeSigning=true",
-    "verify:signature": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-windows-signature.ps1"
+    "verify:signature": "powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/verify-windows-signature.ps1",
+    "clean:temp": "node scripts/manage-temp-artifacts.cjs --sweep"
   },
   "dependencies": {
     "@element-plus/icons-vue": "2.3.2",
@@ -29,14 +30,15 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "5.2.4",
-    "electron": "44.7.0",
+    "electron": "44.9.1",
     "electron-builder": "26.15.0",
-    "vite": "6.4.3"
+    "vite": "6.4.4"
   },
   "build": {
     "appId": "com.trashvoid.app",
     "productName": "TrashVoid",
     "asar": true,
+    "afterPack": "./scripts/after-pack-fuses.cjs",
     "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "release"

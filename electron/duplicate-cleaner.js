@@ -1,4 +1,4 @@
-const { hashFileSnapshot, validateFileSnapshot } = require('./file-operation-guard')
+const { hashFileSnapshot, validateFileSnapshot, prepareIgnoredExclusions } = require('./file-operation-guard')
 const path = require('node:path')
 const { fileActionPolicy } = require('./file-action-policy')
 
@@ -12,6 +12,7 @@ async function trashDuplicateGroup(group, keepPath, trashItem, { exclusions = []
   // Finish every hash comparison before the first move, including the retained copy.
   const snapshots = new Map()
   const context = await require('./file-action-context').canonicalActionContext({ apps, exclusions }), entries = new Set(), identities = new Set()
+  if (Array.isArray(context.exclusions)) context.exclusions = prepareIgnoredExclusions(context.exclusions)
   for (const copy of [keeper, ...others]) {
     const fresh = await validateFileSnapshot(copy, context.exclusions)
     if (fresh.links > 1) throw new Error('这些文件共享同一份数据，不能按独立副本清理。请重新扫描。')
@@ -32,10 +33,10 @@ async function trashDuplicateGroup(group, keepPath, trashItem, { exclusions = []
     try {
       if (signal?.aborted) throw new Error('已停止副本处理。')
       const keeperState = await validateFileSnapshot(snapshots.get(keepPath), context.exclusions)
-      const { target, links } = await validateFileSnapshot(snapshots.get(copy.path), context.exclusions)
+      const { target, links, fileIdentity } = await validateFileSnapshot(snapshots.get(copy.path), context.exclusions)
       if (keeperState.links > 1 || links > 1) throw new Error('这些文件共享同一份数据，请重新扫描。')
       if (apps !== undefined && !fileActionPolicy({ ...copy, path: target }, context).canDelete) throw new Error('副本位置仍被应用使用，请重新检查。')
-      await trashItem(target)
+      await trashItem(target, fileIdentity)
       results.push({ path: copy.path, status: 'trashed', bytes: copy.bytes })
     } catch (error) {
       results.push({ path: copy.path, status: 'failed', bytes: 0, message: error.message })

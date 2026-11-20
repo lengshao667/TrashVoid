@@ -1,6 +1,6 @@
 const https = require('node:https')
 
-const SEARCH_PROVIDERS = new Set(['deepseek', 'tavily', 'brave', 'none'])
+const SEARCH_PROVIDERS = new Set(['deepseek', 'tavily', 'bocha', 'none'])
 const MAX_QUERY = 320
 const MAX_RESULTS = 5
 const FORMAT_SEARCH_HINTS = new Map([
@@ -109,7 +109,7 @@ function rankSearchResults(rows = [], features = {}, searchTerm = '') {
     .map(({ sourceOrder, ...row }) => row)
 }
 function normalizeResults(provider, data) {
-  const rows = provider === 'tavily' ? data?.results : data?.web?.results
+  const rows = provider === 'tavily' ? data?.results : provider === 'bocha' ? data?.data?.webPages?.value : data?.web?.results
   if (!Array.isArray(rows)) return []
   const results = rows.filter(row => row && typeof row === 'object').map(row => {
     let url = ''
@@ -119,7 +119,7 @@ function normalizeResults(provider, data) {
     } catch {}
     let domain = ''
     try { domain = new URL(url).hostname.toLowerCase() } catch {}
-    return { title: cleanText(row.title || '搜索结果', 180), url, domain, snippet: cleanText(row.content || row.description || row.snippet, 1000) }
+    return { title: cleanText(row.title || row.name || '搜索结果', 180), url, domain, snippet: cleanText(row.content || row.description || row.snippet || row.summary, 1000) }
   }).filter(row => row.url && row.snippet)
   return [...new Map(results.map(row => [row.url, row])).values()].slice(0, MAX_RESULTS)
 }
@@ -157,8 +157,8 @@ function requestJson(url, { method = 'GET', headers = {}, body, signal } = {}) {
 async function searchWeb(provider, key, query, transportOrSignal = requestJson, signal) {
   const transport = typeof transportOrSignal === 'function' ? transportOrSignal : requestJson
   const requestSignal = typeof transportOrSignal === 'function' ? signal : transportOrSignal
-  if (!['tavily', 'brave'].includes(provider)) throw new Error('未选择外部搜索服务')
-  if (!key) throw new Error(`请填写 ${provider === 'tavily' ? 'Tavily' : 'Brave Search'} 搜索 API Key`)
+  if (!['tavily', 'bocha'].includes(provider)) throw new Error('未选择外部搜索服务')
+  if (!key) throw new Error(`请填写 ${provider === 'tavily' ? 'Tavily' : '博查'} 搜索 API Key`)
   if (typeof query !== 'string' || !query.trim() || query.length > MAX_QUERY) throw new Error('没有可用于联网查找的关键词')
   if (provider === 'tavily') {
     const data = await transport(new URL('https://api.tavily.com/search'), {
@@ -168,9 +168,12 @@ async function searchWeb(provider, key, query, transportOrSignal = requestJson, 
     })
     return normalizeResults(provider, data)
   }
-  const url = new URL('https://api.search.brave.com/res/v1/web/search')
-  url.searchParams.set('q', query); url.searchParams.set('count', String(MAX_RESULTS)); url.searchParams.set('safesearch', 'moderate')
-  const data = await transport(url, { headers: { 'X-Subscription-Token': key }, signal: requestSignal })
+  // 博查（国内可直连），与 Tavily 一样是 JSON POST，返回 webPages.value。
+  const data = await transport(new URL('https://api.bochaai.com/v1/web-search'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: { query, count: MAX_RESULTS, summary: true, freshness: 'noLimit' },
+    signal: requestSignal
+  })
   return normalizeResults(provider, data)
 }
 

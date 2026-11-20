@@ -8,7 +8,7 @@ const resolve = name => require(require.resolve(name, { paths: [builder] }))
 test('Resolved dependency graph contains the selected security fixes rather than vulnerable reused packages', async () => {
   const yaml = resolve('js-yaml'), semver = resolve('semver')
   const lock = yaml.load(await fs.readFile(path.join(__dirname, '../pnpm-lock.yaml'), 'utf8'))
-  const thresholds = { ejs: '3.1.10', 'js-yaml': '4.3.2', 'source-map-js': '1.2.2', tar: '7.5.21', 'builder-util-runtime': '9.7.0' }
+  const thresholds = { ejs: '3.1.10', 'js-yaml': '4.3.2', 'source-map-js': '1.2.2', tar: '7.5.21', 'builder-util-runtime': '9.7.0', undici: '7.30.1', 'fast-uri': '3.1.9' }
   for (const key of Object.keys(lock.packages)) {
     const at = key.lastIndexOf('@'), name = key.slice(0, at), version = key.slice(at + 1)
     assert.notEqual(name, 'sprintf-js', 'The unpatched formatting dependency must not return')
@@ -22,8 +22,9 @@ test('Resolved dependency graph contains the selected security fixes rather than
   const metadata = JSON.parse(await fs.readFile(path.join(__dirname, '../package.json'), 'utf8'))
   assert.equal(metadata.dependencies['element-plus'], '2.14.4')
   assert.equal(metadata.dependencies['@element-plus/icons-vue'], '2.3.2')
-  assert.equal(metadata.devDependencies.electron, '44.7.0')
-  assert.equal((await fs.readFile(path.join(__dirname, '../node_modules/electron/dist/version'), 'utf8')).trim(), '44.7.0')
+  assert.equal(metadata.devDependencies.electron, '44.9.1')
+  assert.equal(metadata.devDependencies.vite, '6.4.4')
+  assert.equal((await fs.readFile(path.join(__dirname, '../node_modules/electron/dist/version'), 'utf8')).trim(), '44.9.1')
 })
 
 test('Patched Vue rejects CR attribute names and the actual builder template/metadata parsers remain compatible', async () => {

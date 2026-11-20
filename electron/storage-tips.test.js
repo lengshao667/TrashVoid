@@ -23,7 +23,7 @@ test('Storage tips explain terms, keep safety limits and preserve existing topic
   assert.match(wechat.steps[0],/备份.*存储位置.*文件管理.*实际界面/)
   assert.match(wechat.steps[1],/D\/E 盘.*微信提示.*不要强行关闭/)
   assert.match(wechat.steps[2],/检查旧消息.*确认.*没确认前不要删/)
-  assert.match(wechat.note,/暂未找到.*腾讯官方教程.*不是移盘教程.*没有搬移旧文件.*不要直接剪切或覆盖.*保留原文件/)
+  assert.match(wechat.note,/腾讯官方.*没有.*移盘教程.*没有搬移旧文件.*不要直接剪切或覆盖.*保留原文件/)
   assert.equal(wechat.tutorials[0].url,'https://kf.qq.com/product/weixin.html')
   assert.equal(wechat.tutorials[0].kind,'help')
   assert.match(wechat.tutorials[0].label,/腾讯.*非移盘教程/)
@@ -34,7 +34,7 @@ test('Storage tips explain terms, keep safety limits and preserve existing topic
 test('Windows old update cleanup stays separate from deleting the previous OS and uses only system tools',async()=>{
   const {storageTipGroups}=await import('../src/data/storage-tips.mjs')
   const tip=storageTipGroups.flatMap(group=>group.items).find(item=>item.id==='windows-update-cleanup')
-  assert.match(tip.explanation,/被新更新替换.*不是卸载当前更新.*以前的 Windows 安装.*升级前的旧系统.*不是一回事/)
+  assert.match(tip.explanation,/被新更新替换.*不是卸载已经装好的更新.*以前的 Windows 安装.*升级前的整个旧系统.*不是一回事/)
   assert.match(tip.steps[0],/更新已完成.*运行正常.*设置 → 系统 → 存储 → 临时文件/)
   assert.match(tip.steps[1],/取消其他选项.*只勾选.*删除文件.*磁盘清理.*清理系统文件/)
   assert.match(tip.steps[2],/先检查 Windows.old.*要保留的文件.*确认不需要回到旧系统.*再考虑/)

@@ -15,7 +15,7 @@ const inspectedJobId = ref('')
 const stoppingPreparation = ref(false)
 let timer, request = 0
 const busy = computed(() => residueBusy.value || ['preparing', 'starting', 'running'].includes(state.value))
-const title = computed(() => `卸载${preview.value?.name || selection.value?.name ? ' · ' + (preview.value?.name || selection.value.name) : '应用'}`)
+const title = computed(() => { const name = preview.value?.name || selection.value?.name; const base = name ? ' · ' + name : ' 应用'; return job.value?.state === 'removed' ? `卸载完成${base}` : `卸载${base}` })
 function clearTimer() { clearTimeout(timer); timer = null }
 function errorText(error, fallback) { return String(error?.message || fallback).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }
 async function begin(event) {
@@ -128,7 +128,7 @@ onBeforeUnmount(() => { stopRemainder(); request++; clearTimer(); window.removeE
       <el-button v-if="!busy" @click="close">{{ state === 'ready' ? '取消' : '关闭' }}</el-button>
       <el-button v-if="state === 'ready'" type="danger" @click="execute">开始卸载</el-button>
       <el-button v-if="job && !busy && state !== 'removed'" :disabled="state === 'starting'" @click="poll(true)">重新检查</el-button>
-      <el-button v-if="job?.canInspectRemainder" :disabled="residueBusy" :loading="checkingRemainder" @click="inspectRemainder">扫描卸载残留</el-button>
+      <el-button v-if="job?.canInspectRemainder && !remainder?.items?.length" :disabled="residueBusy" :loading="checkingRemainder" @click="inspectRemainder">扫描卸载残留</el-button>
       <el-button v-if="job?.historyId" type="primary" :disabled="residueBusy || checkingRemainder" @click="openResiduePage">在卸载残留页查看</el-button>
       <el-button v-if="state === 'unavailable'" @click="retryPreparation">重新检查入口</el-button>
     </template>

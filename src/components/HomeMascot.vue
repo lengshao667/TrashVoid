@@ -5,6 +5,7 @@ import frogImage from '../assets/trashvoid-mascot-frog.png'
 import frogClosedImage from '../assets/trashvoid-mascot-frog-closed.png'
 import bagImage from '../assets/trashvoid-bag-state.jpg'
 import MascotDebrisIcon from './MascotDebrisIcon.vue'
+import { maskBagImage } from '../utils/bag-mask.mjs'
 
 const props = defineProps({ size: { type: Number, default: 220 }, state: { type: String, default: 'idle' }, swallowCount: { type: Number, default: 0 }, variant: { type: String, default: 'pearl' } })
 const labels = { idle: '等待开始', scanning: '正在扫描文件', ready: '扫描完成，等待清理', cleaning: '正在清理垃圾', success: '清理完成', protected: '文件已保留' }
@@ -17,7 +18,7 @@ const bagSrc = ref(bagImage)
 const meal = ref(null)
 const pending = ref(0)
 const reduced = ref(false)
-let timer, blinkTimer, blinkOpenTimer, media, batchId = 0, mounted = false
+let timer, blinkTimer, blinkOpenTimer, media, bagWorker, batchId = 0, mounted = false
 const MEAL_MS = 1250
 // A fixed CSS-only pool, independent of file counts and the actual cleanup queue.
 const scanDebris = [
@@ -94,26 +95,31 @@ async function loadBag() {
   // opaque white body. This is the same edge mask used by the existing mascot.
   const image = new Image()
   await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = bagImage })
+  if (!mounted) return
+  if (typeof Worker !== 'undefined' && typeof createImageBitmap === 'function' && typeof OffscreenCanvas !== 'undefined') {
+    let bitmap
+    try {
+      bitmap = await createImageBitmap(image)
+      if (!mounted) { bitmap.close(); return }
+      const src = await new Promise((resolve, reject) => {
+        bagWorker = new Worker(new URL('../workers/bag-mask.js', import.meta.url), { type: 'module' })
+        bagWorker.onmessage = ({ data }) => data.error ? reject(Error('Image processing failed')) : resolve(data.src)
+        bagWorker.onerror = reject
+        bagWorker.postMessage(bitmap, [bitmap])
+        bitmap = null
+      })
+      if (mounted) bagSrc.value = src
+      return
+    } catch {} finally { bitmap?.close(); bagWorker?.terminate(); bagWorker = null }
+  }
+  if (!mounted) return
   const canvas = document.createElement('canvas')
   canvas.width = image.naturalWidth; canvas.height = image.naturalHeight
   const context = canvas.getContext('2d', { willReadFrequently: true })
   if (!context) return
   context.drawImage(image, 0, 0)
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height)
-  const { data, width, height } = pixels, seen = new Uint8Array(width * height), queue = []
-  const add = (x, y) => {
-    const p = y * width + x, i = p * 4
-    if (seen[p] || Math.min(data[i], data[i + 1], data[i + 2]) < 245 || Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) > 12) return
-    seen[p] = 1; queue.push(p)
-  }
-  for (let x = 0; x < width; x++) { add(x, 0); add(x, height - 1) }
-  for (let y = 1; y < height - 1; y++) { add(0, y); add(width - 1, y) }
-  for (let i = 0; i < queue.length; i++) {
-    const p = queue[i], x = p % width, y = Math.floor(p / width)
-    data[p * 4 + 3] = 0
-    if (x > 0) add(x - 1, y); if (x < width - 1) add(x + 1, y)
-    if (y > 0) add(x, y - 1); if (y < height - 1) add(x, y + 1)
-  }
+  maskBagImage(pixels)
   context.putImageData(pixels, 0, 0)
   if (mounted) bagSrc.value = canvas.toDataURL('image/png')
 }
@@ -123,7 +129,7 @@ onMounted(() => {
   motionPreference(media); media.addEventListener('change', motionPreference)
   loadBag().catch(() => {})
 })
-onBeforeUnmount(() => { mounted = false; clearMeals(); clearBlink(); media?.removeEventListener('change', motionPreference) })
+onBeforeUnmount(() => { mounted = false; bagWorker?.terminate(); bagWorker = null; clearMeals(); clearBlink(); media?.removeEventListener('change', motionPreference) })
 </script>
 
 <template>

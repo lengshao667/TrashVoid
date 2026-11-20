@@ -139,6 +139,24 @@ test('The Windows probe is read-only, accepts Unicode literal paths and does not
   assert.deepEqual([after.size, after.mtimeMs, after.ctimeMs], [before.size, before.mtimeMs, before.ctimeMs])
 })
 
+test('Compiled storage probe falls back safely and preserves link and missing-path results', { skip: !windows }, async t => {
+  const root = await fixture(t), data = path.join(root, 'data'), link = path.join(root, 'link')
+  await fs.mkdir(data); await fs.writeFile(path.join(data, 'file.txt'), 'fixture'); await fs.symlink(data, link, 'junction')
+  const modulePath = path.join(__dirname, 'file-storage-state.js')
+  const code = String.raw`
+const fs=require('node:fs'),cp=require('node:child_process'),crypto=require('node:crypto'),path=require('node:path');
+const mode=process.argv[1],root=process.argv[2],modulePath=process.argv[3],read=fs.readFileSync,spawn=cp.spawn;let compiled=false;
+fs.readFileSync=(target,...args)=>{if(typeof target==='string'&&target.endsWith('storage-probe-precompiled.json')){if(mode==='missing')throw Object.assign(Error('missing'),{code:'ENOENT'});let value=JSON.parse(read(target,...args));if(mode==='stale')value.sourceSha256='0'.repeat(64);if(mode==='invalid'){value.assembly=Buffer.from('invalid').toString('base64');value.assemblySha256=crypto.createHash('sha256').update('invalid').digest('hex')}return JSON.stringify(value)}return read(target,...args)};
+cp.spawn=(exe,args,options)=>{compiled=Buffer.from(args[args.indexOf('-EncodedCommand')+1],'base64').toString('utf16le').includes('[Reflection.Assembly]::Load');return spawn(exe,args,options)};
+const {readWindowsPathStates}=require(modulePath);readWindowsPathStates([path.join(root,'data','file.txt'),path.join(root,'data','missing'),path.join(root,'link','file.txt')]).then(rows=>console.log(JSON.stringify({compiled,states:rows.map(x=>x.state)}))).catch(e=>{console.error(e);process.exitCode=1})`
+  for (const mode of ['valid', 'missing', 'stale', 'invalid']) {
+    const { stdout } = await execFileAsync(process.execPath, ['-e', code, mode, root, modulePath], { windowsHide: true, timeout: 15000 })
+    const result = JSON.parse(stdout.trim())
+    assert.deepEqual(result.states, ['local', 'unreadable', 'reparse'])
+    assert.equal(result.compiled, mode === 'valid' || mode === 'invalid')
+  }
+})
+
 test('Scan-only sibling batches recheck parent storage flags and reject mixed parents', { skip: !windows }, async t => {
   const root = await fixture(t), directory = path.join(root, 'siblings')
   await fs.mkdir(directory)
@@ -259,8 +277,10 @@ test('Permissions and missing files never count as cleanup successes or freed sp
   await fs.writeFile(target, 'payload')
   const item = { ...(await snapshot(target)), id: 'fixture', type: 'cache', risk: 'safe', itemKind: 'file' }
   const denied = await trashSafeItems([item], () => { throw Object.assign(Error('denied'), { code: 'EACCES' }) })
-  assert.equal(denied.count, 0); assert.equal(denied.bytes, 0); assert.equal(denied.failed, 1)
-  assert.match(denied.results[0].reason, /没有权限/)
+  assert.equal(denied.count, 0); assert.equal(denied.bytes, 0); assert.equal(denied.failed, 0)
+  assert.equal(denied.skipped.length, 1); assert.equal(denied.results[0].status, 'skipped')
+  assert.match(denied.skipped[0].reason, /当前账户没有足够的权限/)
+  assert.equal(await fs.readFile(target, 'utf8'), 'payload')
   await fs.unlink(target)
   const missing = await trashSafeItems([item], () => { throw Error('Must not delete') })
   assert.equal(missing.count, 0); assert.equal(missing.bytes, 0)
@@ -375,3 +395,4 @@ test('A native helper startup failure rejects all probes instead of granting acc
   const results = JSON.parse(stdout)
   assert.equal(results.length, 2); assert.ok(results.every(row => row.allowed === false && row.code === 'ESTORAGE'))
 })
+

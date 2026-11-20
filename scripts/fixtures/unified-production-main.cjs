@@ -5,6 +5,15 @@ if (!path.isAbsolute(root || '') || !path.basename(root).startsWith('tv-unified-
 app.setPath('userData', path.join(root, 'user-data')); app.disableHardwareAcceleration()
 Object.defineProperty(app, 'isPackaged', { get: () => true })
 global.fixturePauseAfterRead = false
+const scopedScan = require(path.join(source, 'electron/scoped-index-scan.js')), selectScope = scopedScan.selectedScanRoot
+scopedScan.selectedScanRoot = async (...args) => {
+  if (global.fixturePauseScope) {
+    global.fixturePauseScope = false; global.fixtureScopePaused = true
+    await new Promise(resolve => { global.fixtureReleaseScope = resolve })
+    global.fixtureScopePaused = false
+  }
+  return selectScope(...args)
+}
 global.unifiedTrace = require('./unified-index-isolation.cjs').isolateUnifiedIndex(source, [path.join(root, 'data')], [], async config => {
   if (!global.fixturePauseAfterRead) return
   global.fixturePauseAfterRead = false; global.fixtureReadPaused = true
@@ -18,6 +27,14 @@ global.unifiedTrace = require('./unified-index-isolation.cjs').isolateUnifiedInd
     }, 10)
   })
 })
+// Cancellation scenarios need an active reader. Normal requests still exercise persisted reuse.
+const indexModule = require(path.join(source, 'electron/unified-index.js'))
+const createIndex = indexModule.createUnifiedIndex
+indexModule.createUnifiedIndex = options => {
+  const index = createIndex(options)
+  const ready = index.ready
+  return { ...index, ready: (...args) => global.fixturePauseAfterRead ? Promise.resolve(null) : ready(...args) }
+}
 app.on('will-quit', () => {
   if (global.fixtureQuitAudit) require('node:fs').writeFileSync(path.join(root, 'quit-audit.json'), JSON.stringify({
     readerStillRunning: global.fixtureReadPaused, tasks: global.unifiedTrace.requests.length, violations: global.unifiedTrace.scopeViolations
@@ -40,12 +57,34 @@ process.env.WINDIR = path.join(root, 'data', 'Windows')
 process.env.PROGRAMDATA = path.join(root, 'data', 'ProgramData')
 const advanced = require(path.join(source, 'electron/advanced-tools.js'))
 advanced.listRegisteredApps = async () => []; advanced.listWindowsAppxApps = async () => []; advanced.listInstalledApps = async () => []
+const findDuplicates = advanced.findDuplicates
+advanced.findDuplicates = async (...args) => {
+  if (!global.fixtureDuplicateRecordFailure) return findDuplicates(...args)
+  const copy = { id: 'fixture-copy', path: path.join(root, 'data', 'Temp', 'fixture-0.tmp'), bytes: 26 }
+  return { groups: [{ id: 'fixture-group', name: 'fixture', count: 2, copies: [copy], files: [copy.path] }], total: 1,
+    loadPage: async () => ({ groups: [], total: 0 }),
+    execute: async (_id, _keep, _trash, options) => {
+      if (options?.retireAfterSuccess !== true) throw Error('Retired result handling was not enabled')
+      if (global.fixtureDuplicateRecordFailure === 'moved') return { count: 1, failed: 0, results: [{ status: 'trashed' }] }
+      return { count: 0, failed: 1, needsRescan: true, warning: 'fixture record failure', results: [] }
+    },
+    dispose: async () => { global.fixtureDuplicateDisposals = (global.fixtureDuplicateDisposals || 0) + 1 } }
+}
 require(path.join(source, 'electron/software-catalog.js')).listUserSoftware = async () => []
 require(path.join(source, 'electron/windows-residue.js')).createWindowsResidueAdapter = () => ({ registeredApps: async () => [],
   capture: async () => [], references: async () => ({ complete: true, items: [] }), read: async () => null,
   remove: async () => { throw Error('Real registry mutations forbidden in isolated IPC fixture') } })
 const residue = require(path.join(source, 'electron/uninstall-residue-manager.js')), createResidue = residue.createUninstallResidueManager
 residue.createUninstallResidueManager = options => { const manager = createResidue(options); global.fixtureResidueManager = manager; return manager }
+const inspector = require(path.join(source, 'electron/file-inspector.js')), createInspector = inspector.createFileInspector
+inspector.createFileInspector = options => {
+  const instance = createInspector(options), trash = instance.trash
+  instance.trash = (id, ownerId) => {
+    if (global.fixtureAllowInvalidation && id === 'fixture-invalidate') { global.fixtureInvalidations = (global.fixtureInvalidations || 0) + 1; return { success: true } }
+    return trash(id, ownerId)
+  }
+  return instance
+}
 const history = require(path.join(source, 'electron/uninstall-history.js')), createHistory = history.createUninstallHistoryStore
 history.createUninstallHistoryStore = options => { const store = createHistory(options); global.fixtureHistoryStore = store; return store }
 require(path.join(source, 'electron/cloud-storage.js')).refreshStorageRoots = async () => []

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { inside, openMonitorDatabase, beginSnapshot, finishSnapshot, stateOf, monitorReport } = require('./disk-monitor-store')
+const { inside, insideMatcher, openMonitorDatabase, beginSnapshot, finishSnapshot, stateOf, monitorReport } = require('./disk-monitor-store')
 
 async function database(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-monitor-root-'))
@@ -22,6 +22,20 @@ test('Volume roots include their descendants while sibling folders and other vol
     assert.equal(inside('D:\\Data', 'C:\\'), false)
     assert.equal(inside('\\\\server\\share\\nested', '\\\\server\\share\\'), true)
     assert.equal(inside('\\\\server\\share-other\\nested', '\\\\server\\share\\'), false)
+  }
+})
+
+test('Precomputed exclusion matching agrees for roots, siblings, Unicode and Windows aliases', () => {
+  const volume = path.parse(os.tmpdir()).root, root = path.join(volume, 'monitor-scope'), folder = path.join(root, '资料')
+  const roots = [root, folder + path.sep, path.join(volume, 'records')]
+  const targets = [volume, root, folder, path.join(folder, '文件.tmp'), folder + '-sibling', path.join(volume, 'records', 'index.sqlite'), path.join(volume, 'records-other', 'index.sqlite')]
+  if (process.platform === 'win32') {
+    roots.push('C:\\', '\\\\server\\share\\')
+    targets.push('c:\\Windows\\protected', 'D:\\Data', '\\\\server\\share\\nested', '\\\\server\\share-other\\nested')
+  }
+  for (const group of [[], roots.slice(0, 1), roots.slice(1), roots]) {
+    const matches = insideMatcher(group)
+    for (const target of targets) assert.equal(matches(target), group.some(prefix => inside(target, prefix)), `${target} :: ${group}`)
   }
 })
 

@@ -5,10 +5,9 @@ const path = require('node:path')
 const { createHash } = require('node:crypto')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
-const { inspectPlainPath } = require('./file-operation-guard')
+const { inspectPlainPath, prepareIgnoredExclusions } = require('./file-operation-guard')
 const { fileActionPolicy } = require('./file-action-policy')
 const { validateSearchDeletion } = require('./local-search')
-const { validateAdviceDeletion } = require('./space-advisor')
 const { createFileInspector } = require('./file-inspector')
 const { createAiService } = require('./ai-explainer')
 const { createLargeFileManager } = require('./large-file-manager')
@@ -44,8 +43,8 @@ test('A real Windows short file path resolves to the same safe canonical file an
   const stat = await fs.stat(alias); assert.equal(stat.ino, f.stat.ino)
   assert.equal((await inspectPlainPath(alias)).target.toLowerCase(), f.target.toLowerCase())
   await assert.rejects(inspectPlainPath(alias, [{ path: f.directory }]), /忽略清单/)
+  await assert.rejects(inspectPlainPath(alias, prepareIgnoredExclusions([{ path: f.directory }])), /忽略清单/)
   await assert.rejects(validateSearchDeletion({ ...f.item, path: alias }, [{ path: f.directory }], []), /忽略清单/)
-  await assert.rejects(validateAdviceDeletion({ ...f.item, path: alias }, [{ path: f.directory }], []), /忽略清单/)
 })
 
 test('Actual file inspection cannot delete ignored or installed-application files using their short aliases', async t => {
@@ -65,7 +64,6 @@ test('Protection records written as short directory names also protect the norma
   const f = await fixture(t), alias = await short(f.directory, t); if (!alias) return
   await assert.rejects(validateSearchDeletion(f.item, [{ path: alias }], []), /忽略清单/)
   await assert.rejects(validateSearchDeletion(f.item, [], [{ location: alias }]), /应用|位置/)
-  await assert.rejects(validateAdviceDeletion(f.item, [], [{ location: alias }]), /应用|位置/)
 })
 
 test('Local AI preview and cache treat a real alias and normal path as the same file without sending raw paths', async t => {

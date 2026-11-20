@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { MB, openMonitorDatabase, beginSnapshot, finishSnapshot, monitorReport, monitorDetails } = require('./disk-monitor-store')
+const { MB, openMonitorDatabase, beginSnapshot, finishSnapshot, monitorReport, monitorDetails, monitorEvidence } = require('./disk-monitor-store')
 const { scanMonitor } = require('./disk-monitor-scan')
 const storage = require('./file-storage-state')
 
@@ -57,6 +57,37 @@ test('One-pass group and detail pagination retain counts, including an empty pag
   }
   const detail = f.read({ period: 1, minimumMb: 0, groupPath: path.join(f.root, 'folder-0'), offset: 30 }, now, true)
   assert.equal(detail.total, 1); assert.deepEqual(detail.items, [])
+})
+
+test('Inline verification evidence matches the separate query across periods and empty pages', async t => {
+  const f = await fixture(t), midnight = new Date(2026, 9, 14).getTime(), now = midnight + 13 * 3600000
+  f.snapshot(midnight - 600000, [])
+  f.snapshot(midnight + 100000, Array.from({ length: 70 }, (_, i) => [`folder-${i}/cross.tmp`, MB]))
+  f.snapshot(midnight + 200000, Array.from({ length: 140 }, (_, i) => [`folder-${i % 70}/${i < 70 ? 'cross' : 'today'}.tmp`, MB]))
+  const db = openMonitorDatabase(f.database, { readOnly: true })
+  try {
+    for (const input of [{ period: 0, minimumMb: 0 }, { period: 1, minimumMb: 0 }, { period: 7, minimumMb: 0, offset: 50 },
+      { period: 30, minimumMb: 0, offset: 1000 }, { period: 1, minimumMb: 100 }]) {
+      const result = monitorReport(db, input, now, { includeEvidence: true }), normal = monitorReport(db, input, now)
+      assert.deepEqual({ ...result }, normal)
+      assert.equal(Object.keys(result).includes('verificationEvidence'), false)
+      assert.deepEqual(result.verificationEvidence, monitorEvidence(db, input, result.groups, now).map(row => ({ ...row })))
+    }
+  } finally { db.close() }
+})
+
+test('Details keep root files separate from folder contents across time filters', async t => {
+  const f = await fixture(t), now = new Date(2026, 9, 14, 13).getTime()
+  f.snapshot(now - 3000, [])
+  f.snapshot(now - 1000, [['root.bin', 2 * MB], ['folder/a.bin', 3 * MB]])
+  for (const period of [0, 1, 7, 30]) {
+    const rootFile = f.read({ period, minimumMb: 0, groupPath: path.join(f.root, 'root.bin') }, now, true)
+    const folder = f.read({ period, minimumMb: 0, groupPath: path.join(f.root, 'folder') }, now, true)
+    assert.equal(rootFile.total, 1); assert.deepEqual(rootFile.items.map(row => row.path), [path.join(f.root, 'root.bin')])
+    assert.equal(folder.total, 1); assert.deepEqual(folder.items.map(row => row.path), [path.join(f.root, 'folder/a.bin')])
+    const missing = f.read({ period, minimumMb: 0, groupPath: path.join(f.root, 'missing'), offset: 30 }, now, true)
+    assert.equal(missing.total, 0); assert.deepEqual(missing.items, [])
+  }
 })
 
 test('Cross-directory batches check every path freshly, stay bounded and drain after a blocked final directory', { skip: process.platform !== 'win32' }, async t => {

@@ -80,11 +80,34 @@ export function coreAiPurpose(value, separateKeepAdvice = false) {
 }
 export const aiReferenceNote = '（AI 解释仅供参考）'
 
+// New answers use the same three labels as the local explanation, so each part can be
+// shown under its own heading. Older cached text has no labels and falls back to guessing.
+export function labeledAiParts(value) {
+  const text = String(value || '').trim()
+  if (!text) return null
+  const marks = [...text.matchAll(/(?:^|\n)\s*\*{0,2}\s*(是什么|删了会怎样|建议)\s*\*{0,2}\s*[:：]\s*/gu)]
+  if (!marks.length) return null
+  const sections = {}
+  marks.forEach((mark, index) => {
+    const start = mark.index + mark[0].length
+    const end = index + 1 < marks.length ? marks[index + 1].index : text.length
+    const body = text.slice(start, end).replace(/[（(]\s*(?:AI\s*解释)?仅供参考\s*[）)]/gu, '').trim()
+    if (!sections[mark[1]]) sections[mark[1]] = body
+  })
+  const what = plainLanguage(sections['是什么'] || '')
+  const impact = plainLanguage(sections['删了会怎样'] || '')
+  const advice = plainLanguage(sections['建议'] || '')
+  if (!what || !advice) return null
+  return { analysis: what, impact, advice, note: aiReferenceNote }
+}
+
 // Model output and old cached paragraphs share one presentation rule. Protect names,
 // quotes and paths while splitting; keep complete sentences rather than clipping risks.
 export function aiExplanationParts(value, { fallbackAnalysis = '', fallbackAdvice = '' } = {}) {
   const raw = String(value || '').trim()
-  if (!raw) return { analysis: '', advice: '', note: '' }
+  if (!raw) return { analysis: '', impact: '', advice: '', note: '' }
+  const labeled = labeledAiParts(raw)
+  if (labeled) return labeled
   const protectedParts = []
   let masked = splitProtectedText(plainLanguage(raw)).map((part, index) => {
     if (index % 2) { protectedParts.push(part); return `\uFFF0${protectedParts.length - 1}\uFFF1` }
@@ -124,7 +147,7 @@ export function aiExplanationParts(value, { fallbackAnalysis = '', fallbackAdvic
   }
   if (/推测|猜测/u.test(raw) && !/可能|通常|一般|推测|猜测|从.*(?:名称|位置|路径)/u.test(purpose)) purpose = purpose.startsWith('这是') ? purpose.replace(/^这是/u, '这可能是') : `从名称或位置看，${purpose}`
   const suggestion = restore(advice.join('')).trim()
-  return { analysis: purpose, advice: suggestion.length <= 180 ? suggestion || fallbackAdvice :
+  return { analysis: purpose, impact: '', advice: suggestion.length <= 180 ? suggestion || fallbackAdvice :
     (fallbackAdvice || '暂不建议清理。') + '风险说明尚未完整展示，暂不建议清理。', note: aiReferenceNote }
 }
 export function coreAdvice(item = {}) {

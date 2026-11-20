@@ -240,13 +240,12 @@ test('Game has no backend permissions, and owns and releases its animation/liste
   assert.match(rig, /removeEventListener\('change', motion\)/)
 })
 
-test('Scan dialog and regular loading share the same opt-in preference and timer lifecycle', async () => {
+test('Progress bars share one opt-in preference and timer lifecycle', async () => {
   const read = name => fs.readFile(path.join(__dirname, '../src/components/', name), 'utf8')
-  const [waiting, dialog, progress] = await Promise.all([read('WaitingGame.vue'), read('UnifiedScanDialog.vue'), read('ScanProgress.vue')])
+  const [waiting, progress] = await Promise.all([read('WaitingGame.vue'), read('ScanProgress.vue')])
   assert.match(waiting, /props\.enabled && waitingGameEnabled\.value/)
   assert.match(waiting, /onBeforeUnmount\(\(\) => clearTimeout\(delay\)\)/)
   assert.doesNotMatch(waiting, /trashVoidAPI|fetch\(|requestAnimationFrame|setInterval/)
-  assert.match(dialog, /<WaitingGame :enabled="visible && waiting && !stopping" compact/)
   assert.match(progress, /<WaitingGame :enabled="playable"/)
   assert.doesNotMatch(progress, /setTimeout|LoadingRunner/)
 })

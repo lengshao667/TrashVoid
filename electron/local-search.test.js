@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { validateSearchDeletion, searchLocal, normalizeSearchOptions } = require('./local-search')
+const { validateSearchDeletion, searchLocal, normalizeSearchOptions, resolveSearchInput } = require('./local-search')
 const { measureSoftwareDirectory } = require('./software-catalog')
 test('Search deletion rejects protected, changed and ignored files', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-search-'))
@@ -26,6 +26,33 @@ async function searchFixture(t) {
   await Promise.all(roots.map(p => fs.mkdir(p)))
   return roots
 }
+
+test('Path resolution narrows only absolute paths within the selected scope', async t => {
+  const roots = await searchFixture(t)
+  const target = path.join(roots[0], '文件.txt')
+  await fs.writeFile(target, 'test')
+  assert.deepEqual((await resolveSearchInput(roots, '  needle  ')).searchRoots, roots)
+  assert.deepEqual((await resolveSearchInput(roots, `"${roots[0]}"`)).searchRoots, [roots[0]])
+  assert.deepEqual((await resolveSearchInput(roots, target)).searchRoots, [target])
+  await assert.rejects(resolveSearchInput([roots[0]], path.join(roots[1], 'file')), /所选磁盘/)
+  await assert.rejects(resolveSearchInput(roots, path.join(roots[0], 'missing')), /找不到/)
+  await assert.rejects(resolveSearchInput(roots, 'x'.repeat(2001)), /2000/)
+})
+
+test('Absolute search does not follow an intermediate junction outside the scope', { skip: process.platform !== 'win32' }, async t => {
+  const roots = await searchFixture(t)
+  const target = path.join(roots[1], 'outside.txt')
+  const link = path.join(roots[0], 'link')
+  await fs.writeFile(target, 'untouched')
+  await fs.symlink(roots[1], link, 'junction')
+  const viaLink = path.join(link, 'outside.txt')
+  const lstat = fs.lstat
+  let targetRead = false
+  t.mock.method(fs, 'lstat', (value, ...args) => { if (value === viaLink) targetRead = true; return lstat(value, ...args) })
+  await assert.rejects(resolveSearchInput([roots[0]], viaLink), /链接/)
+  assert.equal(targetRead, false)
+  assert.equal(await fs.readFile(target, 'utf8'), 'untouched')
+})
 
 test('Search visits all selected roots and custom directories, with adjustable file size', async t => {
   const roots = await searchFixture(t)

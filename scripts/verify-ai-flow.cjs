@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 // Isolated diagnostic: replies are assistant-authored fixtures, not live model inference.
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -146,6 +147,8 @@ async function main() {
       }
     })
     await page.goto('http://127.0.0.1:5183')
+    await revealWorkspaceTools(page)
+    await page.locator('.workspace-nav').getByRole('button', { name: '文件识别', exact: true }).click()
     await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1])
     await page.getByRole('button', { name: '看用途', exact: true }).click()
     await page.getByRole('switch', { name: 'AI 解释', exact: true }).waitFor()
@@ -165,10 +168,10 @@ async function main() {
     await page.locator('.inspector-purpose.is-ai').waitFor()
     assert.equal(await page.locator('.inspector-purpose').count(), 1)
     assert.equal(await page.locator('.inspector-ai-reference').textContent(), '（AI 解释仅供参考）')
-    assert.match(await page.locator('.inspector-advice').textContent(), /^清理结论：/)
-    assert.match(await page.locator('.inspector-advice').textContent(), /暂不建议清理/)
-    assert.doesNotMatch(await page.locator('.inspector-advice').textContent(), /点击删除|移入回收站|通过.*卸载/)
-    assert.ok(await page.locator('.inspector-advice').evaluate(el => el.getBoundingClientRect().top >= document.querySelector('.inspector-purpose').getBoundingClientRect().bottom))
+    assert.match(await page.locator('.inspector-advice.is-ai').textContent(), /^建议\s/)
+    assert.match(await page.locator('.inspector-advice.is-ai').textContent(), /暂不建议清理/)
+    assert.doesNotMatch(await page.locator('.inspector-advice.is-ai').textContent(), /点击删除|移入回收站|通过.*卸载/)
+    assert.ok(await page.locator('.inspector-advice.is-ai').evaluate(el => el.getBoundingClientRect().top >= document.querySelector('.inspector-purpose').getBoundingClientRect().bottom))
     assert.equal(await page.locator('.inline-ai-answer, .inspector-result details, .inline-ai small').count(), 0)
     await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
     await page.screenshot({ path: path.join(output, 'ai-result.png'), fullPage: true })
@@ -199,7 +202,7 @@ async function main() {
       await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1] + '_' + mode)
       await page.getByRole('button', { name: '看用途', exact: true }).click()
       await page.locator('.inspector-purpose.is-ai').waitFor()
-      const purpose = await page.locator('.inspector-purpose').textContent(), conclusion = await page.locator('.inspector-advice').textContent()
+      const purpose = await page.locator('.inspector-purpose').textContent(), conclusion = await page.locator('.inspector-advice.is-ai').textContent()
       if (mode === 'uncertainty') { assert.match(purpose, /还不清楚/); assert.match(conclusion, /暂不建议清理/) }
       if (mode === 'guarantee') {
         assert.doesNotMatch(purpose + conclusion, /不会丢失|不会影响/)

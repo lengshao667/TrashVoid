@@ -6,12 +6,16 @@ import { coreAdvice, corePurpose, purposeText } from '../utils/core-explanation.
 import { actionError } from '../utils/file-action-copy.mjs'
 import { formatBytes } from '../utils/space-summary.mjs'
 import { aiRequestScope, aiTargetKey } from '../utils/ai-request-scope.mjs'
-const props = defineProps({ path: { type: String, default: '' }, applicationId: { type: String, default: '' }, label: { type: String, default: '识别' }, disabled: Boolean, asTitle: Boolean })
+const props = defineProps({ path: { type: String, default: '' }, applicationId: { type: String, default: '' }, label: { type: String, default: '识别' }, disabled: Boolean })
 defineOptions({ inheritAttrs: false })
 const visible = ref(false), busy = ref(false), item = ref(null), error = ref(''), aiButton = ref(null)
 let revision = 0, alive = true
 const purpose = computed(() => corePurpose(item.value?.what) || purposeText(item.value || {}))
-const advice = computed(() => coreAdvice(item.value || {}))
+const impact = computed(() => item.value?.impact || item.value?.result || '')
+// Applications describe what they are used for; a per-file deletion consequence
+// has no meaningful value there, and an empty row only adds noise.
+const showImpact = computed(() => item.value?.kind !== 'application' && !!impact.value)
+const advice = computed(() => item.value?.advice || coreAdvice(item.value || {}))
 const size = computed(() => {
   if (!item.value || item.value.kind === 'application') return ''
   if (item.value.kind === 'folder') {
@@ -46,15 +50,15 @@ async function inspect() {
 }
 </script>
 <template>
-  <button v-if="asTitle" v-bind="$attrs" type="button" class="local-file-title" :disabled="disabled || busy" :aria-label="'查看用途：' + label" :aria-busy="busy" @click="inspect">{{ label }}</button>
-  <el-button v-else v-bind="$attrs" size="small" :disabled="disabled" :loading="busy" @click="inspect">{{ label }}</el-button>
+  <el-button v-bind="$attrs" size="small" :disabled="disabled" :loading="busy" @click="inspect">{{ label }}</el-button>
   <el-dialog v-if="visible" v-model="visible" append-to-body title="用途与处理影响" width="min(560px, 94vw)" :close-on-click-modal="false" destroy-on-close @close="close">
     <ScanProgress v-if="busy" :label="applicationId ? '正在读取应用文件信息…' : '正在读取文件信息…'" />
     <p v-else-if="error" class="local-error" role="alert">{{ error }}</p>
     <div v-else-if="item" class="local-explanation">
       <div class="local-heading"><h3>{{ item.name }}</h3><span v-if="size" class="local-size">{{ size }}</span></div>
-      <p class="local-purpose">{{ purpose }}</p>
-      <p class="local-advice"><b>清理结论：</b>{{ advice }}</p>
+      <div class="local-part"><b class="local-label">是什么</b><p class="local-text local-purpose">{{ purpose }}</p></div>
+      <div v-if="showImpact" class="local-part"><b class="local-label">删了会怎样</b><p class="local-text">{{ impact }}</p></div>
+      <div class="local-part"><b class="local-label">建议</b><p class="local-text">{{ advice }}</p></div>
       <p v-if="item.path" class="local-path">{{ item.path }}</p>
       <p v-if="item.kind === 'application' && (item.version || item.publisher)" class="local-path">{{ [item.version, item.publisher].filter(Boolean).join(' · ') }}</p>
     </div>
@@ -66,6 +70,6 @@ async function inspect() {
   </el-dialog>
 </template>
 <style scoped>
-.local-file-title{display:block;max-width:100%;min-width:0;padding:0;border:0;border-radius:2px;background:none;color:inherit;font:inherit;font-weight:600;line-height:inherit;text-align:left;overflow-wrap:anywhere;white-space:normal;cursor:pointer}.local-file-title:hover:not(:disabled){color:var(--accent);text-decoration:underline;text-underline-offset:3px}.local-file-title:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.local-file-title:disabled{cursor:default}
-.local-explanation{color:var(--text);font-size:14px;line-height:1.75}.local-heading{display:flex;align-items:baseline;gap:12px;justify-content:space-between}.local-heading h3{margin:0;min-width:0;font-size:16px;line-height:1.6;overflow-wrap:anywhere}.local-size{flex:0 0 auto;font-size:12px;color:var(--accent);background:var(--accent-soft);padding:2px 6px;border-radius:4px}.local-purpose{margin:12px 0 8px;overflow-wrap:anywhere}.local-advice{margin:0 0 12px;overflow-wrap:anywhere;font-size:13px}.local-path{margin:6px 0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.local-error{color:var(--red);font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+
+.local-explanation{color:var(--text);font-size:13px;line-height:1.75}.local-heading{display:flex;align-items:baseline;gap:12px;justify-content:space-between}.local-heading h3{margin:0;min-width:0;font-size:16px;line-height:1.6;overflow-wrap:anywhere}.local-size{flex:0 0 auto;font-size:12px;color:var(--accent);background:var(--accent-soft);padding:2px 6px;border-radius:4px}.local-part{margin:12px 0 0;overflow-wrap:anywhere}.local-label{display:block;margin-bottom:2px;font-size:14px;font-weight:700;line-height:1.5;color:var(--label)}.local-text{margin:0;font-size:13px;line-height:1.75;overflow-wrap:anywhere}.local-path{margin:14px 0 0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.local-error{color:var(--red);font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 </style>

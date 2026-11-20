@@ -8,12 +8,12 @@ defineProps({ value: { type: Object, default: null } })
     <strong>磁盘可用空间变化</strong>
     <p v-for="row in value.drives" :key="row.drive">
       {{ row.drive }}
-      <template v-if="row.changeBytes === null">本次未能读取，不能确认空间变化。</template>
-      <template v-else-if="row.changeBytes > 0">增加 {{ formatBytes(row.changeBytes) }}</template>
-      <template v-else-if="row.changeBytes < 0">减少 {{ formatBytes(-row.changeBytes) }}</template>
-      <template v-else>没有变化</template>
+      <template v-if="row.changeBytes === null">本次未能读取，不能确认可用空间是否变化。</template>
+      <template v-else-if="row.changeBytes > 0">可用空间多出 {{ formatBytes(row.changeBytes) }}</template>
+      <template v-else-if="row.changeBytes < 0">可用空间少了 {{ formatBytes(-row.changeBytes) }}</template>
+      <template v-else>可用空间没有变化</template>
     </p>
-    <small>对比操作前后的磁盘读数，其他软件的下载或写入也会影响结果，不等于 TV 单独释放的空间。</small>
+    <small>文件先进入回收站，清空回收站后才真正腾出空间；这里的读数是整块磁盘的前后对比，其他软件的下载或写入也会影响结果。</small>
   </section>
 </template>
 

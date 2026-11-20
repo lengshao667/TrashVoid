@@ -29,7 +29,10 @@ test('Manual recycling requires an unexpired owner-bound analysis and rechecks f
   const { file } = await fixture(t)
   const trashed = []
   let clock = 1000
-  const inspector = createFileInspector({ now: () => clock, trashItem: async p => trashed.push(p) })
+  const inspector = createFileInspector({ now: () => clock, trashItem: async (p, identity) => {
+    assert.deepEqual(identity, require('./file-operation-guard').fileIdentity(await fs.lstat(p, { bigint: true })))
+    trashed.push(p)
+  } })
   let item = await inspector.inspect(file, 1)
   assert.equal(item.canDelete, true)
   await assert.rejects(inspector.trash(item.id, 2), /失效/)

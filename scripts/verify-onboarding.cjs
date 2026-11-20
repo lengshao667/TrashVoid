@@ -1,3 +1,4 @@
+const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
@@ -55,27 +56,20 @@ async function run() {
         assert.equal(metrics.clipped,false);assert.equal(metrics.focused,true);assert.equal(metrics.modal,'true')
         assert.equal(metrics.buttonColor,'rgb(0, 47, 167)');assert.equal(metrics.arrowColor,'rgb(0, 47, 167)')
         if(target==='settings'){
-          assert.match(await card.innerText(),/等待时显示小游戏.*关闭后只显示加载进度/s)
+          assert.match(await card.innerText(),/提醒、记录与小游戏.*空间提醒.*扫描记录.*等待时显示小游戏/s)
           await page.screenshot({path:path.join(output,scenario.state+'-settings-'+scenario.width+'x'+scenario.height+'.png')})
         }
         if(steps[index].overview){
           await page.waitForFunction(()=>document.querySelectorAll('.guide-highlight,.guide-arrow line').length===0)
-          assert.equal(await card.locator('.guide-start-list li').count(),steps[index].routes.length)
+          assert.equal(await card.locator('.guide-start-list li').count(),steps[index].routes?.length || 0)
           if(target==='welcome'){
-            assert.match(await card.innerText(),/用途说明.*清理建议.*AI 解释.*仅供参考.*不准确或不完整.*自行确认.*先保留.*先备份/s)
+            assert.match(await card.innerText(),/用途说明.*AI 解释.*只是参考.*不准确或不完整.*自己确认.*先保留.*先备份/s)
             assert.equal(await card.getByRole('heading',{name:'推荐使用顺序',exact:true}).count(),1)
             assert.equal(await card.locator('ol.guide-start-list').count(),1)
-            assert.deepEqual(await card.locator('.guide-route-heading span').allTextContents(),['新手指引','设置 → AI','空间 → 清理建议','卸载残留','更多 → 冷门技巧'])
-            assert.match(await card.locator('.guide-start-list').innerText(),/可选.*可能收费.*不配置.*本地说明.*先选择文件夹或磁盘范围.*开始统计.*仍占空间.*个人设置先保留/s)
+            assert.deepEqual(await card.locator('.guide-route-heading span').allTextContents(),['新手指引','设置 → 智能解释','日常清理','工具 → 更多 → 冷门技巧'])
+            assert.match(await card.locator('.guide-start-list').innerText(),/可选.*可能收费.*不配置.*本地说明.*确认清理.*需要权限.*冷门技巧/s)
             assert.equal(await card.getByRole('button',{name:'上一步',exact:true}).isDisabled(),true)
             assert.deepEqual(await page.evaluate(()=>window.guideActions),{scan:0,cleanup:0,inspect:0,ai:0})
-          }else if(target==='start'){
-            assert.match(await card.innerText(),/日常清理.*搜索.*空间.*磁盘监管.*应用.*重复文件.*大文件.*冷门技巧/s)
-            assert.match(await card.innerText(),/保留的一份.*确认不用.*适用条件/s)
-            const leftoversRoute=card.locator('.guide-start-list li').filter({hasText:'卸载残留'})
-            assert.match(await leftoversRoute.innerText(),/卸载后留下.*先查看残留.*检查旧目录.*归属不明.*保留/s)
-          }else{
-            assert.match(await card.innerText(),/当前页面.*AI 进一步识别.*配置并授权.*名称.*完整位置.*取消.*不会删除.*清理恢复记录.*不会重装应用.*灰色删除按钮.*不要绕过系统保护/s)
           }
           assert.equal(await card.getByRole('button').count(),3,'overview adds no feature/action buttons')
           const overview=await card.evaluate(el=>({
@@ -91,7 +85,7 @@ async function run() {
           assert.equal(await body.evaluate(el=>el.scrollTop),0,'a new overview opens at the beginning')
           await body.focus();await page.keyboard.press('End')
           await page.waitForFunction(()=>{const el=document.querySelector('.guide-content');return el.scrollTop+el.clientHeight>=el.scrollHeight-2})
-          await card.getByText(steps[index].note,{exact:true}).waitFor()
+          if(steps[index].note)await card.getByText(steps[index].note,{exact:true}).waitFor()
           await body.evaluate(el=>{el.scrollTop=0})
           if(await body.evaluate(el=>el.scrollHeight>el.clientHeight+2))assert.ok(await card.locator('.guide-scroll-hint').isVisible())
           await card.focus()
@@ -104,7 +98,6 @@ async function run() {
             await page.getByText('新手指引 '+(index+1)+' / '+targets.length,{exact:true}).waitFor()
             assert.equal(await body.evaluate(el=>el.scrollTop),0,'returning to an overview also starts at the beginning')
           }
-          if(target==='actions')await body.evaluate(el=>{el.scrollTop=el.scrollHeight})
         }else if(target==='drive'&&scenario.state==='missing'){
           assert.equal(await card.locator('#first-guide-text').innerText(),'这里选择要查看的磁盘，切换磁盘不会自动扫描。')
           assert.equal(await page.locator('.guide-highlight').count(),0,'missing control never gets a stale highlight')
@@ -122,7 +115,7 @@ async function run() {
           await page.getByText('新手指引 2 / '+targets.length,{exact:true}).waitFor()
         }
         if(target==='scan'){
-          assert.equal(await card.locator('#first-guide-text').innerText(),'日常清理用来处理缓存和临时文件。')
+          assert.match(await card.locator('#first-guide-text').innerText(),/快速审查.*能安全清理的缓存.*确认清理.*需要权限/)
           assert.equal(await card.locator('h2').innerText(),'日常清理')
           const box=await page.locator('.primary-clean').boundingBox()
           await page.mouse.click(box.x+box.width/2,box.y+box.height/2)
@@ -133,11 +126,12 @@ async function run() {
           assert.doesNotMatch(await card.locator('#first-guide-text').innerText(),/[；;]/)
         }
         if(target==='inspect')assert.match(await card.innerText(),/文件和文件夹.*用途.*大小.*删除后.*影响.*保留/s)
-        if(target==='monitor')assert.match(await card.innerText(),/增加.*增加时间段.*先选择.*文件夹.*检查此范围.*第一次.*下次检查相同文件夹.*不会在后台自动扫描/s)
-        if(target==='leftovers')assert.match(await card.innerText(),/卸载后留下.*缓存.*遗漏.*确认不用.*个人设置.*保留/s)
-        if(target==='settings')assert.match(await card.innerText(),/开启定期清理.*设定的时间.*自动清理部分.*配置 AI.*查找资料.*文件和应用的用途/s)
+        if(target==='monitor')assert.match(await card.innerText(),/增加.*增加的时间段.*检查整个磁盘.*再检查.*多出了什么/s)
+        if(target==='apps')assert.match(await card.innerText(),/应用和占用空间.*卸载也在这/s)
+        if(target==='leftovers')assert.match(await card.innerText(),/应用卸载后.*空目录.*不会自动删除/s)
+        if(target==='settings')assert.match(await card.innerText(),/开启定期审查.*设定的时间.*检查后自动退出.*确认后才处理文件.*配置 AI.*看文件和应用的用途/s)
         assert.doesNotMatch(await card.innerText(),/程序自身信息|配套文件|更新标记|关闭再开启|改进方案/)
-        if(target==='inspect'||target==='settings')await page.screenshot({path:path.join(output,scenario.state+'-'+target+'-'+scenario.width+'x'+scenario.height+'.png'),fullPage:false})
+        if(target==='inspect'||target==='settings'||target==='leftovers')await page.screenshot({path:path.join(output,scenario.state+'-'+target+'-'+scenario.width+'x'+scenario.height+'.png'),fullPage:false})
         if(index<targets.length-1)await card.getByRole('button',{name:'下一步',exact:true}).click()
       }
       const buttons=await page.locator('.guide-card button:not(:disabled)').count()
@@ -149,10 +143,16 @@ async function run() {
       assert.equal(await page.evaluate(()=>localStorage.getItem('trashvoid-onboarding-v1')),'done')
       assert.deepEqual(await page.evaluate(()=>window.guideActions),{scan:0,cleanup:0,inspect:0,ai:0})
     }
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button',{name:'设置',exact:true}).click()
     assert.equal(await page.getByRole('button',{name:/新手指引/}).count(),0,'settings has no duplicate guide entry')
+    await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button',{name:'更多',exact:true}).click()
+    // Waiting for the page itself keeps this assertion from racing the navigation
+    // on a loaded machine, where the tools row is not rendered yet.
+    await page.locator('.more-page').waitFor()
     const replay=page.locator('.more-tools').getByRole('button',{name:'新手指引',exact:true})
+    await replay.waitFor()
     assert.equal(await replay.count(),1)
     assert.equal(await page.getByRole('button',{name:/新手指引/}).count(),1,'More is the only manual launcher')
     await replay.click()
@@ -161,7 +161,7 @@ async function run() {
     await page.getByRole('button',{name:'跳过',exact:true}).click()
     await page.locator('.first-guide').waitFor({state:'detached'})
     assert.deepEqual(errors,[])
-    console.log(JSON.stringify({passed:true,checks:['opening reference-only disclaimer and optional five-step order','function and action copy, no implementation/change notes','13 current feature targets and three overview screens','four shared workflows; seven goal-to-entry mappings','all three overviews have no stale highlight or feature buttons','fresh/ready/empty states','missing drive fallback','Klein blue','short and narrow windows','keyboard, returning to the opening disclaimer, finish and Escape','scroll/overflow restored','More replay includes the disclaimer; no settings entry','no file or AI actions'],output}))
+    console.log(JSON.stringify({passed:true,checks:['opening reference-only disclaimer and optional three-step order','function and action copy, no implementation/change notes','nine feature targets in sidebar order and one overview screen','the overview has no stale highlight or feature buttons','fresh/ready/empty states','missing drive fallback','Klein blue','short and narrow windows','keyboard, returning to the opening disclaimer, finish and Escape','scroll/overflow restored','More replay includes the disclaimer; no settings entry','no file or AI actions'],output}))
   }finally{await browser.close();await server.close()}
 }
 run().catch(error=>{console.error(error);process.exitCode=1})

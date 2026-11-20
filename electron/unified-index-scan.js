@@ -2,14 +2,19 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { indexWriter, stamp, inside } = require('./unified-index-store')
 const { inspectStoragePath, readWindowsSiblingStates, stateDecision } = require('./file-storage-state')
+const { storageContext } = require('./cloud-storage')
 
-async function buildIndex(root, filename, { io = fs, probe = inspectStoragePath, signal, onProgress = () => {}, writerFactory = indexWriter, concurrency = 8, excludedRoots = [], native = true, profiling = false } = {}) {
+async function buildIndex(root, filename, { io = fs, probe = inspectStoragePath, signal, onProgress = () => {}, writerFactory = indexWriter, concurrency = 8, excludedRoots = [], native = true, profiling = false, preparedNative, elevated = false } = {}) {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) throw Error('扫描并发设置无效。')
   root = path.resolve(root)
+  const protectedRoot = storageContext(root)
+  if (protectedRoot) throw Error(protectedRoot.result)
   const initial = await io.lstat(root, { bigint: true })
   if (!initial.isDirectory() || initial.isSymbolicLink()) throw Error('扫描范围必须是实际磁盘或目录。')
+  // The experimental raw-volume reader does not yet preserve every file property.
+  // Keep it out of production scans until its coverage and permission boundaries are verified.
   if (native && probe === inspectStoragePath && (io === fs || io.nativeIndexPassthrough === true)) {
-    const result = await require('./native-index-scan').scanNativeIndex(root, filename, { initial, signal, onProgress, writerFactory, excludedRoots, io, concurrency, profiling })
+    const result = await require('./native-index-scan').scanNativeIndex(root, filename, { initial, signal, onProgress, writerFactory, excludedRoots, io, concurrency, profiling, preparedNative })
     if (result) return result
   }
   const decision = await probe(root)
@@ -53,8 +58,16 @@ async function buildIndex(root, filename, { io = fs, probe = inspectStoragePath,
         const batch = []
         async function flush() {
           check()
+          const targets = batch.map(entry => path.join(directory, entry.name))
+          const excluded = targets.map(target => excludedRoots.some(root => inside(target, root)))
+          const protectedTargets = targets.map((target, index) => !excluded[index] && Boolean(storageContext(target)))
+          const eligible = batch.map((entry, index) => index).filter(index => !excluded[index] && !protectedTargets[index] && !batch[index].isSymbolicLink())
           let states
-          if (process.platform === 'win32' && probe === inspectStoragePath && batch.length) states = await readWindowsSiblingStates(batch.map(entry => path.join(directory, entry.name)))
+          if (process.platform === 'win32' && probe === inspectStoragePath && eligible.length) {
+            const checked = await readWindowsSiblingStates(eligible.map(index => targets[index]))
+            states = new Array(batch.length)
+            eligible.forEach((index, position) => { states[index] = checked[position] })
+          }
           // Bound metadata I/O, then write in enumeration order. No file bodies are
           // opened; native storage checks still precede every lstat.
           const metadata = new Array(batch.length)
@@ -63,8 +76,8 @@ async function buildIndex(root, filename, { io = fs, probe = inspectStoragePath,
             while (cursor < batch.length) {
               check()
               const index = cursor++, entry = batch[index]
-              if (excludedRoots.some(excluded => inside(path.join(directory, entry.name), excluded)) || entry.isSymbolicLink() || states && !stateDecision(states[index]).allowed) continue
-              try { metadata[index] = { stat: await lstat(path.join(directory, entry.name)) } }
+              if (excluded[index] || protectedTargets[index] || entry.isSymbolicLink() || states && !stateDecision(states[index]).allowed) continue
+              try { metadata[index] = { stat: await lstat(targets[index]) } }
               catch (error) { metadata[index] = { error } }
             }
           }))
@@ -72,8 +85,9 @@ async function buildIndex(root, filename, { io = fs, probe = inspectStoragePath,
           if (failed) throw failed.reason
           for (let index = 0; index < batch.length; index++) {
             check()
-            const entry = batch[index], target = path.join(directory, entry.name)
-            if (excludedRoots.some(excluded => inside(target, excluded))) continue
+            const entry = batch[index], target = targets[index]
+            if (excluded[index]) continue
+            if (protectedTargets[index]) { await issue(target, 'ESTORAGE'); continue }
             if (entry.isSymbolicLink()) { linksSkipped++; continue }
             if (states) {
               const decision = stateDecision(states[index])

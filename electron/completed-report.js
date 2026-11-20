@@ -24,14 +24,16 @@ async function completedReport(drive, { large = null, duplicates = null, signal 
   const largeRows = large ? await collectPages(large.loadPage, 'items', large.total, large.assertCurrent, signal) : []
   const groups = duplicates ? await collectPages(duplicates.loadPage, 'groups', duplicates.total, duplicates.assertCurrent, signal) : []
   const copies = []
-  for (const group of groups) {
-    const rows = duplicates.loadCopies
-      ? await collectPages(offset => duplicates.loadCopies(group.id, offset), 'copies', group.count, duplicates.assertCurrent, signal)
+  const session = groups.length && duplicates.openReportCopies ? duplicates.openReportCopies() : null
+  try { for (const group of groups) {
+    const loadCopies = session ? session.page : duplicates.loadReportCopies || duplicates.loadCopies
+    const rows = loadCopies
+      ? await collectPages(offset => loadCopies(group.id, offset), 'copies', group.count, duplicates.assertCurrent, signal)
       : group.copies
     if (!Array.isArray(rows) || rows.length !== group.count) throw Error('重复文件副本未列全，未生成报告。')
     copies.push({ id: group.id, name: group.name, bytes: group.bytes, sizeGb: group.bytes / 1024 ** 3,
       count: rows.length, reclaimableBytes: group.reclaimableBytes, files: rows.map(row => row.path), plainSummary: group.plainSummary })
-  }
+  } } finally { session?.close() }
   large?.assertCurrent(); duplicates?.assertCurrent()
   const metadata = value => value ? { available: true, scopes: value.scopes, scannedAt: value.scannedAt, partial: value.partial, total: value.total }
     : { available: false, scopes: [], scannedAt: null, partial: null, total: null }

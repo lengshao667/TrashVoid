@@ -22,6 +22,18 @@ test('Never-run and completed-empty results remain distinguishable', async () =>
   assert.equal(report.analysis.largeFiles.available, true); assert.equal(report.analysis.largeFiles.total, 0)
   assert.equal(report.analysis.duplicates.available, false); assert.equal(report.analysis.duplicates.total, null)
 })
+test('Report-only copy pages retain completeness checks without requesting file explanations', async () => {
+  const copies = Array.from({ length: 101 }, (_, i) => ({ id: 'copy-' + i, path: `C:\\Chosen\\copy-${i}` }))
+  const group = { id: 'group', name: 'sample', count: copies.length, bytes: 7 }
+  const offsets = [], duplicates = provider('groups', [group], {
+    loadCopies: () => assert.fail('report must use the lightweight reader'),
+    loadReportCopies: async (_id, offset) => { offsets.push(offset); return { total: copies.length, copies: copies.slice(offset, offset + 50) } }
+  })
+  assert.deepEqual((await completedReport('C:', { duplicates })).duplicates[0].files, copies.map(copy => copy.path))
+  assert.deepEqual(offsets, [0, 50, 100])
+  duplicates.loadReportCopies = async () => ({ total: copies.length, copies: [] })
+  await assert.rejects(completedReport('C:', { duplicates }), /不完整/)
+})
 test('Changed totals, short pages and duplicate pages fail rather than quietly truncate an export', async () => {
   await assert.rejects(completedReport('C:', { large: provider('items', [], { total: 80 }) }), /不完整/)
   await assert.rejects(completedReport('C:', { large: provider('items', [{ id: 'a' }], { total: 80 }) }), /变化/)
@@ -35,6 +47,20 @@ test('Generation invalidation and cancellation discard the entire report', async
   const changed = provider('items', [{ id: 'one' }], { assertCurrent: () => { if (!current) throw Error('expired fixture') },
     loadPage: async () => { current = false; return { total: 1, items: [{ id: 'one' }] } } })
   await assert.rejects(completedReport('C:', { large: changed }), /expired/)
+})
+test('Report reader closes on success, cancellation and page failure', async () => {
+  for (const mode of ['success', 'cancel', 'failure']) {
+    let closed = 0
+    const controller = new AbortController(), group = { id: 'group', count: 1, bytes: 1 }
+    const duplicates = provider('groups', [group], { openReportCopies: () => ({
+      page: () => { if (mode === 'cancel') controller.abort(); if (mode === 'failure') throw Error('reader failed'); return { total: 1, copies: [{ id: 'one', path: 'C:\\Chosen\\one' }] } },
+      close: () => { closed++ }
+    }) })
+    const pending = completedReport('C:', { duplicates, signal: controller.signal })
+    if (mode === 'success') assert.equal((await pending).duplicates[0].files.length, 1)
+    else await assert.rejects(pending, mode === 'cancel' ? { code: 'ABORT_ERR' } : /reader failed/)
+    assert.equal(closed, 1, mode)
+  }
 })
 
 test('Large-file manager exports from the start of its saved result, not the last displayed page, and enforces ownership', async () => {

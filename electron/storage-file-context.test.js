@@ -10,7 +10,6 @@ const { publicFeatures } = require('./ai-features')
 const { createAiService } = require('./ai-explainer')
 const { fileActionPolicy } = require('./file-action-policy')
 const { canOfferLargeDeletion } = require('./large-file-manager')
-const { buildSpaceAdvice, publicSpaceAdvice } = require('./space-advisor')
 const { runtimeManifest, gzipPrefix } = require('./storage-context-evidence')
 const { pe } = require('../scripts/fixtures/signatures.cjs')
 const MB = 1024 ** 2
@@ -76,8 +75,6 @@ test('Verified AVD config reaches local inspector, AI and cleanup consistently w
     assert.equal(answer.text,local.what);assert.equal(answer.search.status,'not-needed')
     assert.doesNotMatch(JSON.stringify(features),/SECRET|DO-NOT-EXPOSE|private-device|private\.key|[A-Z]:\\/i)
     await assert.rejects(inspector.trash(local.id,1))
-    const advice=publicSpaceAdvice(buildSpaceAdvice({candidates:[{id:target,name:path.basename(target),path:target,bytes:512*MB,mtimeMs:1}]}))
-    assert.ok(!advice.groups.some(group=>group.items.some(item=>item.path===target)))
   }
   assert.equal((await inspectRecognition(data)).signature.formatKind,'virtual-disk')
   await fs.writeFile(sd,pe())

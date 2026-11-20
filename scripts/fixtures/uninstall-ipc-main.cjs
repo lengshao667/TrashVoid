@@ -26,13 +26,11 @@ handle('unified-scan', () => ({ root: 'C:\\', files: 0, directories: 1, unreadab
 handle('scan-drive', () => ({ drive, categories: [], cleanupGroups: [], partial: false, scanToken: 'uninstall-empty-fixture' }))
 handle('get-schedule', () => ({ enabled: false })); handle('get-schedule-history', () => ({ runs: [] }))
 handle('ai-settings', () => ({ enabled: false }))
-handle('list-space-advice-kept', () => [])
 handle('application-inventory', () => ({ items: records.length ? [visible] : [], phase: 'complete', warnings: [] }))
 handle('application-details', () => ({ items: records.length ? [visible] : [], phase: 'complete', warnings: [] }))
 handle('prepare-application-uninstall', (event, reference) => {
-  assert.deepEqual(Object.keys(reference).sort(), reference.source === 'advice' ? ['id', 'source', 'token'] : ['id', 'source'])
+  assert.deepEqual(Object.keys(reference).sort(), ['id', 'source'])
   assert.equal(typeof reference.id, 'string')
-  if (reference.source === 'advice') assert.equal(reference.token, 'advice-test')
   selected = reference; preparedReferences.push(reference)
   return service.prepare(record, event.sender.id)
 })
@@ -54,8 +52,6 @@ handle('find-large-files', () => ({ token: 'large-fixture-token', scannedFiles: 
   { id: 'system-image', name: 'system.img', path: 'C:\\Windows\\system.img', bytes: 3 * 1024 ** 3, plainSummary: '测试系统文件', canDelete: false }
 ] }))
 handle('trash-large-file', (_event, { token, itemId }) => { assert.equal(token, 'large-fixture-token'); assert.equal(itemId, 'personal-video'); largeDeleted++; return { success: true } })
-handle('scan-capacity', () => ({ drive, bytes: 100, files: 1, unreadable: 0, scannedAt: new Date().toISOString(), roots: [], issues: [], adviceToken: 'advice-test',
-  advice: { groups: [{ key: 'confirm', title: '确认不用再删除', items: [{ ...visible, id: 'advice-item', itemType: 'app', summary: '测试应用', action: 'uninstall', path: record.location }] }] } }))
 global.fixtureState = () => ({ launches, selected, preparedReferences, cleaned, restored, largeDeleted })
 global.resetFixture = (missing = false) => { records = [record]; missingEntry = missing }
 app.whenReady().then(async () => {

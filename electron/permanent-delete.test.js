@@ -1,0 +1,56 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const os = require('node:os')
+const { fileIdentity } = require('./file-operation-guard')
+const { deletePermanently } = require('./permanent-delete')
+
+const name = suffix => fs.mkdtemp(path.join(os.tmpdir(), `tv-permanent-${suffix}-`))
+
+test('A matching file identity is deleted from disk instead of the recycle bin', async t => {
+  const root = await name('file')
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const target = path.join(root, 'cache.tmp')
+  await fs.writeFile(target, 'cached')
+  const identity = fileIdentity(await fs.lstat(target, { bigint: true }))
+  await deletePermanently(target, identity)
+  await assert.rejects(fs.lstat(target), error => error.code === 'ENOENT')
+})
+
+test('A matching directory identity removes its whole tree', async t => {
+  const root = await name('tree')
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const target = path.join(root, 'cache')
+  await fs.mkdir(path.join(target, 'nested'), { recursive: true })
+  await fs.writeFile(path.join(target, 'nested', 'file.tmp'), 'x')
+  await deletePermanently(target, fileIdentity(await fs.lstat(target, { bigint: true })))
+  await assert.rejects(fs.lstat(target), error => error.code === 'ENOENT')
+})
+
+test('A replaced or unverifiable target is skipped, and the new file stays', async t => {
+  const root = await name('stale')
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const target = path.join(root, 'cache.tmp')
+  await fs.writeFile(target, 'original')
+  const stale = fileIdentity(await fs.lstat(target, { bigint: true }))
+  await fs.rename(target, path.join(root, 'original.tmp'))
+  await fs.writeFile(target, 'replacement')
+  await assert.rejects(deletePermanently(target, stale), error => error.code === 'ESTALE')
+  assert.equal(await fs.readFile(target, 'utf8'), 'replacement')
+  await assert.rejects(deletePermanently(target, undefined), error => error.code === 'ESTALE')
+  assert.equal(await fs.readFile(target, 'utf8'), 'replacement')
+})
+
+test('A symbolic link is never followed or deleted', async t => {
+  const root = await name('link')
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const real = path.join(root, 'real'), link = path.join(root, 'link')
+  await fs.mkdir(real)
+  await fs.writeFile(path.join(real, 'keep.txt'), 'keep')
+  // Windows only allows junctions without elevation, which lstat still reports as a link.
+  await fs.symlink(real, link, 'junction')
+  const identity = fileIdentity(await fs.lstat(link, { bigint: true }))
+  await assert.rejects(deletePermanently(link, identity), error => error.code === 'ESTALE')
+  assert.equal(await fs.readFile(path.join(real, 'keep.txt'), 'utf8'), 'keep')
+})

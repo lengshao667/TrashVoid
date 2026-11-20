@@ -62,6 +62,26 @@ test('Valid caution cache stays in the existing confirmation flow', async () => 
   assert.deepEqual(review.reviewIds, [])
 })
 
+test('Concurrent file checks preserve input order and never admit unreadable or changed entries', async () => {
+  const rows = Array.from({ length: 20 }, (_, i) => item(String(i), `C:\\Cache\\${i}.tmp`))
+  let active = 0, peak = 0
+  const review = await reviewCleanupCandidates(rows, { lstat: async target => {
+    const index = Number(path.win32.basename(target, '.tmp'))
+    peak = Math.max(peak, ++active)
+    try {
+      await new Promise(resolve => setTimeout(resolve, index % 2 ? 1 : 5))
+      if (index === 3) throw Error('missing')
+      if (index === 10) return { isFile: () => false, isSymbolicLink: () => false }
+      return fileStat
+    } finally { active-- }
+  } })
+  assert.ok(peak > 1 && peak <= 8)
+  assert.deepEqual(review.allowedIds, rows.filter((_, i) => i !== 3 && i !== 10).map(row => row.id))
+  assert.deepEqual(review.reviewIds, ['3', '10'])
+  assert.match(review.reasons['3'], /无法重新读取/)
+  assert.match(review.reasons['10'], /发生变化/)
+})
+
 test('Real cache classification never places sensitive probes in the safe deletion set', async () => {
   const riskyNames = [
     'wallet.dat', 'my.ppk', 'key.kdb', 'export.1pux', 'vpn.ovpn', 'secret.wallet',

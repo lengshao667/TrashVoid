@@ -5,7 +5,7 @@ app.setPath('userData', process.env.TV_CAPACITY_TEST_DATA)
 app.disableHardwareAcceleration()
 Object.defineProperty(app, 'isPackaged', { get: () => true })
 const blocked = process.env.TV_CAPACITY_TEST_BLOCK || 'index'
-if (!['index', 'drive', 'context', 'response'].includes(blocked)) throw Error('Unknown isolated prerequisite fixture')
+if (!['index', 'drive'].includes(blocked)) throw Error('Unknown isolated prerequisite fixture')
 const source = process.env.TV_CAPACITY_TEST_ASAR
 const samples = path.join(path.dirname(process.env.TV_CAPACITY_TEST_DATA), 'samples')
 global.capacityFixtureTrace = require('./unified-index-isolation.cjs').isolateUnifiedIndex(source, [samples], [], async config => {
@@ -27,10 +27,7 @@ advanced.listRegisteredApps = async () => []
 advanced.listWindowsAppxApps = async () => []
 require(path.join(source, 'electron/software-catalog.js')).listUserSoftware = async () => []
 require(path.join(source, 'electron/windows-residue.js')).createWindowsResidueAdapter = () => ({
-  registeredApps: async () => {
-    if (blocked === 'context') { global.capacityFixtureBlocked = 'context'; return new Promise(() => {}) }
-    return []
-  }
+  registeredApps: async () => []
 })
 global.capacityFixtureEnrichmentCalls = 0
 const recognition = require(path.join(source, 'electron/recognition-engine.js'))
@@ -38,24 +35,6 @@ const enrich = recognition.enrichRecognitionRows
 recognition.enrichRecognitionRows = (rows, options) => {
   global.capacityFixtureEnrichmentCalls += rows.length
   return enrich(rows, options)
-}
-if (blocked === 'response') {
-  const capacity = require(path.join(source, 'electron/capacity-session.js'))
-  const create = capacity.createCapacitySession
-  capacity.createCapacitySession = (...args) => {
-    const handle = create(...args)
-    handle.result.then(() => { global.capacityFixtureWorkerCompleted = true }, () => {})
-    return handle
-  }
-  const preferences = require(path.join(source, 'electron/space-advice-preferences.js'))
-  const createStore = preferences.createAdvicePreferenceStore
-  preferences.createAdvicePreferenceStore = (...args) => {
-    const store = createStore(...args), list = store.list; let reads = 0
-    return { ...store, list: () => {
-      if (++reads === 2) { global.capacityFixtureBlocked = 'response'; return new Promise(() => {}) }
-      return list()
-    } }
-  }
 }
 app.on('browser-window-created', (_event, window) => { window.hide(); window.on('ready-to-show', () => window.hide()) })
 require(path.join(process.env.TV_CAPACITY_TEST_ASAR, 'electron/main.js'))

@@ -30,9 +30,9 @@ export const SEARCH_GUIDES = {
       { label: 'Tavily 官方教程', url: 'https://docs.tavily.com/documentation/quickstart' }],
     steps: ['登录 Tavily 控制台，在 API Keys 中复制密钥。', '在这里选择 Tavily，粘贴密钥，保存搜索设置。', '点击“测试联网搜索”；返回网页结果后，再开启 AI 解释。']
   },
-  brave: {
-    links: [{ label: '获取 Brave Search 密钥', url: 'https://api-dashboard.search.brave.com/' },
-      { label: 'Brave 官方教程', url: 'https://api-dashboard.search.brave.com/documentation/guides/authentication' }],
-    steps: ['登录 Brave Search API 控制台，按官方要求开通搜索套餐并创建 API Key。', '在这里选择 Brave Search，粘贴搜索密钥，保存搜索设置。', '点击“测试联网搜索”；返回网页结果后，再开启 AI 解释。']
+  bocha: {
+    links: [{ label: '获取博查密钥', url: 'https://open.bochaai.com/' },
+      { label: '博查官网', url: 'https://bochaai.com/' }],
+    steps: ['登录博查控制台，创建 API Key（个人有免费额度，够日常用）。', '在这里选“博查（国内可直连）”，粘贴密钥，保存搜索设置。', '点击“测试联网搜索”；返回网页结果后，再开启 AI 解释。']
   }
 }

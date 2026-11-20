@@ -207,9 +207,12 @@ function enrichExplanation(input, original) {
   if (context.role) {
     const ownerPrefix = context.owner && !mentionsOwner(context.role.what, context.owner) ? context.owner + (context.role.ownerSpecific ? '的' : '相关目录中的') : ''
     const keepNarrowDownloadWording = original.source === 'narrow-folder-rule' && context.role.kind === 'personal-data'
+    // A bare type name is not enough for someone who does not repair PCs: say how to look inside.
+    const openableDetail = context.role.kind === 'document' ? '，打开能看到具体内容'
+      : context.role.kind === 'media-file' ? (/音频|音乐|视频/.test(context.role.what) ? '，打开就能播放' : '，打开就能查看内容') : ''
     // Spread the local explanation first so recognitionTier / recognitionConfidence /
     // recognitionBasis survive; the explicit keys below still override semantics.
-    return { ...original, kind: context.role.kind, owner: context.owner, what: keepNarrowDownloadWording ? original.what : context.role.completeDescription ? context.role.what : `${ownerPrefix}${context.role.what}。`,
+    return { ...original, kind: context.role.kind, owner: context.owner, what: keepNarrowDownloadWording ? original.what : context.role.completeDescription ? context.role.what : `${ownerPrefix}${context.role.what}${openableDetail}。`,
       result: keepNarrowDownloadWording ? original.result : context.role.result, source: 'context-rule', domain: context.role.domain, preserve: context.role.preserve === true,
       ...(context.role.cleanupRoute ? { cleanupRoute: context.role.cleanupRoute } : {}),
       ...(context.role.contextFormatKinds ? { contextFormatKinds: context.role.contextFormatKinds } : {}),
@@ -222,7 +225,7 @@ function enrichExplanation(input, original) {
     evidence: ['本地英文术语翻译，不代表已验证内容']
   }
   if (input?.type === 'folder' && !['known-directory', 'parent-context', 'unknown', 'application-folder'].includes(original.kind)) {
-    return { kind: 'unknown', what: '文件夹，不能仅凭文件夹名称确定其中内容。', result: '不建议直接删除，请先查看里面的文件。', source: 'context-rule', confidence: 0.3, evidence: ['对象类型为文件夹'] }
+    return { kind: 'unknown', what: '一个文件夹，看不出里面装了什么。', result: '删掉的话，里面的东西会一起没，现在还说不准有多重要。', source: 'context-rule', confidence: 0.3, evidence: ['对象类型为文件夹'] }
   }
   if (!context.owner) return original
   if (original.source === 'local-rule' &&

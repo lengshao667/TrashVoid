@@ -23,7 +23,7 @@ test('file operation errors use readable missing-file and permission explanation
 })
 test('active recognition pages share local-first control and no longer force a dashboard handoff', async () => {
   const read = file => fs.readFile(path.join(__dirname, '..', file), 'utf8')
-  for (const file of ['components/ApplicationManager.vue','views/SearchView.vue','views/SpaceView.vue','views/AdvancedView.vue','views/CleanupView.vue','views/DiskMonitorView.vue']) {
+  for (const file of ['components/ApplicationManager.vue','views/SearchView.vue','views/SpaceView.vue','views/AdvancedView.vue','views/DiskMonitorView.vue']) {
     const source = await read('src/' + file)
     assert.match(source, /LocalExplainButton/, file)
     assert.doesNotMatch(source, /<AiExplainButton|import AiExplainButton/, file)

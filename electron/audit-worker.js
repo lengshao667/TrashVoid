@@ -1,0 +1,7 @@
+const { parentPort, workerData } = require('node:worker_threads')
+const { quickAudit } = require('./quick-audit')
+const controller = new AbortController()
+parentPort.on('message', message => { if (message === 'abort') controller.abort() })
+quickAudit({ ...workerData, signal: controller.signal })
+  .then(result => parentPort.postMessage({ result }), error => parentPort.postMessage({ error: error.message }))
+  .finally(() => parentPort.close())

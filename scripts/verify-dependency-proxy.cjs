@@ -42,9 +42,13 @@ async function main() {
         global.GLOBAL_AGENT.NO_PROXY='127.0.0.1';
         assert.equal(await read(http,'http://127.0.0.1:${direct.address().port}/fixture'),'direct');
         console.log('proxy-compatible');})().catch(error=>{console.error(error.message);process.exitCode=1});`
-    child = spawn(process.execPath, ['-e', code], { windowsHide: true,
-      env: { ...process.env, GLOBAL_AGENT_HTTP_PROXY: 'http://127.0.0.1:' + proxy.address().port,
-        GLOBAL_AGENT_HTTPS_PROXY: 'http://127.0.0.1:' + proxy.address().port, GLOBAL_AGENT_NO_PROXY: '', NO_PROXY: '', no_proxy: '', NODE_EXTRA_CA_CERTS: cert }, stdio: ['ignore', 'pipe', 'pipe'] })
+    // The fixture installs its own proxy through GLOBAL_AGENT_*. Ambient system proxy
+    // variables (or NODE_USE_ENV_PROXY) would send the child's calls somewhere else, so
+    // they are removed here instead of being read as part of the dependency's behaviour.
+    const env = { ...process.env, GLOBAL_AGENT_HTTP_PROXY: 'http://127.0.0.1:' + proxy.address().port,
+      GLOBAL_AGENT_HTTPS_PROXY: 'http://127.0.0.1:' + proxy.address().port, GLOBAL_AGENT_NO_PROXY: '', NO_PROXY: '', no_proxy: '', NODE_EXTRA_CA_CERTS: cert }
+    for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NODE_USE_ENV_PROXY']) delete env[name]
+    child = spawn(process.execPath, ['-e', code], { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = '', errors = ''
     child.stdout.on('data', data => { output += data }); child.stderr.on('data', data => { errors += data })
     const timer = setTimeout(() => child.kill(), 15000)

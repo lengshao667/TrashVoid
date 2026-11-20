@@ -83,7 +83,9 @@ test('The visible inspector and AI retain the resolved plugin purpose over a pro
     recognitionEvidence: result.recognitionEvidence, resolvedExplanation: result.explanation })
   assert.match(result.explanation.what, /插件/)
   assert.equal(item.what, result.explanation.what)
-  assert.equal(item.impact, result.explanation.result)
+  assert.match(item.impact, /功能会失效|可能打不开/)
+  assert.doesNotMatch(item.impact, /建议/u)
+  assert.ok(item.advice && !/可以清|可以删/u.test(item.advice))
   assert.equal(features.localDescription, result.explanation.what)
 })
 

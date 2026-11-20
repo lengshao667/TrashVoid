@@ -61,9 +61,10 @@ function fixture(options = {}) {
     hashFile: async (target, stamp) => { if (options.hash) await options.hash(target, stamp); return nodes.get(normalize(target))?.content || '' },
     captureRecycleBinState: async () => ({ roots: ['C:\\$Recycle.Bin\\Fixture'], metadataPaths: [] }),
     findNewRecycleItems: async targets => bin.filter(item => targets.some(target => normalize(target) === normalize(item.originalPath))),
-    trashItem: async target => {
+    trashItem: async (target, identity) => {
       assert.ok([...records.values()].some(record => record.items.some(item => item.snapshot.path === target && item.hash)), 'hash and encrypted journal saved before trash')
       events.push('trash'); const item = nodes.get(normalize(target)), payloadPath = 'C:\\$Recycle.Bin\\Fixture\\$R' + bin.length
+      assert.equal(identity.ino, String(item.ino)); assert.equal(identity.dev, String(item.dev))
       add(payloadPath, 'file', item.content); nodes.delete(normalize(target)); bin.push({ originalPath: target, bytes: item.size, payloadPath })
       if (options.trash) await options.trash()
     },
@@ -194,6 +195,18 @@ test('journal saved before mutations; recycle and typed registry recovery surviv
   assert.equal(restored.restored, 4); assert.equal(restored.skipped, 0)
   assert.equal(f.snapshots.length, 2)
   assert.equal((await restoredManager.history()).records[0].pending, 0)
+})
+
+test('A moved residue file still schedules record updates if the recovery journal fails afterwards', async () => {
+  const updates = []
+  const f = fixture({ save: async (_journal, events) => { if (events.includes('trash')) throw Error('disk full') },
+    dependencies: { afterTrash: paths => updates.push(...paths) } })
+  const { preview } = await f.removed()
+  const item = preview.items.find(value => value.name === 'engine.dll')
+  const result = await f.manager.clean(preview.token, [item.id], 7)
+  assert.equal(result.cleaned, 1)
+  assert.match(result.warning, /恢复记录更新失败/)
+  assert.deepEqual(updates, [root + '\\engine.dll'])
 })
 
 test('initial backup failure leaves all files and registry intact', async () => {

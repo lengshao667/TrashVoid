@@ -57,6 +57,8 @@ test('Production cleanup handlers measure only their own verified manifest targe
   assert.match(main, /withDiskSpaceChange\(items\.map\(item => item\.root\)/)
   assert.match(main, /diskSpaceChange: result\.diskSpaceChange/)
   assert.match(main, /handle\('trashvoid:open-windows-storage-settings', \(\) => openWindowsStorageSettings/)
+  assert.match(main, /handle\('trashvoid:open-storage-settings', \(\) => openWindowsStorageSettings/)
   const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8')
   assert.match(preload, /openWindowsStorageSettings: \(\) => ipcRenderer\.invoke\('trashvoid:open-windows-storage-settings'\)/)
+  assert.match(preload, /openStorageSettings: \(\) => ipcRenderer\.invoke\('trashvoid:open-storage-settings'\)/)
 })

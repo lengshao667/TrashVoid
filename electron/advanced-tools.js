@@ -233,18 +233,20 @@ async function findLargeFiles(drive, options = {}) {
   if (shared && roots.length === 1) {
     const snapshot = await require('./unified-runtime').waitForIndex(shared, volumeRoot(roots[0]), options.signal)
     const release = shared.retain(snapshot)
+    let session
+    try { session = require('./file-read-session').createFileReadSession({ indexFilename: snapshot.filename }, { signal: options.signal }) }
+    catch (error) { release(); throw error }
+    let disposal
+    const dispose = () => disposal ||= session.dispose().finally(release)
     const loadPage = async (offset = 0, limit = 50) => {
-      const reader = require('./unified-index-store').indexReader(snapshot.filename)
-      try {
-        const page = reader.page(roots[0], { offset, limit })
+        const page = await session.request('page', { target: roots[0], offset, limit })
         return { ...page, items: page.items.map(file => ({ id: 'large-' + snapshot.generation + '-' + file.id,
           name: file.name, path: file.path, bytes: file.bytes, mtimeMs: file.mtimeMs, fileIdentity: file.fileIdentity,
           sizeGb: toGb(file.bytes), ...(options.lazyRecognition ? {} : explainAdvancedFile(file.path)) })) }
-      } finally { reader.close() }
     }
     let first
-    try { first = await loadPage() } catch (error) { release(); throw error }
-    return { ...first, loadPage, dispose: release, paged: true, scannedFiles: snapshot.state.files, partial: snapshot.state.partial,
+    try { first = await loadPage() } catch (error) { await dispose(); throw error }
+    return { ...first, loadPage, dispose, paged: true, scannedFiles: snapshot.state.files, partial: snapshot.state.partial,
       unreadable: snapshot.state.unreadable, source: 'unified', scopeLabel: shared.scopeManaged ? roots[0] : '所选磁盘完整文件清单', resultLimited: false,
       sourceNote: shared.scopeManaged ? `本次只检查 ${roots[0]}，全部结果可分页查看。` : '使用本盘统一完整扫描，全部结果可分页查看，不再次遍历磁盘。', scannedAt: snapshot.state.scannedAt }
   }
