@@ -1,0 +1,41 @@
+name: 清理规则建议
+description: 建议新增或修正某款软件的缓存清理规则
+title: "[Rule]: "
+labels: ["cleanup-rule"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认目标目录仅存放**可自动重建的缓存或临时文件**，不含聊天记录、账号登录态、Cookie、游戏存档或用户设置（规范见 `electron/rules/README.md`）。
+
+  - type: input
+    id: software
+    attributes:
+      label: 软件名称与版本
+      placeholder: 例如：Notion 3.x / 某常见桌面软件
+    validations:
+      required: true
+
+  - type: input
+    id: cache_path
+    attributes:
+      label: 缓存目录路径模式
+      placeholder: 例如：%APPDATA%\ExampleApp\Cache\Cache_Data（请隐去个人用户名）
+    validations:
+      required: true
+
+  - type: input
+    id: process_names
+    attributes:
+      label: 相关进程名（可选）
+      placeholder: 例如：ExampleApp.exe（清理前是否需要关闭软件）
+    validations:
+      required: false
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 安全依据与官方来源链接
+      placeholder: 说明为什么删除该目录内容是安全且可重建的，最好附带官方文档或社区说明链接。
+    validations:
+      required: true

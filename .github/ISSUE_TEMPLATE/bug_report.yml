@@ -1,0 +1,69 @@
+name: Bug 报告
+description: 反馈程序异常、界面错位或清理结果不符合预期的问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！如涉及**严重误删风险或安全漏洞**，请改用仓库的 [Security Advisories](https://github.com/lengshao667/TrashVoid/security/advisories/new) 私密提交。
+
+  - type: input
+    id: app_version
+    attributes:
+      label: TrashVoid 版本
+      placeholder: 例如：v0.1.0（或具体 commit 哈希）
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: Windows 版本
+      placeholder: 例如：Windows 11 24H2 (x64)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 涉及模块
+      options:
+        - 日常清理
+        - AI 发现缓存 / 文件识别
+        - 应用管理 / 卸载残留
+        - 空间分析（空间 / 重复文件 / 大文件）
+        - 文件搜索 / 回收站
+        - 磁盘监管
+        - 更多（开机启动项 / 冷门技巧 / 新手指引）
+        - 安装包 / 启动问题
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 ……
+        2. 点击 ……
+        3. 看到 ……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: 预期行为与实际表现
+      placeholder: 简要说明本来应该怎样，以及实际发生了什么。
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图或补充信息（可选）
+      placeholder: 请注意在截图中遮挡个人隐私路径或密钥信息。
+    validations:
+      required: false

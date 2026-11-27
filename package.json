@@ -2,7 +2,26 @@
   "name": "trashvoid-app",
   "version": "0.1.0",
   "private": true,
-  "description": "TrashVoid 磁盘清理助手",
+  "license": "GPL-3.0-only",
+  "author": "lengshao667",
+  "description": "面向 Windows 的克制、安全、可视化磁盘清理与空间管理助手",
+  "homepage": "https://github.com/lengshao667/TrashVoid#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lengshao667/TrashVoid.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lengshao667/TrashVoid/issues"
+  },
+  "keywords": [
+    "windows",
+    "disk-cleaner",
+    "storage-manager",
+    "electron",
+    "vue3",
+    "ai",
+    "trashvoid"
+  ],
   "main": "electron/main.js",
   "scripts": {
     "dev": "vite",

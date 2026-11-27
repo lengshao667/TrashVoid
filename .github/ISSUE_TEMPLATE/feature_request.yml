@@ -1,0 +1,28 @@
+name: 功能建议
+description: 提出新功能想法或交互体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 希望解决什么问题？
+      placeholder: 描述你在使用磁盘清理或空间管理时遇到的痛点。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的实现方式
+      placeholder: 描述你理想中的交互、入口或行为方式。
+    validations:
+      required: true
+
+  - type: textarea
+    id: safety
+    attributes:
+      label: 安全性与边界考虑（可选）
+      placeholder: 如果涉及文件删除、系统设置或第三方软件数据，是否可能误伤个人资料？
+    validations:
+      required: false

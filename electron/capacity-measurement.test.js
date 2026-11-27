@@ -33,10 +33,9 @@ test('An actual Windows sparse file is reported as logical file size, not alloca
 
 test('Space UI explicitly distinguishes directory file size from actual disk usage', async () => {
   const source = await fs.readFile(path.join(__dirname, '../src/views/SpaceView.vue'), 'utf8')
-  assert.match(source, /文件大小合计/)
-  assert.match(source, /目录按文件大小统计，不等于实际占用/)
+  assert.match(source, /本次找到的文件共/)
+  assert.match(source, /按文件大小看分布，不代表能释放的空间/)
   assert.match(source, /<span>文件大小<\/span>/)
-  assert.match(source, /所选范围文件大小合计/)
-  assert.match(source, /v-if="capacitySnapshot\.wholeDrive"/)
+  assert.match(source, /Windows 已用/)
   assert.match(source, /root: scanScope\.value\.trim\(\)/)
 })
