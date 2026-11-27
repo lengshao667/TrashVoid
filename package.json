@@ -4,7 +4,7 @@
   "private": true,
   "license": "GPL-3.0-only",
   "author": "lengshao667",
-  "description": "面向 Windows 的克制、安全、可视化磁盘清理与空间管理助手",
+  "description": "面向 Windows 的开源磁盘清理、C 盘空间管理与后台磁盘监管助手",
   "homepage": "https://github.com/lengshao667/TrashVoid#readme",
   "repository": {
     "type": "git",
@@ -16,7 +16,9 @@
   "keywords": [
     "windows",
     "disk-cleaner",
+    "c-drive-cleaner",
     "storage-manager",
+    "disk-monitor",
     "electron",
     "vue3",
     "ai",
@@ -90,7 +92,9 @@
       "installerIcon": "build/trashvoid.ico",
       "uninstallerIcon": "build/trashvoid.ico",
       "oneClick": false,
-      "perMachine": true,
+      "perMachine": false,
+      "selectPerMachineByDefault": true,
+      "allowElevation": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
