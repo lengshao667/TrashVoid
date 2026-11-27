@@ -22,7 +22,7 @@ function workerAudit(options, signal) {
   })
 }
 
-function createAuditCache({ directory, exclusions, scan = workerAudit, onChanged = () => {}, gate } = {}) {
+function createAuditCache({ directory, exclusions, customRules = () => [], scan = workerAudit, onChanged = () => {}, gate } = {}) {
   const location = () => typeof directory === 'function' ? directory() : directory
   const filename = () => path.join(location(), 'quick-audit.json')
   const lock = gate || createFileOperationGate({ directory: location, filename: 'audit-cache.lock' })
@@ -52,7 +52,7 @@ function createAuditCache({ directory, exclusions, scan = workerAudit, onChanged
     controller = new AbortController(); pendingDrive = drive
     const signal = controller.signal
     pending = lock.run(async () => {
-      const result = { ...await scan({ drive, exclusions: await exclusions() }, signal), drive }
+      const result = { ...await scan({ drive, exclusions: await exclusions(), customRules: await customRules() }, signal), drive }
       if (signal.aborted || disposed) throw Error('审查已停止。')
       if (!await shouldContinue()) return null
       await write(result)
@@ -65,7 +65,11 @@ function createAuditCache({ directory, exclusions, scan = workerAudit, onChanged
     await cancel()
     await lock.run(async () => { const result = await read(); if (result) await write({ ...result, stale: true }) })
   }
-  return { read, refresh, invalidate, cancel, busy: () => Boolean(pending),
+  async function clear() {
+    await cancel()
+    await lock.run(() => fs.rm(filename(), { force: true }))
+  }
+  return { read, refresh, invalidate, clear, cancel, busy: () => Boolean(pending),
     async dispose() { disposed = true; await cancel() } }
 }
 

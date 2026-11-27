@@ -15,6 +15,93 @@ const REGENERABLE_CACHE_EXTENSIONS = new Set([
 // .exe/.com/.scr/.ocx/.cpl are not represented in `knownFileExtensions`, so this
 // explicit set is the authoritative guard for the name-based crash-dump guess.
 const PROGRAM_CLASS_EXTENSIONS = new Set(['.exe', '.dll', '.sys', '.msi', '.com', '.scr', '.ocx', '.cpl'])
+const PERSONAL_OR_SECRET_EXTENSIONS = new Set([
+  '.1pif', '.1pux', '.aep', '.agilekeychain', '.blend', '.cer', '.csproj', '.dbx',
+  '.doc', '.docx', '.dwg', '.kdb', '.key', '.keychain', '.keychain-db', '.mdb',
+  '.msf', '.olk', '.olm', '.opvault', '.ovpn', '.pdf', '.pem', '.pfx', '.ppk',
+  '.ppt', '.pptx', '.prproj', '.psafe3', '.psd', '.sav', '.save', '.sln', '.tblk',
+  '.uproject', '.vcxproj', '.vdi', '.vmdk', '.wallet', '.wps', '.xls', '.xlsx'
+])
+
+function explainAuditedCachePath(lowerPath, extension, extensionEvidence) {
+  if (PERSONAL_OR_SECRET_EXTENSIONS.has(extension)) return null
+  const audited = (fields) => createExplanation({ source: 'audited-cache-rule', ...fields })
+  if (/\\netease\\cloudmusic\\update\\/.test(lowerPath)) {
+    return audited({ kind: 'update-package', what: '网易云音乐客户端下载的更新安装包缓存。',
+      result: '不影响已安装的客户端和已下载歌曲，下次更新时会重新下载。', confidence: 0.96,
+      evidence: ['位于网易云音乐 update 更新缓存目录', extensionEvidence] })
+  }
+  if (/\\netease\\cloudmusic\\cache\\cache\\/.test(lowerPath)) {
+    return audited({ kind: 'application-cache', what: '网易云音乐在线听歌保存的临时音频缓存。',
+      result: '不影响已下载歌曲与账号，下次听歌会重新联网缓冲。', confidence: 0.96,
+      evidence: ['位于网易云音乐 Cache\\Cache 音频缓存目录', extensionEvidence] })
+  }
+  if (/\\baidu\\baidunetdisk\\autoupdate\\download\\/.test(lowerPath)) {
+    return audited({ kind: 'update-package', what: '百度网盘自动更新下载的安装包缓存。',
+      result: '不影响网盘文件和客户端运行，下次检查更新时会按需重新下载。', confidence: 0.96,
+      evidence: ['位于百度网盘 AutoUpdate\\Download 目录', extensionEvidence] })
+  }
+  if (/\\(microsoft\\edge|google\\chrome)\\user data\\component_crx_cache\\/.test(lowerPath)) {
+    return audited({ kind: 'update-package', what: '浏览器内置组件更新留下的扩展包缓存。',
+      result: '不影响收藏夹、密码和已安装扩展，浏览器会按需重新获取。', confidence: 0.96,
+      evidence: ['位于浏览器 component_crx_cache 目录', extensionEvidence] })
+  }
+  if (/\\(microsoft\\edge|google\\chrome)\\user data\\(grshadercache|graphitedawncache)\\/.test(lowerPath)) {
+    return audited({ kind: 'shader-cache', what: '浏览器保存的图形着色器渲染缓存。',
+      result: '删除后浏览器会按需重新生成，首次渲染部分页面可能稍慢。', confidence: 0.97,
+      evidence: ['位于浏览器着色器缓存目录', extensionEvidence] })
+  }
+  if (/\\microsoft\\windows\\inetcache\\/.test(lowerPath)) {
+    return audited({ kind: 'browser-cache', what: 'Windows 系统网络组件（WinINET）保存的临时网页缓存。',
+      result: '删除后系统与相关应用会按需重新下载，不影响文档与账号。', confidence: 0.95,
+      evidence: ['位于 Windows INetCache 目录', extensionEvidence] })
+  }
+  if (/\\deliveryoptimization\\cache\\/.test(lowerPath)) {
+    return audited({ kind: 'windows-update-cache', what: 'Windows 传递优化保存的系统更新分发缓存。',
+      result: '删除后系统需要更新时会重新下载，不影响已安装的更新。', confidence: 0.97,
+      evidence: ['位于 Windows DeliveryOptimization\\Cache 目录', extensionEvidence] })
+  }
+  if (/\\douyin\\(cache|code cache|gpucache|ttnetcache\\disk_cache)\\/.test(lowerPath)) {
+    return audited({ kind: 'application-cache', what: '抖音电脑版保存的页面、脚本或媒体网络缓存。',
+      result: '不影响账号、收藏和发布内容，下次打开时会重新加载。', confidence: 0.96,
+      evidence: ['位于抖音客户端专用缓存目录', extensionEvidence] })
+  }
+  if (/\\jianyingpro\\user data\\cache\\(effect|dynamicdownloader)\\/.test(lowerPath)) {
+    return audited({ kind: 'application-cache', what: '剪映专业版下载的特效与在线素材缓存。',
+      result: '不会删除本地剪辑草稿和导出视频，使用对应特效时会重新下载。', confidence: 0.95,
+      evidence: ['位于剪映专业版素材缓存子目录', extensionEvidence] })
+  }
+  if (/\\tencent\\(xwechat\\log|wxwork\\log|wemeet\\global\\logs)\\/.test(lowerPath) && ['.log', '.xlog'].includes(extension)) {
+    return audited({ kind: 'log-file', what: '通讯或会议软件自动记录的运行诊断日志。',
+      result: '删除不影响聊天记录、文件与账号，软件会继续写入新日志。', confidence: 0.96,
+      evidence: ['位于软件专用日志目录', extensionEvidence] })
+  }
+  if (/\\microsoft\\office\\16\.0\\wef\\/.test(lowerPath)) {
+    return audited({ kind: 'application-cache', what: 'Microsoft Office 加载项保存的网页资源缓存。',
+      result: '不影响本地文档和 Office 设置，重新打开加载项时会重新生成。', confidence: 0.95,
+      evidence: ['位于 Office Wef 网页缓存目录', extensionEvidence] })
+  }
+  if (/\\(bilibili|dingtalk|larkshell)\\(cache|code cache|gpucache)\\/.test(lowerPath)
+    || /\\kingsoft\\wps office\\cache\\/.test(lowerPath)
+    || /\\adobe\\common\\media cache files\\/.test(lowerPath)) {
+    return audited({ kind: 'application-cache', what: '桌面软件保存的可重建界面或媒体缓存。',
+      result: '不影响账号、文档与个人设置，再次使用时软件会按需重新生成。', confidence: 0.95,
+      evidence: ['位于已核对的软件专用缓存目录', extensionEvidence] })
+  }
+  if (/\\(electron|electron-builder)\\cache\\/.test(lowerPath)
+    || /\\pnpm-cache\\/.test(lowerPath)
+    || /\\yarn\\cache\\/.test(lowerPath)
+    || /\\uv\\cache\\/.test(lowerPath)
+    || /\\nuget\\v3-cache\\/.test(lowerPath)
+    || /\\code\\cacheddata\\/.test(lowerPath)
+    || /\\jetbrains\\[^\\]+\\caches\\/.test(lowerPath)
+    || /\\google\\androidstudio[^\\]*\\caches\\/.test(lowerPath)) {
+    return audited({ kind: 'application-cache', what: '开发工具或 IDE 保存的下载缓存与可重建索引缓存。',
+      result: '不影响项目源码与设置，下次构建或打开项目时会按需重新下载或重建索引。', confidence: 0.96,
+      evidence: ['位于已核对的开发工具缓存目录', extensionEvidence] })
+  }
+  return null
+}
 
 function createExplanation({ kind, what, result, source = 'local-rule', confidence, evidence }) {
   return annotateExplanation({
@@ -114,6 +201,11 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
     }
   }
 
+  if (type !== 'folder') {
+    const auditedCache = explainAuditedCachePath(lowerPath, extension, extensionEvidence)
+    if (auditedCache) return auditedCache
+  }
+
   const componentExtensions = new Set(['.exe', '.dll', '.sys', '.node', '.pyd', '.ocx'])
   if (componentExtensions.has(extension)) {
     const componentName = winPath.basename(resolvedName, extension)
@@ -192,6 +284,17 @@ function explainFile({ name, path: targetPath, type, parentWhat, parentResult } 
       result: '删除后通常会重新生成，首次启动游戏或进入场景时可能出现短暂卡顿。',
       confidence: 0.96,
       evidence: ['名称或路径包含 shader cache']
+    })
+  }
+
+  const npmCachePath = lowerPath.match(/\\npm-cache\\_cacache\\(.+)$/)
+  if (npmCachePath && require('./cache-file-layout').cacheFileLayoutAllows('npm-cacache', npmCachePath[1])) {
+    return createExplanation({
+      kind: 'application-cache',
+      what: 'npm 保存的下载缓存。',
+      result: '需要时 npm 会重新下载。离线安装可能需要这些缓存。',
+      confidence: 0.98,
+      evidence: ['位于 npm 下载缓存目录，文件路径符合 npm 缓存布局']
     })
   }
 

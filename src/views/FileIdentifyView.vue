@@ -2,7 +2,7 @@
 import FileInspector from '../components/FileInspector.vue'
 
 defineProps({ disabled: Boolean })
-defineEmits(['changed', 'started'])
+defineEmits(['started'])
 </script>
 
 <template>
@@ -11,7 +11,7 @@ defineEmits(['changed', 'started'])
       <h1>文件识别</h1>
     </header>
     <section class="workspace-panel identify-panel">
-      <FileInspector workspace :disabled="disabled" @changed="$emit('changed')" @started="$emit('started')" />
+      <FileInspector workspace :disabled="disabled" @started="$emit('started')" />
     </section>
   </main>
 </template>

@@ -24,17 +24,37 @@ function softwareNames(value) {
 
 function validateSearchTerm(value = '') {
   if (typeof value !== 'string') throw new Error('搜索关键词格式无效')
-  const text = value.trim().replace(/\s+/g, ' ')
+  const text = value.trim()
   if (text.length > 100 || /[\\/:\x00-\x1f]/.test(text)) throw new Error('请填写100字以内的软件名或关键词，不要填写完整路径')
   return text
 }
+function hasConflictingSearchFormat(features) {
+  return ['.material', '.xshader'].includes(features.extension) &&
+    ['media-file', 'archive', 'executable', 'program-resource'].includes(features.formatKind)
+}
+
+function productIdentityQuery(features, includePublisher = true) {
+  if (features.recognitionTier !== 'self-reported-product' || features.identityConflict) return ''
+  const quote = value => {
+    const text = String(value || '').replace(/[\r\n<>"'\x60]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100)
+    return text ? '"' + text + '"' : ''
+  }
+  const name = quote(features.productIdentity?.name)
+  const publisher = includePublisher && quote(features.productIdentity?.publisher)
+  return name ? [name, publisher].filter(Boolean).join(' ') : ''
+}
+
 function searchQuery(features = {}, searchTerm = '') {
+  const custom = validateSearchTerm(searchTerm)
+  if (custom) return custom
+  if (hasConflictingSearchFormat(features)) return ''
+  const focused = productIdentityQuery(features)
+  if (focused) return focused
   const parts = []
   const add = value => {
     const text = String(value || '').replace(/[\r\n<>"'`]/g, ' ').replace(/\s+/g, ' ').trim()
     if (text && text !== '未确定' && text !== '未知' && text !== '不适用（文件夹）') parts.push(text.slice(0, 100))
   }
-  add(validateSearchTerm(searchTerm))
   add(features.software)
   if (features.productIdentity && !features.identityConflict) add(features.productIdentity.publisher)
   if (features.objectType === '应用') {
@@ -177,4 +197,4 @@ async function searchWeb(provider, key, query, transportOrSignal = requestJson, 
   return normalizeResults(provider, data)
 }
 
-module.exports = { SEARCH_PROVIDERS, searchQuery, searchWeb, normalizeResults, rankSearchResults, softwareNames, validateSearchTerm, MAX_QUERY, MAX_RESULTS }
+module.exports = { SEARCH_PROVIDERS, searchQuery, hasConflictingSearchFormat, productIdentityQuery, searchWeb, normalizeResults, rankSearchResults, softwareNames, validateSearchTerm, MAX_QUERY, MAX_RESULTS }

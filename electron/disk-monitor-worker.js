@@ -22,8 +22,8 @@ async function run() {
     db?.exec('BEGIN;')
     const now = Date.now()
     let result = workerData.operation === 'last-check' ? { at: stateOf(db)?.at ?? null }
-      : workerData.operation === 'details' ? monitorDetails(db, workerData.input, now) : monitorReport(db, workerData.input, now, { includeEvidence: true })
-    if (db && ['report', 'details'].includes(workerData.operation)) result = await verifyMonitorView(db, workerData.input, result, { details: workerData.operation === 'details', now })
+      : workerData.operation === 'details' ? monitorDetails(db, workerData.input, now) : monitorReport(db, workerData.input, now, { includeEvidence: !workerData.input.comparisonId })
+    if (db && !workerData.input?.comparisonId && ['report', 'details'].includes(workerData.operation)) result = await verifyMonitorView(db, workerData.input, result, { details: workerData.operation === 'details', now })
     db?.exec('COMMIT;')
     return result
   }

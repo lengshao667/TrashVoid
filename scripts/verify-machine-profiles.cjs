@@ -6,7 +6,7 @@ const { performance } = require('node:perf_hooks')
 const { virtualFs, loadScanner } = require('./fixtures/capacity-virtual-fs.cjs')
 const { explainFile } = require('../electron/file-explainer')
 const { fileActionPolicy } = require('../electron/file-action-policy')
-const { createAiService } = require('../electron/ai-explainer')
+const { createAiService } = require('./fixtures/legacy-ai-service.cjs')
 
 async function main() {
   const output = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-machine-profiles-'))

@@ -2,12 +2,15 @@ const { hashFileSnapshot, validateFileSnapshot, prepareIgnoredExclusions } = req
 const path = require('node:path')
 const { fileActionPolicy } = require('./file-action-policy')
 
-async function trashDuplicateGroup(group, keepPath, trashItem, { exclusions = [], apps, signal } = {}) {
+async function trashDuplicateGroup(group, keepPath, trashItem, { exclusions = [], apps, signal, deletePaths = null } = {}) {
   if (!group?.files?.includes(keepPath) || !/^[a-f0-9]{64}$/i.test(group.hash || '')) throw new Error('重复文件结果已失效，请重新查找。')
   const copies = group.files.map(target => group.copies?.find(copy => copy.path === target))
   if (copies.some(copy => !copy)) throw new Error('副本信息不完整，请重新查找。')
-  const keeper = copies.find(copy => copy.path === keepPath), others = copies.filter(copy => copy.path !== keepPath)
-  if (!others.length || others.some(copy => copy.canDelete !== true)) throw new Error('包含已保护或无法核实的副本，请重新检查。')
+  const selectedTargets = Array.isArray(deletePaths) ? new Set(deletePaths.filter(value => typeof value === 'string' && value.length > 0)) : null
+  if (selectedTargets && (!selectedTargets.size || selectedTargets.has(keepPath))) throw new Error('请选择除保留文件以外的副本。')
+  const keeper = copies.find(copy => copy.path === keepPath)
+  const others = selectedTargets ? copies.filter(copy => selectedTargets.has(copy.path)) : copies.filter(copy => copy.path !== keepPath)
+  if (!others.length || (selectedTargets && others.length !== selectedTargets.size) || others.some(copy => copy.canDelete !== true)) throw new Error('包含已保护或无法核实的副本，请重新检查。')
 
   // Finish every hash comparison before the first move, including the retained copy.
   const snapshots = new Map()

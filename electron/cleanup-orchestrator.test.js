@@ -55,7 +55,7 @@ test('Main cleanup orchestration never sends needs-review items to the trash eng
   assert.equal(result.results.find(item => item.id === 'secret').status, 'needs-review')
 })
 
-test('Direct cleanup hands the permanent deleter to the engine and never allows caution', async () => {
+test('Direct cleanup hands the permanent deleter to the engine and forwards explicit caution consent', async () => {
   let seen
   await trashReviewedItems([], {
     trashSafeItems: async (items, remove, progress, options) => {
@@ -69,9 +69,24 @@ test('Direct cleanup hands the permanent deleter to the engine and never allows 
     listRunningServiceNames: async () => []
   }, { allowCaution: true, deleteMode: 'direct' })
   assert.equal(seen.options.deleteMode, 'direct')
-  assert.equal(seen.options.allowCaution, false)
+  assert.equal(seen.options.allowCaution, true)
   assert.equal(typeof seen.options.deleteItem, 'function')
   assert.equal(seen.remove, seen.options.deleteItem)
+})
+
+test('Only permission failures in review contribute to the Windows cleanup handoff', async () => {
+  const items = ['protected', 'busy'].map(id => ({ id, path: 'C:\\Cache\\' + id + '.tmp',
+    itemKind: 'file', type: 'cache', risk: 'safe', explanationKind: 'temporary-file' }))
+  const outcome = await trashReviewedItems(items, {
+    lstat: async target => { throw Object.assign(Error('fixture'), { code: target === items[0].path ? 'EACCES' : 'EBUSY' }) },
+    trashSafeItems: async candidates => {
+      assert.deepEqual(candidates, [])
+      return { count: 0, bytes: 0, failed: 0, results: [] }
+    }
+  })
+  assert.deepEqual(outcome.skipped.map(item => item.path), [items[0].path])
+  assert.equal(outcome.failed, 1)
+  assert.equal(outcome.results.find(item => item.id === 'busy').status, 'needs-review')
 })
 
 test('Direct cleanup refuses to run without a permanent deleter', async () => {

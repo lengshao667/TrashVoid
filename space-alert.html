@@ -40,12 +40,19 @@ body {
 .card-icon { display: grid; place-items: center; }
 
 .mascot {
-  width: 68px;
-  height: 68px;
-  border-radius: 50%;
-  object-fit: cover;
-  background: #fff;
-  box-shadow: 0 2px 8px rgba(22, 35, 58, 0.12);
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  animation: alert-float 3.6s ease-in-out infinite;
+}
+
+@keyframes alert-float {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  50% { transform: translateY(-4px) rotate(4deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot { animation: none; }
 }
 
 .card-text h1 {
@@ -106,7 +113,7 @@ button {
   <body>
     <main class="card" role="alertdialog" aria-labelledby="alert-title" aria-describedby="alert-detail">
       <div class="card-icon" aria-hidden="true">
-        <img class="mascot" src="./src/assets/trashvoid-mascot-pearl.jpg" alt="" />
+        <img class="mascot" src="./src/assets/trashvoid-mascot-pearl.png" alt="" />
       </div>
       <div class="card-text">
         <h1 id="alert-title">TrashVoid 提醒你</h1>

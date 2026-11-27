@@ -3,234 +3,818 @@
   "rules": [
     {
       "id": "windows.temp",
-      "revision": 4,
+      "revision": 5,
       "label": "Windows 临时文件",
       "category": "system-cache",
       "risk": "safe",
       "minAgeHours": 24,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%WINDIR%\\Temp", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\Temp",
+        "operation": "delete-children"
+      },
       "what": "Windows 和软件运行时保存在系统临时目录中的文件。",
       "result": "正在使用的文件会自动跳过，其余内容通常可以重新生成。",
       "plainSummary": "这是 Windows 和软件至少一天前留下的系统临时文件，建议删除；正在使用的内容会自动跳过。",
-      "source": { "name": "Microsoft Support：Windows 存储清理建议", "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "正反路径样本、真实目录只读扫描、回收站移动测试", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%WINDIR%\\Temp\\trashvoid-test.tmp"], "negative": ["%WINDIR%\\System32\\kernel32.dll"] }
+      "source": {
+        "name": "Microsoft Support：Windows 存储清理建议",
+        "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "正反路径样本、真实目录只读扫描、回收站移动测试",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\Temp\\trashvoid-test.tmp"
+        ],
+        "negative": [
+          "%WINDIR%\\System32\\kernel32.dll"
+        ]
+      }
     },
     {
       "id": "windows.user-temp",
-      "revision": 4,
-      "label": "用户临时文件",
+      "revision": 8,
+      "label": "用户临时文件（Temp）",
       "category": "system-cache",
       "risk": "safe",
-      "minAgeHours": 24,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%TEMP%", "operation": "delete-children" },
+      "minAgeHours": 6,
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%TEMP%",
+        "operation": "delete-children"
+      },
       "what": "当前用户的软件在临时目录中留下的工作文件。",
       "result": "关闭相关软件后通常可以重新生成，不会删除文档、图片和下载文件。",
-      "plainSummary": "这是当前用户的软件至少一天前留下的临时文件，建议关闭正在使用的软件后删除。",
-      "source": { "name": "Microsoft Support：Windows 临时文件清理", "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows 用户临时目录", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "正反路径样本、当前用户 TEMP 真实只读扫描、占用文件跳过测试", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%TEMP%\\trashvoid-test.tmp"], "negative": ["%PROFILE%\\Documents\\notes.txt"] }
+      "plainSummary": "用户 Temp 内的普通文件可清理。最近 6 小时内改动过或用途需核对的文件须确认后移入回收站。",
+      "source": {
+        "name": "Microsoft Support：Windows 临时文件清理",
+        "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows 用户临时目录",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26300",
+        "method": "正反路径样本、当前用户 TEMP 真实只读扫描、占用文件跳过测试；26300 使用隔离 TEMP 样本核对年龄、保护项及清理前复核",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%TEMP%\\trashvoid-test.tmp"
+        ],
+        "negative": [
+          "%PROFILE%\\Documents\\notes.txt"
+        ]
+      }
     },
     {
       "id": "windows.local-temp",
-      "revision": 4,
+      "revision": 5,
       "label": "软件临时文件",
       "category": "system-cache",
       "risk": "safe",
       "minAgeHours": 24,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%LOCALAPPDATA%\\Temp", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Temp",
+        "operation": "delete-children"
+      },
       "what": "当前用户安装的软件保存在本地临时目录中的工作文件。",
       "result": "删除后软件会按需重新生成，正在使用的文件会自动跳过。",
       "plainSummary": "这是软件至少一天前保存在本地临时目录中的文件，建议删除；正在使用的内容会自动跳过。",
-      "source": { "name": "Microsoft Support：Windows 临时文件清理", "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows LocalAppData 临时目录", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "正反路径样本、目录别名去重、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Temp\\trashvoid-test.tmp"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Credentials\\credential.dat"] }
+      "source": {
+        "name": "Microsoft Support：Windows 临时文件清理",
+        "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows LocalAppData 临时目录",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "正反路径样本、目录别名去重、真实目录只读扫描",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Temp\\trashvoid-test.tmp"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Credentials\\credential.dat"
+        ]
+      }
     },
     {
       "id": "windows.update-download-cache",
-      "revision": 5,
+      "revision": 6,
       "label": "Windows 更新下载缓存",
       "category": "update-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%WINDIR%\\SoftwareDistribution\\Download", "operation": "delete-children" },
-      "serviceNames": ["wuauserv", "TrustedInstaller"],
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\SoftwareDistribution\\Download",
+        "operation": "delete-children"
+      },
+      "serviceNames": [
+        "wuauserv",
+        "TrustedInstaller"
+      ],
       "requiresServicesStopped": true,
       "what": "Windows 更新下载后保留的安装缓存。",
       "result": "需要时 Windows 会重新下载；正在安装更新时相关文件会被占用并自动跳过。",
       "plainSummary": "这是 Windows 更新下载缓存，正在更新时不建议处理；确认当前没有安装更新后可以删除，需要时系统会重新下载。",
-      "source": { "name": "Microsoft Support：为 Windows 更新释放空间", "url": "https://support.microsoft.com/en-us/windows/free-up-space-for-windows-updates-429b12ba-f514-be0b-4924-ca6d16fa1d65", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows Update", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "正反路径样本、真实目录只读扫描、需确认门禁、扫描与清理前服务状态复查", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%WINDIR%\\SoftwareDistribution\\Download\\update.cab"], "negative": ["%WINDIR%\\SoftwareDistribution\\DataStore\\DataStore.edb"] }
+      "source": {
+        "name": "Microsoft Support：为 Windows 更新释放空间",
+        "url": "https://support.microsoft.com/en-us/windows/free-up-space-for-windows-updates-429b12ba-f514-be0b-4924-ca6d16fa1d65",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Update",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "正反路径样本、真实目录只读扫描、需确认门禁、扫描与清理前服务状态复查",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\SoftwareDistribution\\Download\\update.cab"
+        ],
+        "negative": [
+          "%WINDIR%\\SoftwareDistribution\\DataStore\\DataStore.edb"
+        ]
+      }
     },
     {
       "id": "windows.thumbnail-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Windows 缩略图缓存",
       "category": "system-cache",
       "risk": "safe",
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
       "target": {
         "template": "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer",
         "operation": "delete-matches",
-        "includePatterns": ["thumbcache_*.db"]
+        "includePatterns": [
+          "thumbcache_*.db"
+        ]
       },
       "what": "Windows 为图片和视频预览生成的缩略图数据库。",
       "result": "不会删除原始图片和视频，之后浏览文件夹时系统会重新生成缩略图。",
       "plainSummary": "这是 Windows 缩略图缓存，建议删除；原始图片和视频不会受影响。",
-      "source": { "name": "Microsoft Support：Windows 临时文件清理", "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows Explorer 缩略图缓存", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "thumbcache 文件名白名单、反向文件名样本、真实路径范围验证", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer\\thumbcache_256.db"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer\\iconcache_256.db"] }
+      "source": {
+        "name": "Microsoft Support：Windows 临时文件清理",
+        "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Explorer 缩略图缓存",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "thumbcache 文件名白名单、反向文件名样本、真实路径范围验证",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer\\thumbcache_256.db"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer\\iconcache_256.db"
+        ]
+      }
     },
     {
       "id": "windows.directx-shader-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "DirectX 着色器缓存",
       "category": "app-cache",
       "risk": "safe",
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%LOCALAPPDATA%\\D3DSCache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\D3DSCache",
+        "operation": "delete-children"
+      },
       "what": "游戏和图形软件为加快画面加载保存的 DirectX 着色器缓存。",
       "result": "不会删除游戏和存档，第一次重新运行相关程序时可能短暂重新编译。",
       "plainSummary": "这是 DirectX 着色器缓存，建议删除；游戏和存档不会受影响。",
-      "source": { "name": "Microsoft Support：Windows 临时文件清理", "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "DirectX 着色器缓存", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "正反路径样本、D3DSCache 真实目录只读扫描、路径越界测试", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\D3DSCache\\shader.bin"], "negative": ["%LOCALAPPDATA%\\Packages\\game\\save.dat"] }
+      "source": {
+        "name": "Microsoft Support：Windows 临时文件清理",
+        "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "DirectX 着色器缓存",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "正反路径样本、D3DSCache 真实目录只读扫描、路径越界测试",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\D3DSCache\\shader.bin"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Packages\\game\\save.dat"
+        ]
+      }
     },
     {
       "id": "windows.user-crash-dumps",
-      "revision": 4,
+      "revision": 5,
       "label": "软件崩溃转储",
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 168,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
       "target": {
         "template": "%LOCALAPPDATA%\\CrashDumps",
         "operation": "delete-matches",
-        "includePatterns": ["*.dmp"]
+        "includePatterns": [
+          "*.dmp"
+        ]
       },
       "what": "软件崩溃时保存的诊断文件，用于开发者分析故障。",
       "result": "删除不会影响软件日常使用，但之后无法用这些文件排查对应的旧故障。",
       "plainSummary": "这是至少一周前的软件崩溃诊断文件；如果不准备排查旧故障，确认后可以删除。",
-      "source": { "name": "Microsoft Learn：收集用户模式崩溃转储", "url": "https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows Error Reporting LocalDumps", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "仅匹配 .dmp、反向扩展名样本、需确认门禁测试", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\CrashDumps\\app.exe.1234.dmp"], "negative": ["%LOCALAPPDATA%\\CrashDumps\\app.log"] }
+      "source": {
+        "name": "Microsoft Learn：收集用户模式崩溃转储",
+        "url": "https://learn.microsoft.com/en-us/windows/win32/wer/collecting-user-mode-dumps",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Error Reporting LocalDumps",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "仅匹配 .dmp、反向扩展名样本、需确认门禁测试",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\CrashDumps\\app.exe.1234.dmp"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\CrashDumps\\app.log"
+        ]
+      }
     },
     {
       "id": "windows.wer-report-archive",
-      "revision": 2,
+      "revision": 3,
       "label": "Windows 已归档错误记录",
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 720,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive", "operation": "delete-matches", "recursive": true, "includePatterns": ["Report.wer", "*.dmp", "*.mdmp", "*.hdmp"] },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive",
+        "operation": "delete-matches",
+        "recursive": true,
+        "includePatterns": [
+          "Report.wer",
+          "*.dmp",
+          "*.mdmp",
+          "*.hdmp"
+        ]
+      },
       "profilePattern": "^(AppCrash|AppHang|Critical|NonCritical|Kernel|BEX|BEX64|BlueScreen|CLR20r3)_[^\\\\/]+$",
-      "processNames": ["WerFault.exe", "WerFaultSecure.exe", "wermgr.exe"],
+      "processNames": [
+        "WerFault.exe",
+        "WerFaultSecure.exe",
+        "wermgr.exe"
+      ],
       "requiresSoftwareClosed": true,
-      "serviceNames": ["WerSvc"],
+      "serviceNames": [
+        "WerSvc"
+      ],
       "requiresServicesStopped": true,
       "what": "Windows 归档保存的系统和软件错误报告，用于回看旧故障。",
       "result": "删除不会影响软件运行，但之后无法再用这些历史记录排查对应的旧故障；等待上传的 ReportQueue 不在清理范围内。",
       "plainSummary": "这是至少 30 天前归档的 Windows 错误报告。不再排查对应的旧故障时，确认后可以清理。",
-      "source": { "name": "Microsoft Learn：使用 Windows 错误报告排查问题", "url": "https://learn.microsoft.com/en-us/windows-server/failover-clustering/troubleshooting-using-wer-reports", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows Error Reporting ReportArchive", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "官方目录语义核对、ProgramData 目录只读检查、报告与转储文件名限制、夹入程序和个人文件反向样本、30 天保留期、报告进程和服务门禁", "status": "verified", "reviewedAt": "2026-10-19" },
-      "samples": { "positive": ["%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\Report.wer", "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\memory.hdmp"], "negative": ["%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportQueue\\AppCrash_example\\Report.wer", "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\application.exe", "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\notes.docx", "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\Personal\\memory.dmp", "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\nested\\Report.wer", "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\Report.wer"] }
+      "source": {
+        "name": "Microsoft Learn：使用 Windows 错误报告排查问题",
+        "url": "https://learn.microsoft.com/en-us/windows-server/failover-clustering/troubleshooting-using-wer-reports",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Error Reporting ReportArchive",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "官方目录语义核对、ProgramData 目录只读检查、报告与转储文件名限制、夹入程序和个人文件反向样本、30 天保留期、报告进程和服务门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\Report.wer",
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\memory.hdmp"
+        ],
+        "negative": [
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportQueue\\AppCrash_example\\Report.wer",
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\application.exe",
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\notes.docx",
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\Personal\\memory.dmp",
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\nested\\Report.wer",
+          "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\Report.wer"
+        ]
+      }
     },
     {
       "id": "windows.cbs-history",
-      "revision": 1,
+      "revision": 2,
       "label": "Windows 更新与修复历史日志",
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 168,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%WINDIR%\\Logs\\CBS", "operation": "delete-matches", "includePatterns": ["CbsPersist_??????????????.log", "CbsPersist_??????????????.cab"] },
-      "processNames": ["TiWorker.exe", "TrustedInstaller.exe", "dism.exe", "DismHost.exe", "sfc.exe"],
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\Logs\\CBS",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "CbsPersist_??????????????.log",
+          "CbsPersist_??????????????.cab"
+        ]
+      },
+      "processNames": [
+        "TiWorker.exe",
+        "TrustedInstaller.exe",
+        "dism.exe",
+        "DismHost.exe",
+        "sfc.exe"
+      ],
       "requiresSoftwareClosed": true,
-      "serviceNames": ["TrustedInstaller"],
+      "serviceNames": [
+        "TrustedInstaller"
+      ],
       "requiresServicesStopped": true,
       "what": "Windows 更新和系统修复留下的历史日志，也可能以压缩文件保存。",
       "result": "不再排查对应的旧故障时可以清理，删除后会失去这些历史记录。当前日志、最近一周的记录和更新修复进行中的文件会保留。",
       "plainSummary": "这是至少一周前的 Windows 更新与修复历史日志。不再排查对应的旧故障时，确认后可以清理。",
-      "source": { "name": "Microsoft Learn：CBS 当前日志与历史日志路径", "url": "https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/windows/troubleshoot-cbs-component-store-corruption-azure-vm", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows Component-Based Servicing 历史日志", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "本机 CBS 目录和历史 log 命名只读核对、官方 cab 命名核对、合成正反样本、七天保留期、更新修复进程与服务门禁", "status": "verified", "reviewedAt": "2026-10-19" },
-      "samples": { "positive": ["%WINDIR%\\Logs\\CBS\\CbsPersist_20260901010203.log", "%WINDIR%\\Logs\\CBS\\CbsPersist_20260901010203.cab"], "negative": ["%WINDIR%\\Logs\\CBS\\CBS.log", "%WINDIR%\\Logs\\CBS\\FilterList.log", "%WINDIR%\\Logs\\CBS\\personal.cab", "%WINDIR%\\Logs\\CBS-old\\CbsPersist_20260901010203.log", "%WINDIR%\\Logs\\CBS\\nested\\CbsPersist_20260901010203.log"] }
+      "source": {
+        "name": "Microsoft Learn：CBS 当前日志与历史日志路径",
+        "url": "https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/windows/troubleshoot-cbs-component-store-corruption-azure-vm",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Component-Based Servicing 历史日志",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "本机 CBS 目录和历史 log 命名只读核对、官方 cab 命名核对、合成正反样本、七天保留期、更新修复进程与服务门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\Logs\\CBS\\CbsPersist_20260901010203.log",
+          "%WINDIR%\\Logs\\CBS\\CbsPersist_20260901010203.cab"
+        ],
+        "negative": [
+          "%WINDIR%\\Logs\\CBS\\CBS.log",
+          "%WINDIR%\\Logs\\CBS\\FilterList.log",
+          "%WINDIR%\\Logs\\CBS\\personal.cab",
+          "%WINDIR%\\Logs\\CBS-old\\CbsPersist_20260901010203.log",
+          "%WINDIR%\\Logs\\CBS\\nested\\CbsPersist_20260901010203.log"
+        ]
+      }
     },
     {
       "id": "windows.dism-history",
-      "revision": 1,
+      "revision": 2,
       "label": "Windows 系统修复旧日志",
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 168,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%WINDIR%\\Logs\\DISM", "operation": "delete-matches", "includePatterns": ["dism.log.bak"] },
-      "processNames": ["dism.exe", "DismHost.exe", "sfc.exe", "TiWorker.exe", "TrustedInstaller.exe"],
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\Logs\\DISM",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "dism.log.bak"
+        ]
+      },
+      "processNames": [
+        "dism.exe",
+        "DismHost.exe",
+        "sfc.exe",
+        "TiWorker.exe",
+        "TrustedInstaller.exe"
+      ],
       "requiresSoftwareClosed": true,
-      "serviceNames": ["TrustedInstaller"],
+      "serviceNames": [
+        "TrustedInstaller"
+      ],
       "requiresServicesStopped": true,
       "what": "Windows 系统修复工具保存的上一份历史日志，不是系统文件的备份。",
       "result": "不再排查对应的旧故障时可以清理，删除后会失去这份历史记录。当前日志、最近一周的记录和修复进行中的文件会保留。",
       "plainSummary": "这是至少一周前的 Windows 系统修复旧日志。不再排查对应的旧故障时，确认后可以清理。",
-      "source": { "name": "Microsoft Learn：DISM 当前日志和 bak 历史日志", "url": "https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/deployment-image-servicing-and-management--dism--best-practices?view=windows-11", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows DISM 历史日志", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "官方 bak 命名核对、本机 DISM 目录只读检查、合成正反样本、七天保留、更新修复进程和服务门禁", "status": "verified", "reviewedAt": "2026-10-19" },
-      "samples": { "positive": ["%WINDIR%\\Logs\\DISM\\dism.log.bak"], "negative": ["%WINDIR%\\Logs\\DISM\\dism.log", "%WINDIR%\\Logs\\DISM\\personal.bak", "%WINDIR%\\Logs\\DISM\\nested\\dism.log.bak", "%WINDIR%\\Logs\\DISM-old\\dism.log.bak"] }
+      "source": {
+        "name": "Microsoft Learn：DISM 当前日志和 bak 历史日志",
+        "url": "https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/deployment-image-servicing-and-management--dism--best-practices?view=windows-11",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows DISM 历史日志",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "官方 bak 命名核对、本机 DISM 目录只读检查、合成正反样本、七天保留、更新修复进程和服务门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\Logs\\DISM\\dism.log.bak"
+        ],
+        "negative": [
+          "%WINDIR%\\Logs\\DISM\\dism.log",
+          "%WINDIR%\\Logs\\DISM\\personal.bak",
+          "%WINDIR%\\Logs\\DISM\\nested\\dism.log.bak",
+          "%WINDIR%\\Logs\\DISM-old\\dism.log.bak"
+        ]
+      }
     },
     {
       "id": "windows.system-memory-dump",
-      "revision": 1,
+      "revision": 2,
       "label": "Windows 系统崩溃转储",
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 48,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%WINDIR%\\MEMORY.DMP", "operation": "delete-file" },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\MEMORY.DMP",
+        "operation": "delete-file"
+      },
       "what": "Windows 蓝屏时保存的系统故障记录，可能占用较大空间。",
       "result": "不再排查这次蓝屏时可以清理；删除后不能再用这份记录分析故障，不会修改系统或驱动。",
       "plainSummary": "这是至少两天前的 Windows 蓝屏诊断文件。不再排查这次故障时，确认后可以清理。",
-      "source": { "name": "Microsoft Learn：蓝屏与内存转储", "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/stop-error-or-blue-screen-error-troubleshooting", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows 系统内存转储", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "官方精确文件路径、48 小时保留期、相邻系统文件反向样本、需确认与路径复核测试", "status": "verified", "reviewedAt": "2026-10-15" },
-      "samples": { "positive": ["%WINDIR%\\MEMORY.DMP"], "negative": ["%WINDIR%\\MEMORY.DMP.bak", "%WINDIR%\\System32\\MEMORY.DMP", "%WINDIR%\\MEMORY.DMP\\other.dmp"] }
+      "source": {
+        "name": "Microsoft Learn：蓝屏与内存转储",
+        "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/stop-error-or-blue-screen-error-troubleshooting",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows 系统内存转储",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "官方精确文件路径、48 小时保留期、相邻系统文件反向样本、需确认与路径复核测试",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\MEMORY.DMP"
+        ],
+        "negative": [
+          "%WINDIR%\\MEMORY.DMP.bak",
+          "%WINDIR%\\System32\\MEMORY.DMP",
+          "%WINDIR%\\MEMORY.DMP\\other.dmp"
+        ]
+      }
     },
     {
       "id": "windows.system-minidumps",
-      "revision": 1,
+      "revision": 2,
       "label": "Windows 小型蓝屏记录",
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 48,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%WINDIR%\\Minidump", "operation": "delete-matches", "includePatterns": ["*.dmp"] },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\Minidump",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "*.dmp"
+        ]
+      },
       "what": "Windows 每次蓝屏后留下的小型诊断记录。",
       "result": "不再排查对应蓝屏时可以清理；删除后会失去这些历史故障记录。",
       "plainSummary": "这是至少两天前的小型蓝屏记录。不再排查这些旧故障时，确认后可以清理。",
-      "source": { "name": "Microsoft Learn：读取小型内存转储", "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/read-small-memory-dump-file", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows Minidump", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "官方目录、仅匹配 dmp、48 小时保留期、相邻目录与其他扩展名反向样本、需确认门禁测试", "status": "verified", "reviewedAt": "2026-10-15" },
-      "samples": { "positive": ["%WINDIR%\\Minidump\\Mini101526-01.dmp"], "negative": ["%WINDIR%\\Minidump\\notes.txt", "%WINDIR%\\System32\\driver.sys"] }
+      "source": {
+        "name": "Microsoft Learn：读取小型内存转储",
+        "url": "https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/read-small-memory-dump-file",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Minidump",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "官方目录、仅匹配 dmp、48 小时保留期、相邻目录与其他扩展名反向样本、需确认门禁测试",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\Minidump\\Mini101526-01.dmp"
+        ],
+        "negative": [
+          "%WINDIR%\\Minidump\\notes.txt",
+          "%WINDIR%\\System32\\driver.sys"
+        ]
+      }
     },
     {
       "id": "windows.etw-wmi-traces",
-      "revision": 1,
+      "revision": 2,
       "label": "Windows 性能跟踪日志",
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 168,
-      "compatibility": { "kind": "windows-release", "minVersion": "10.0.19045", "maxVersion": "10.0.26200" },
-      "target": { "template": "%WINDIR%\\System32\\LogFiles\\WMI", "operation": "delete-matches", "includePatterns": ["*.etl", "*.00?"] },
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\System32\\LogFiles\\WMI",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "*.etl",
+          "*.00?"
+        ]
+      },
       "what": "Windows 为游戏服务、人脸识别、电源等组件自动记录的性能跟踪日志。",
       "result": "这些只是组件的运行记录，删除后功能本身不受影响，系统会在需要时继续记录新的；正在写入的那份会被跳过。",
       "plainSummary": "这是至少一周前的 Windows 性能跟踪日志。不影响系统和其他软件运行，确认后可以清理。",
-      "source": { "name": "Microsoft Learn：关于事件跟踪（ETW）", "url": "https://learn.microsoft.com/en-us/windows/win32/etw/about-event-tracing", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Windows ETW 跟踪日志（LogFiles\\WMI）", "versionRange": "Windows 10 22H2 至 Windows 11 build 26200", "method": "本机 LogFiles\\WMI 目录只读采样（26 个文件、177.1 MB，仅 etl 与三位滚动后缀）、官方 ETW 路径核对、合成正反样本、七天保留期、子目录与其他扩展名反向样本", "status": "verified", "reviewedAt": "2026-10-26" },
+      "source": {
+        "name": "Microsoft Learn：关于事件跟踪（ETW）",
+        "url": "https://learn.microsoft.com/en-us/windows/win32/etw/about-event-tracing",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows ETW 跟踪日志（LogFiles\\WMI）",
+        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
+        "method": "本机 LogFiles\\WMI 目录只读采样（26 个文件、177.1 MB，仅 etl 与三位滚动后缀）、官方 ETW 路径核对、合成正反样本、七天保留期、子目录与其他扩展名反向样本",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
       "samples": {
-        "positive": ["%WINDIR%\\System32\\LogFiles\\WMI\\GamingServices.etl", "%WINDIR%\\System32\\LogFiles\\WMI\\FaceTelManually.001"],
-        "negative": ["%WINDIR%\\System32\\LogFiles\\WMI\\README.txt", "%WINDIR%\\System32\\LogFiles\\WMI\\GamingServices.etl.bak", "%WINDIR%\\System32\\LogFiles\\WMI\\RtBackup\\trace.etl", "%WINDIR%\\System32\\LogFiles\\setupcln\\setupact.log", "%WINDIR%\\Logs\\WMI\\trace.etl"]
+        "positive": [
+          "%WINDIR%\\System32\\LogFiles\\WMI\\GamingServices.etl",
+          "%WINDIR%\\System32\\LogFiles\\WMI\\FaceTelManually.001"
+        ],
+        "negative": [
+          "%WINDIR%\\System32\\LogFiles\\WMI\\README.txt",
+          "%WINDIR%\\System32\\LogFiles\\WMI\\GamingServices.etl.bak",
+          "%WINDIR%\\System32\\LogFiles\\WMI\\RtBackup\\trace.etl",
+          "%WINDIR%\\System32\\LogFiles\\setupcln\\setupact.log",
+          "%WINDIR%\\Logs\\WMI\\trace.etl"
+        ]
+      }
+    },
+    {
+      "id": "windows.inet-cache",
+      "revision": 1,
+      "label": "Windows 网络临时缓存（INetCache）",
+      "category": "system-cache",
+      "risk": "safe",
+      "minAgeHours": 24,
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache",
+        "operation": "delete-children"
+      },
+      "what": "Windows 系统网络组件（WinINET）为系统应用与旧版网页控件保存的临时上网缓存。",
+      "result": "不会删除收藏夹、Cookie、文档或账号，需要时系统会重新下载临时网页资源。",
+      "plainSummary": "这是 Windows 系统网络组件至少一天前的临时上网缓存，建议清理，不影响账号与文档。",
+      "source": {
+        "name": "Microsoft Support：Windows 存储清理与临时 Internet 文件",
+        "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows WinINET INetCache",
+        "versionRange": "Windows 10 22H2 至 Windows 11 10.0.x",
+        "method": "微软官方目录核对、本机 INetCache 只读核对、正反路径样本、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache\\IE\\sample.tmp"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Credentials\\cred.dat",
+          "%PROFILE%\\Documents\\notes.txt"
+        ]
+      }
+    },
+    {
+      "id": "windows.update-trace-logs",
+      "revision": 1,
+      "label": "Windows 更新跟踪日志",
+      "category": "diagnostic",
+      "risk": "caution",
+      "minAgeHours": 168,
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\Logs\\WindowsUpdate",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "*.etl"
+        ]
+      },
+      "serviceNames": [
+        "wuauserv"
+      ],
+      "requiresServicesStopped": true,
+      "what": "Windows 更新服务自动生成的事件跟踪日志文件（.etl），用于排查旧更新故障。",
+      "result": "不影响已安装的系统更新和后续更新，仅移除至少一周前的历史诊断日志。",
+      "plainSummary": "这是至少一周前的 Windows 更新跟踪日志；确认未在更新且无需排查旧故障时可清理。",
+      "source": {
+        "name": "Microsoft Learn：Windows Update 日志文件（ETW .etl）",
+        "url": "https://learn.microsoft.com/en-us/windows/deployment/update/windows-update-logs",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Update Logs",
+        "versionRange": "Windows 10 22H2 至 Windows 11 10.0.x",
+        "method": "本机 Logs\\WindowsUpdate 只读核对（约 20 MB，仅 .etl）、7 天保留期、wuauserv 服务门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\Logs\\WindowsUpdate\\WindowsUpdate.20261101.etl"
+        ],
+        "negative": [
+          "%WINDIR%\\Logs\\WindowsUpdate\\notes.txt",
+          "%WINDIR%\\Logs\\CBS\\CBS.log"
+        ]
+      }
+    },
+    {
+      "id": "windows.user-wer-report-archive",
+      "revision": 1,
+      "label": "用户级 Windows 已归档错误记录",
+      "category": "diagnostic",
+      "risk": "caution",
+      "minAgeHours": 720,
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportArchive",
+        "operation": "delete-matches",
+        "recursive": true,
+        "includePatterns": [
+          "Report.wer",
+          "*.dmp",
+          "*.mdmp",
+          "*.hdmp"
+        ]
+      },
+      "profilePattern": "^(AppCrash|AppHang|Critical|NonCritical|Kernel|BEX|BEX64|BlueScreen|CLR20r3)_[^\\\\/]+$",
+      "processNames": [
+        "WerFault.exe",
+        "WerFaultSecure.exe",
+        "wermgr.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "serviceNames": [
+        "WerSvc"
+      ],
+      "requiresServicesStopped": true,
+      "what": "当前用户目录下保存的 Windows 归档错误报告，用于回看历史崩溃记录。",
+      "result": "删除不影响软件运行，仅移除 30 天前的归档报告，不处理待上报的 ReportQueue。",
+      "plainSummary": "这是当前用户至少 30 天前归档的 Windows 错误报告；无需排查旧故障时确认可清理。",
+      "source": {
+        "name": "Microsoft Learn：使用 Windows 错误报告排查问题",
+        "url": "https://learn.microsoft.com/en-us/windows-server/failover-clustering/troubleshooting-using-wer-reports",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Error Reporting User ReportArchive",
+        "versionRange": "Windows 10 22H2 至 Windows 11 10.0.x",
+        "method": "沿用 ProgramData WER 严格两级命名限制、30 天保留期、进程与 WerSvc 服务门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\AppCrash_example\\Report.wer"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportQueue\\AppCrash_example\\Report.wer",
+          "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportArchive\\Personal\\Report.wer"
+        ]
+      }
+    },
+    {
+      "id": "windows.delivery-optimization-cache",
+      "revision": 1,
+      "label": "Windows 传递优化缓存",
+      "category": "update-cache",
+      "risk": "caution",
+      "minAgeHours": 168,
+      "compatibility": {
+        "kind": "windows-release",
+        "minVersion": "10.0.19045",
+        "maxVersion": "10.0.29999"
+      },
+      "target": {
+        "template": "%WINDIR%\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache",
+        "operation": "delete-children"
+      },
+      "serviceNames": [
+        "DoSvc"
+      ],
+      "requiresServicesStopped": true,
+      "what": "Windows 传递优化为系统和微软商店更新保存的局域网分发缓存。",
+      "result": "不影响已安装的系统更新和商店应用，无读取权限时会自动安静跳过。",
+      "plainSummary": "这是 Windows 至少一周前的传递优化更新分发缓存；确认无更新任务后可清理。",
+      "source": {
+        "name": "Microsoft Learn：Windows 传递优化缓存与清理说明",
+        "url": "https://learn.microsoft.com/en-us/windows/deployment/do/waas-delivery-optimization",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windows Delivery Optimization",
+        "versionRange": "Windows 10 22H2 至 Windows 11 10.0.x",
+        "method": "微软官方路径核对、正反路径样本、7 天保留期、DoSvc 服务门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%WINDIR%\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache\\abc\\content.bin"
+        ],
+        "negative": [
+          "%WINDIR%\\SoftwareDistribution\\DataStore\\DataStore.edb"
+        ]
       }
     }
   ]

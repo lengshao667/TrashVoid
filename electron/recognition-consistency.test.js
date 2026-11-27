@@ -7,7 +7,7 @@ const { zip } = require('../scripts/fixtures/signatures.cjs')
 const { inspectRecognition } = require('./recognition-engine')
 const { recognitionPolicy } = require('./recognition-policy')
 const { createFileInspector } = require('./file-inspector')
-const { createAiService } = require('./ai-explainer')
+const { createAiService } = require('../scripts/fixtures/legacy-ai-service.cjs')
 const encryption = { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString() }
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-recognition-consistency-'))

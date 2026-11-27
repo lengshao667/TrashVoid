@@ -90,6 +90,17 @@ async function inspectRecognition(target, { expectedStat, type, includeFolderByt
   try { stat = expectedStat || await fs.lstat(target) }
   catch (error) { trace.mark('storage-boundary', 'failed', { reason: 'metadata-unreadable' }); throw trace.fail(error) }
   const objectType = type || (stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : 'unknown')
+  const alias = objectType !== 'folder' && await require('./windows-app-alias').windowsAppAlias(target)
+  if (alias) {
+    if (!sameMetadata(stat, await fs.lstat(target))) throw trace.fail(new Error('文件在检查期间发生变化，请重新查看。'))
+    const signature = { status: 'verified', formatKind: 'shortcut', formatLabel: 'Windows 应用执行别名', evidence: [] }
+    const explanation = annotateExplanation({ kind: 'shortcut', owner: alias.name, preserve: true, confidence: 0.98,
+      source: 'verified-context', what: '这是' + alias.name + '的启动入口，用于' + alias.purpose + '。',
+      result: '这是系统管理的应用入口，请在 Windows 设置中管理执行别名。' }, { type: 'file', signature })
+    trace.mark('local-purpose', 'matched', { reason: 'registered-app-execution-alias' })
+    return { target, stat, type: 'file', signature, explanation, folderOverview: null, recognitionEvidence: null,
+      recognitionTrace: trace.finish('completed', explanation) }
+  }
   let explanation = explainFile({ path: target, name: path.basename(target), type: objectType })
   trace.mark('local-purpose', explanation.kind === 'unknown' ? 'unknown' : 'matched', { role: explanation.kind, source: explanation.source })
   const storage = await inspectStoragePath(target)

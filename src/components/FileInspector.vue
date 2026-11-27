@@ -1,15 +1,11 @@
 <script setup>
-import { locatePath, confirmFileTrash, notifyTrashed } from '../utils/file-actions.mjs'
-import { FILE_TRASH_LABEL, actionError } from '../utils/file-action-copy.mjs'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { locatePath } from '../utils/file-actions.mjs'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { Document, Folder } from '@element-plus/icons-vue'
-import InlineAiExplanation from './InlineAiExplanation.vue'
-import FileActionMenu from './FileActionMenu.vue'
+import AssistantRecognition from './AssistantRecognition.vue'
 import ScanProgress from './ScanProgress.vue'
-import { corePurpose, aiExplanationParts, coreAdvice, cleaningConclusion } from '../utils/core-explanation.mjs'
-import { aiRequestScope, aiTargetKey } from '../utils/ai-request-scope.mjs'
 const props = defineProps({ workspace: Boolean, disabled: Boolean, initialPath: { type: String, default: '' } })
-const emit = defineEmits(['changed', 'started'])
+const emit = defineEmits(['started'])
 const target = ref('')
 const item = ref(null)
 const busy = ref(false)
@@ -17,15 +13,9 @@ const inspecting = ref(false)
 const inspectionCancelling = ref(false)
 let inspectionRevision = 0, activeInspectionId = ''
 const error = ref('')
-const moved = ref(false)
 const folderSizeBusy = ref(false)
 const folderSizeCancelling = ref(false)
 const folderSizeProgress = ref(null)
-const aiAnswer = ref(null)
-const aiCopy = computed(() => aiExplanationParts(aiAnswer.value?.id === item.value?.id ? aiAnswer.value?.text : '', { fallbackAnalysis: item.value?.what, fallbackAdvice: item.value ? coreAdvice(item.value) : '' }))
-const aiPurpose = computed(() => aiCopy.value.analysis)
-const purpose = computed(() => aiPurpose.value || corePurpose(item.value?.what) || '具体用途暂未确认。')
-const impact = computed(() => aiCopy.value.impact || item.value?.impact || '')
 const api = window.trashVoidAPI
 const stopFolderSizeProgress = api?.onFolderSizeProgress?.(progress => {
   if (progress.id === item.value?.id) folderSizeProgress.value = progress
@@ -100,17 +90,16 @@ async function analyze(mode = 'path') {
   if (busy.value || props.disabled) return
   const revision = ++inspectionRevision, requestId = crypto.randomUUID()
   activeInspectionId = requestId
-  aiRequestScope.inspectionStarted(mode === 'path' ? aiTargetKey('', target.value) : '')
   emit('started')
   resetFolderSizeScan()
-  error.value = ''; item.value = null; aiAnswer.value = null
+  error.value = ''; item.value = null
   busy.value = true; inspecting.value = true; inspectionCancelling.value = false
   try {
     if (!api?.inspectFile) throw new Error('请在桌面版选择本地文件。')
     const result = mode === 'path' ? await api.inspectFile(target.value, requestId) : await api.selectInspectionTarget(mode === 'folder', requestId)
     if (revision !== inspectionRevision) return
     if (result) {
-      item.value = result; target.value = result.path; moved.value = false
+      item.value = result; target.value = result.path
       // Folders get their full size measured up front; there is no manual button.
       // Wait for the inspect pass to clear `busy` before the measurement starts.
       if (result.kind === 'folder' && result.fullFolderBytes == null) queueMicrotask(() => measureFolderSize())
@@ -126,7 +115,7 @@ async function cancelInspection() {
     await api.cancelInspection(activeInspectionId)
     if (revision !== inspectionRevision) return
     inspectionRevision++; activeInspectionId = ''
-    item.value = null; aiAnswer.value = null; error.value = '已取消识别。'
+    item.value = null; error.value = '已取消识别。'
     busy.value = false; inspecting.value = false
   } catch (e) { if (revision === inspectionRevision) error.value = e.message || '取消未完成，请重试。' }
   finally { if (revision === inspectionRevision || !activeInspectionId) inspectionCancelling.value = false }
@@ -139,17 +128,6 @@ async function drop(event) {
   await analyze()
 }
 function locate() { return locatePath(item.value?.path, message => { error.value = message }) }
-async function remove() {
-  if (busy.value || props.disabled || folderSizeBusy.value || !item.value?.canDelete || moved.value) return
-  const selectedItem = item.value
-  const selectedId = selectedItem.id, selectedPath = selectedItem.path
-  if (!await confirmFileTrash(selectedItem)) return
-  if (item.value?.id !== selectedId || item.value.path !== selectedPath || !item.value.canDelete || busy.value || props.disabled || folderSizeBusy.value || moved.value) return
-  busy.value = true; error.value = ''
-  try { await api.trashInspectedFile(selectedId); moved.value = true; emit('changed'); notifyTrashed() }
-  catch (e) { error.value = actionError(e, '文件没有被移动，请重新查看后再试。') }
-  finally { busy.value = false }
-}
 watch(() => props.initialPath, value => {
   if (value) { target.value = value; analyze() }
 }, { immediate: true })
@@ -173,7 +151,7 @@ watch(() => props.initialPath, value => {
     <ScanProgress v-if="inspecting" label="正在读取文件信息…" />
     <button v-if="inspecting && api?.cancelInspection" type="button" :disabled="inspectionCancelling" @click="cancelInspection">{{ inspectionCancelling ? '正在取消…' : '取消识别' }}</button>
     </div>
-    <p v-if="!item" class="inspector-hint">选择文件或文件夹，也可以粘贴完整路径。</p>
+    <p v-if="!item" class="inspector-hint">选择文件或文件夹后，AI 助手会开始识别。也可以粘贴路径。</p>
     </div>
     <div v-if="item" class="inspector-result" aria-live="polite">
       <div class="inspector-item-title"><strong :title="item.name">{{ item.name }}</strong><span class="inspector-size-badge">{{ itemSize(item) }}</span></div>
@@ -186,20 +164,11 @@ watch(() => props.initialPath, value => {
         </p>
         <button v-if="folderSizeBusy" type="button" :disabled="folderSizeCancelling" @click="cancelFolderSizeScan">{{ folderSizeCancelling ? '正在停止…' : '取消统计' }}</button>
       </div>
-      <p class="inspector-purpose" :class="{ 'is-ai': !!aiPurpose }">{{ purpose }}</p>
-      <p v-if="impact && !moved" class="inspector-advice"><b class="copy-label">删了会怎样</b>{{ impact }}</p>
-      <p v-if="aiPurpose && !moved" class="inspector-advice is-ai"><b class="copy-label">建议</b> {{ cleaningConclusion(item, aiCopy.analysis + ' ' + aiCopy.advice) }}</p>
-      <p v-else class="inspector-advice"><b class="copy-label">{{ moved ? '已放入回收站' : '建议' }}</b>{{ moved ? '需要时可从回收站恢复。' : coreAdvice(item) }}</p>
-      <p v-if="aiPurpose" class="inspector-ai-reference">{{ aiCopy.note }}</p>
       <p class="inspector-path" :title="item.path">{{ item.path }}</p>
       <div class="inspector-actions">
-        <FileActionMenu :context="item.name">
-        <button type="button" :disabled="busy || disabled || moved" @click="locate">打开位置</button>
-        <button v-if="!moved" type="button" class="advice-action--danger" :disabled="busy || disabled || folderSizeBusy || !item.canDelete" :title="item.canDelete ? '确认后移入回收站' : coreAdvice(item)" @click="remove">{{ FILE_TRASH_LABEL }}</button>
-        <span v-if="!item.canDelete && !moved" class="data-action-note">{{ item.actionReason || coreAdvice(item) || '此项目受保护，建议保留。' }}</span>
-        </FileActionMenu>
+        <button type="button" :disabled="busy || disabled" @click="locate">位置</button>
       </div>
-      <InlineAiExplanation :item="item" :disabled="busy || disabled || moved" @answer="aiAnswer = $event" />
+      <AssistantRecognition :item="item" :disabled="busy || disabled" />
     </div>
   </section>
 </template>

@@ -6,7 +6,7 @@ const path = require('node:path')
 const { loadCleanupRules, buildCleanupRuleCandidates, ruleMatchesSample } = require('./cleanup-rule-engine')
 const { collectCleanupEntries } = require('./scanner')
 const { buildCleanupGroups } = require('./cleanup-rules')
-const { validateCleanupTarget } = require('./cleanup-engine')
+const { validateCleanupTarget, trashSafeItems } = require('./cleanup-engine')
 const { buildIndex } = require('./unified-index-scan')
 const { createUnifiedIndex } = require('./unified-index')
 const { configureUnifiedRuntime } = require('./unified-runtime')
@@ -45,8 +45,16 @@ test('Same synthetic files agree across discovery, indexed pagination and fresh 
   }
   for (let i = 0; i < 83; i++) await add('TEMP', 'cache-' + i + '.tmp', 'candidate')
   await add('TEMP', 'nested/cache.tmp', 'candidate')
-  await add('TEMP', 'fresh.tmp', 'absent', true)
-  for (const name of ['private.docx', 'private.db', 'private.key', 'app.exe']) await add('TEMP', name, 'preserved')
+  await add('TEMP', 'fresh.tmp', 'candidate', true)
+  for (const [hours, expected] of [[5, 'candidate'], [7, 'candidate']]) {
+    const age = new Date(Date.now() - hours * 3600000)
+    const filename = await add('TEMP', 'temp-' + hours + 'h.tmp', expected, true)
+    await fs.utimes(filename, age, age)
+  }
+  const manualTempNames = ['fresh.tmp', 'temp-5h.tmp', 'private.docx', 'private.db', 'private.key', 'app.exe', 'bundle.zip']
+  for (const name of manualTempNames.slice(2)) await add('TEMP', name, 'candidate')
+  await add('TEMP', 'driver.sys', 'preserved')
+  await add('TEMP', 'System32/maintenance.tmp', 'preserved')
   const ignoredFile = await add('TEMP', 'ignored.tmp', 'absent')
   await add('TEMP', 'ignored-dir/cache.tmp', 'absent')
   await add('TEMP', 'ignored-dir/nested/cache.tmp', 'absent')
@@ -62,7 +70,8 @@ test('Same synthetic files agree across discovery, indexed pagination and fresh 
   const exclusions = [{ path: ignoredFile }, { path: path.join(temp, 'ignored-dir/nested') },
     { path: path.join(temp, 'ignored-dir') }, { path: path.join(temp, 'ignored-dir') }, { path: path.join(temp, 'ignored-empty') }]
   const ids = ['windows.user-temp', 'windows.local-temp', 'windows.cbs-history', 'windows.system-memory-dump', 'windows.wer-report-archive']
-  const build = await buildCleanupRuleCandidates({ environment, detectedVersions: Object.fromEntries(loadCleanupRules().map(rule => [rule.id, rule.compatibility?.minVersion || '1.0'])) })
+  const build = await buildCleanupRuleCandidates({ environment, detectedVersions: Object.fromEntries(loadCleanupRules().map(rule =>
+    [rule.id, rule.id === 'windows.user-temp' && os.release() === '10.0.26300' ? os.release() : rule.compatibility?.minVersion || '1.0'])) })
   const rules = build.candidates.filter(row => ids.includes(row.ruleId)).map(row => ({ ...row, risk: row.ruleRisk }))
   assert.ok(build.audit.duplicateTargets.some(row => row.skippedRuleId === 'windows.local-temp'), 'TEMP alias is explicitly audited')
   assert.equal(rules.filter(row => row.root.toLowerCase() === temp.toLowerCase()).length, 1)
@@ -74,6 +83,20 @@ test('Same synthetic files agree across discovery, indexed pagination and fresh 
     else assert.equal(observed.get(sample.path)?.decision, sample.expected, sample.path)
     assert.equal(await fs.readFile(sample.path, 'utf8'), sample.content)
   }
+  for (const name of manualTempNames) {
+    const candidate = normal.entries.find(item => item.name === name)
+    assert.equal(candidate.risk, 'caution', name)
+    assert.equal(candidate.ruleMinAgeHours, 0, name)
+  }
+  const zip = normal.entries.find(item => item.name === 'bundle.zip')
+  const reviewedZip = { ...zip, path: zip.root }
+  const operations = []
+  const record = async target => { operations.push(target) }
+  await trashSafeItems([reviewedZip], record)
+  assert.deepEqual(operations, [], 'extra Temp items require confirmation')
+  await trashSafeItems([reviewedZip], record, null, { allowCaution: true, deleteMode: 'direct', deleteItem: record })
+  await trashSafeItems([reviewedZip], record, null, { allowCaution: true })
+  assert.deepEqual(operations, [zip.root, zip.root])
   index = createUnifiedIndex({ directory: path.join(root, 'records'), scan: (target, filename) => buildIndex(target, filename, { probe: async () => ({ allowed: true }) }) })
   configureUnifiedRuntime(index)
   const indexed = await index.filesystem(root)

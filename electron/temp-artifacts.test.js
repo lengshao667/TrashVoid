@@ -107,6 +107,23 @@ test('Retirement requires a lease and records recoverable disposal, not permanen
   const compact = JSON.parse(await fs.readFile(old.filename, 'utf8'))
   assert.equal(compact.entries, undefined); assert.ok(compact.bytes > 0)
 })
+test('A daily selection recycles only completely selected and non-ignored registered directories', async t => {
+  const { root, seed } = await fixture(t)
+  const { selectedArtifact } = require('./managed-temp-recycle')
+  const whole = await seed(1), partial = await seed(2), ignored = await seed(3)
+  await seed(4); await seed(5)
+  const files = [whole, ignored].map(item => path.join(item.output, 'sample.exe'))
+  const selection = new Set(files.map(file => path.resolve(file).toLowerCase()))
+  const moves = []
+  const results = await retireArtifacts(root, {
+    assertHeld() {},
+    select: record => selectedArtifact(record, selection, [{ path: files[1] }], os.tmpdir()),
+    recycle: async record => moves.push(record)
+  })
+  assert.deepEqual(moves, [whole.filename])
+  assert.equal(results[0].recycled, true)
+  for (const artifact of [partial, ignored]) assert.equal((await fs.stat(path.join(artifact.output, 'sample.exe'))).isFile(), true)
+})
 test('Recycle failure preserves the original record and has no deletion fallback', async t => {
   const { root, seed } = await fixture(t), old = await seed(1)
   await seed(2); await seed(3)

@@ -75,11 +75,56 @@ test('Fresh filename, age and exclusion rules are rechecked at cleanup time', as
   }
 })
 
-test('A cautiously selected file never enters permanent deletion', async t => {
+test('A selected caution row permits permanent deletion of its reviewed file', async t => {
   const f = await fixture(t, { safeCleanup: false, ruleRisk: 'caution' })
   f.options.stored.items[0].safe = false
   f.options.stored.entries[0].risk = 'caution'
-  const result = await auditCleanup({ ...f.options, deleteMode: 'direct', deleteItem: () => assert.fail('caution must stay recoverable') })
-  assert.equal(result.count, 0)
+  const result = await auditCleanup({ ...f.options, deleteMode: 'direct', deleteItem: require('./permanent-delete').deletePermanently })
+  assert.equal(result.count, 1)
+  assert.equal(result.results[0].status, 'deleted')
   assert.deepEqual(f.moved, [])
+  await assert.rejects(fs.stat(f.file), { code: 'ENOENT' })
+  assert.equal(await fs.readFile(path.join(f.cache, 'keep.txt'), 'utf8'), 'keep')
+})
+
+test('An audited Edge cache uses whole-folder recycle only for the complete selection', async t => {
+  const f = await fixture(t, { ruleId: 'edge.web-cache', cleanupOperation: 'delete-children' })
+  await fs.unlink(path.join(f.cache, 'keep.txt'))
+  const { stored } = f.options
+  for (let i = 0; i < 31; i++) {
+    const target = path.join(f.cache, 'fixture-' + i + '.tmp')
+    await fs.writeFile(target, 'cache')
+    const stat = await fs.lstat(target, { bigint: true })
+    stored.entries.push({ ...stored.entries[0], id: 'fixture-' + i, path: target,
+      bytes: Number(stat.size), mtimeMs: statTimeMs(stat), fileIdentity: fileIdentity(stat) })
+  }
+  let calls = 0
+  const options = { ...f.options, recycleDirectory: async candidate => {
+    calls++
+    assert.equal(candidate.path, f.cache)
+    assert.equal(candidate.members.length, 32)
+    await fs.rename(f.cache, path.join(f.root, 'moved-cache'))
+    return 'recycled'
+  } }
+  await fs.writeFile(path.join(f.cache, 'new.tmp'), 'not in review')
+  const checked = await auditCleanup({ ...options, shouldContinue: () => calls === 0,
+    trashItem: async () => { throw Error('fixture fallback leaves files in place') } })
+  assert.equal(calls, 0)
+  assert.equal(checked.count, 0)
+  assert.equal(await fs.readFile(path.join(f.cache, 'new.tmp'), 'utf8'), 'not in review')
+  await fs.unlink(path.join(f.cache, 'new.tmp'))
+  const result = await auditCleanup(options)
+  assert.equal(calls, 1)
+  assert.equal(result.count, 32)
+  assert.equal(result.failed, 0)
+  assert.deepEqual(result.moved, [f.cache])
+})
+
+test('Recent user Temp files listed for confirmation are not rejected by the automatic age cutoff', async t => {
+  const f = await fixture(t, { ruleId: 'windows.user-temp', ruleMinAgeHours: 6 })
+  f.options.stored.items[0].safe = false
+  Object.assign(f.options.stored.entries[0], { risk: 'caution', ruleMinAgeHours: 0 })
+  const result = await auditCleanup(f.options)
+  assert.equal(result.count, 1)
+  assert.deepEqual(f.moved, [f.file])
 })

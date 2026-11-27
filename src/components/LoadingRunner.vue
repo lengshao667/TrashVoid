@@ -98,12 +98,15 @@ onBeforeUnmount(() => {
     </div>
     <button ref="track" type="button" class="runner-track" :class="{ 'is-running': running }" :aria-label="trackLabel" @click="act" @contextmenu.prevent="suck" @keydown="key">
       <span class="runner-ground" :style="{ backgroundPositionX: -frame.distance + 'px' }" aria-hidden="true"></span>
+      <span class="runner-character" :style="{ width: RUNNER_WIDTH + 'px', height: RUNNER_HEIGHT + 'px', transform: `translate(${runnerX(frame)}px, ${-frame.y}px)` }" aria-hidden="true">
+        <RunnerCharacter :pose="runnerPose(frame)" :height="frame.y" :distance="frame.distance" :sucking="frame.suction > 0" :suction-progress="1 - frame.suction / SUCTION_DURATION" />
+      </span>
       <svg v-if="frame.suction > 0" class="runner-suction-range" :viewBox="`0 0 ${range.width} ${range.height}`" :style="{ left: range.left + 'px', bottom: RUNNER_GROUND_OFFSET + range.bottom + 'px', width: range.width + 'px', height: range.height + 'px', opacity: Math.min(1, frame.suction / .1) }" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient :id="rangeId">
-            <stop offset="0" stop-color="#1467eb" stop-opacity=".5"/>
-            <stop offset=".38" stop-color="#348ffc" stop-opacity=".26"/>
-            <stop offset=".72" stop-color="#79ceff" stop-opacity=".08"/>
+            <stop offset="0" stop-color="#002fa7" stop-opacity=".5"/>
+            <stop offset=".38" stop-color="#2b6cff" stop-opacity=".26"/>
+            <stop offset=".72" stop-color="#79b8ff" stop-opacity=".08"/>
             <stop offset="1" stop-color="#a3deff" stop-opacity="0"/>
           </linearGradient>
           <filter :id="rangeId + '-soft'" filterUnits="userSpaceOnUse" x="0" y="0" :width="range.width" :height="range.height" color-interpolation-filters="sRGB">
@@ -112,9 +115,6 @@ onBeforeUnmount(() => {
         </defs>
         <path :d="range.path" :fill="`url(#${rangeId})`" :filter="`url(#${rangeId}-soft)`" />
       </svg>
-      <span class="runner-character" :style="{ width: RUNNER_WIDTH + 'px', height: RUNNER_HEIGHT + 'px', transform: `translate(${runnerX(frame)}px, ${-frame.y}px)` }" aria-hidden="true">
-        <RunnerCharacter :pose="runnerPose(frame)" :height="frame.y" :distance="frame.distance" :sucking="frame.suction > 0" :suction-progress="1 - frame.suction / SUCTION_DURATION" />
-      </span>
       <span v-for="item in frame.entities" :key="item.id" class="runner-entity" :class="['runner-' + item.kind, { 'runner-hanging': item.hanging }]" :data-entity-id="item.id" :data-kind="item.kind" :style="{ bottom: RUNNER_GROUND_OFFSET + item.bottom + 'px', width: item.width + 'px', height: item.height + 'px', transform: `translateX(${item.x}px)` }" aria-hidden="true">
         <span v-if="item.hanging" class="runner-rope" :style="{ height: RUNNER_TRACK_HEIGHT - RUNNER_GROUND_OFFSET - item.bottom - item.height - 8 + 'px' }"></span>
         <RunnerObstacleIcon v-if="item.kind === 'barrier'" :height-class="item.heightClass" />

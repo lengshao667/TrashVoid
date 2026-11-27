@@ -163,7 +163,7 @@ test('Concurrent profile checks preserve order and omit inaccessible targets', a
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
-  assert.equal(rules.length, 69)
+  assert.equal(rules.length, 114)
   for (const rule of rules) {
     assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
     assert.ok(['safe', 'caution'].includes(rule.risk))
@@ -270,7 +270,7 @@ test('Graphics, TRAE and Opera rules resolve only exact cache directories', asyn
   assert.equal(byRuleId.get('opera.code-cache').ruleRisk, 'safe')
   assert.equal(byRuleId.get('opera.gpu-cache').ruleRisk, 'safe')
   assert.equal(byRuleId.get('nvidia.dx-cache').ruleRisk, 'caution')
-  assert.equal(byRuleId.get('nvidia.dx-cache').ruleMinAgeHours, 168)
+  assert.equal(byRuleId.get('nvidia.dx-cache').ruleMinAgeHours, 0)
   assert.equal(byRuleId.get('trae.web-cache').ruleRisk, 'caution')
   assert.equal(byRuleId.get('trae.web-cache').ruleMinAgeHours, 24)
   const candidateRoots = new Set(build.candidates.map((candidate) => candidate.root.toLowerCase()))
@@ -517,7 +517,7 @@ test('Version compatibility is deterministic and safe rules downgrade outside th
   assert.equal(compareVersions('152.0.1', '152.0.0'), 1)
   assert.equal(compareVersions('1.127', '1.127.0'), 0)
   assert.equal(evaluateRuleCompatibility(rule, '152.0.4191.53').status, 'supported')
-  assert.equal(evaluateRuleCompatibility(rule, '156.0.0').status, 'out-of-range')
+  assert.equal(evaluateRuleCompatibility(rule, '300.0.0').status, 'out-of-range')
   assert.equal(evaluateRuleCompatibility(rule, undefined).status, 'unknown')
 })
 
@@ -539,7 +539,7 @@ test('An out-of-range browser version produces a caution candidate', async (t) =
       ProgramFiles: path.join(tempRoot, 'Program Files'),
       'ProgramFiles(x86)': path.join(tempRoot, 'Program Files (x86)')
     },
-    detectedVersions: { 'edge.web-cache': '156.0.0' }
+    detectedVersions: { 'edge.web-cache': '300.0.0' }
   })
   const candidate = build.candidates.find((item) => item.ruleId === 'edge.web-cache')
 

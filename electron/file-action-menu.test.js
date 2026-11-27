@@ -17,7 +17,7 @@ test('File action popovers keep asynchronous children mounted and retain the exi
 })
 
 test('Every active file operation surface reuses the same menu component', async () => {
-  for (const file of ['components/ApplicationManager.vue', 'components/FileInspector.vue', 'components/ApplicationUninstallDialog.vue', 'components/UninstallResiduePanel.vue', 'components/ResidueRecoveryDialog.vue', 'views/SearchView.vue', 'views/SpaceView.vue', 'views/LeftoversView.vue']) {
+  for (const file of ['components/ApplicationManager.vue', 'components/ApplicationUninstallDialog.vue', 'components/UninstallResiduePanel.vue', 'components/ResidueRecoveryDialog.vue', 'views/SearchView.vue', 'views/SpaceView.vue', 'views/LeftoversView.vue']) {
     const source = await read('src/' + file)
     assert.match(source, /import FileActionMenu from /, file)
     assert.match(source, /<FileActionMenu\b[\s\S]*?<\/FileActionMenu>/, file)

@@ -230,6 +230,27 @@ async function assertLocalStoragePath(target, options) {
   if (!decision.allowed) throw Object.assign(new Error(decision.message), { code: decision.code, storageMessage: decision.message })
 }
 
+async function inspectStoragePaths(targets, { reader = readWindowsPathStates } = {}) {
+  const results = new Array(targets.length)
+  const pending = []
+  for (let index = 0; index < targets.length; index += 1) {
+    const target = targets[index]
+    const context = storageContext(target)
+    if (context) { results[index] = { allowed: false, context, code: 'ESTORAGE', message: context.result }; continue }
+    if (typeof target !== 'string' || !path.isAbsolute(target) || target.includes('\0')) { results[index] = stateDecision(null); continue }
+    pending.push({ index, key: path.resolve(target) })
+  }
+  for (let offset = 0; offset < pending.length; offset += 128) {
+    const chunk = pending.slice(offset, offset + 128)
+    let rows = null
+    try { rows = await reader(chunk.map(item => item.key)) } catch { rows = null }
+    for (let i = 0; i < chunk.length; i += 1) {
+      results[chunk[i].index] = stateDecision(rows?.[i] ?? null)
+    }
+  }
+  return results
+}
+
 const readWindowsSiblingStates = paths => readWindowsPathStates(paths, { siblings: true })
-module.exports = { inspectStoragePath, assertLocalStoragePath, storageFailure, readWindowsPathStates, readWindowsSiblingStates, stateDecision,
+module.exports = { inspectStoragePath, inspectStoragePaths, assertLocalStoragePath, storageFailure, readWindowsPathStates, readWindowsSiblingStates, stateDecision,
   closeStorageProbe: () => stopHelper(new Error('文件属性检查已结束。')) }

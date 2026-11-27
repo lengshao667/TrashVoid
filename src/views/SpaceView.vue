@@ -134,9 +134,15 @@ function goToBreadcrumb(index) {
   const steps = breadcrumbs.value.length - 1 - index
   for (let i = 0; i < steps; i++) returnToParent()
 }
+const pageBytesTotal = computed(() => visibleCapacityRows.value.reduce((sum, row) => sum + Math.max(0, Number(row.bytes) || 0), 0))
+function spacePercent(item) {
+  const bytes = Number(item?.bytes)
+  if (!pageBytesTotal.value || !Number.isFinite(bytes) || bytes <= 0) return 0
+  return Math.min(100, bytes / pageBytesTotal.value * 100)
+}
 function spaceColor(item) {
   const rows = visibleCapacityRows.value.filter(row => Number.isFinite(Number(row.bytes)) && Number(row.bytes) > 0).slice().sort((a, b) => b.bytes - a.bytes)
-  return ['#002fa7', '#476dc2', '#7895d3', '#a7bce6', '#b8c9e9', '#cedaf0'][rows.findIndex(row => row.path === item.path)] || '#e6ecf7'
+  return ['#002fa7', '#2e5fd1', '#5a87e8', '#84a8f2', '#abc4f7', '#c5d6f9'][rows.findIndex(row => row.path === item.path)] || '#dce6fb'
 }
 
 async function changeCapacityPage(value) {
@@ -192,78 +198,97 @@ function locate(item) { return locatePath(item.path) }
 <template>
   <main class="space-page workspace-page">
     <section class="workspace-panel">
-      <header class="workspace-heading"><h1>空间</h1><span v-if="capacitySnapshot" class="space-scope" :title="capacitySnapshot.root">{{ capacitySnapshot.root }}</span></header>
-    <section class="capacity-panel" aria-label="所选范围容量统计">
-      <div v-if="busy">
-        <ScanProgress playable :percentage="progressPercent" :label="progress.phase || '正在读取文件信息'" :detail="progress.files != null ? `已检查 ${Number(progress.files || 0).toLocaleString()} 个文件、${Number(progress.directories || 0).toLocaleString()} 个目录${progress.bytes == null ? '' : ` · 已统计 ${formatBytes(progress.bytes)}`}${progress.unreadable ? ` · ${progress.unreadable} 个位置无法读取` : ''}` : ''" />
-        <ol v-if="progress.topDirectories && progress.topDirectories.length" class="live-top" aria-label="正在统计的主要目录">
-          <li v-for="row in progress.topDirectories" :key="row.path">
-            <span class="live-name">{{ row.name }}</span>
-            <span class="live-bytes">{{ formatBytes(row.bytes) }}</span>
-          </li>
-        </ol>
-        <el-button v-if="scanId" size="small" :disabled="stopping" @click="stopCapacity">{{ stopping ? '正在停止…' : '停止统计' }}</el-button>
-      </div>
-      <template v-else-if="capacitySnapshot">
-        <p v-if="capacitySnapshot.stopReason" class="space-note">{{ capacitySnapshot.stopReason }}</p>
+      <header class="workspace-heading">
+        <div class="space-heading-left">
+          <h1>空间</h1>
+          <span v-if="capacitySnapshot" class="space-browser-footer">本次找到的文件共 {{ formatBytes(capacitySnapshot.bytes) }}</span>
+        </div>
+        <div class="space-nearby-tools">
+          <el-button :disabled="busy" data-guide="duplicates" @click="$emit('feature', 'duplicates')">重复文件</el-button>
+          <el-button :disabled="busy" data-guide="large" @click="$emit('feature', 'large')">大文件</el-button>
+          <el-button :loading="exporting" :disabled="busy || exporting" @click="exportSpaceReport">导出分析报告</el-button>
+        </div>
+      </header>
 
-        <div class="capacity-status"><span :class="{ 'status-note': capacitySnapshot.cancelled || capacitySnapshot.partial }">{{ capacitySnapshot.cancelled ? '已停止，只显示部分结果' : capacitySnapshot.partial ? '统计不完整，只显示已读到的内容' : '统计完成' }}</span><span>已检查 {{ Number(capacitySnapshot.files).toLocaleString() }} 个文件</span><span v-if="capacitySnapshot.unreadable">{{ capacitySnapshot.unreadable }} 处没能读取</span></div>
-        <p class="space-note">所选范围文件大小合计 {{ formatBytes(capacitySnapshot.bytes || 0) }}。目录按文件大小统计，不等于实际占用。<span v-if="capacitySnapshot.wholeDrive">左侧容量条才是 Windows 的已用与剩余。</span></p>
-
-
-      </template>
-      <p v-else-if="!busy" class="space-note">选好范围后点击“开始统计”。进入页面不会自动扫描，只读取文件属性。</p>
-    </section>
-      <div class="space-workbench">
-        <aside class="space-map-panel">
-          <div v-if="capacitySnapshot" class="drive-capacity" aria-label="Windows 磁盘容量">
-            <div class="drive-capacity-heading"><strong>{{ drive }} 磁盘</strong><span v-if="Number.isFinite(capacitySnapshot.drive?.freeBytes)">剩余 {{ formatBytes(capacitySnapshot.drive.freeBytes) }}</span></div>
-            <div v-if="driveUsage !== null" class="drive-capacity-track" role="meter" aria-label="Windows 已用空间比例" :aria-valuenow="Math.round(driveUsage)" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: driveUsage + '%' }"></i></div>
-            <span v-if="Number.isFinite(capacitySnapshot.drive?.usedBytes)" class="drive-capacity-used">Windows 已用 {{ formatBytes(capacitySnapshot.drive.usedBytes) }}</span>
+      <!-- 单一统一主卡片：上方为占用图，中间仅以「名称与位置」表头分隔，下方为文件列表/空状态 -->
+      <div class="space-workbench space-unified-card">
+        <section class="space-map-panel" aria-label="空间占用分布">
+          <div class="space-map-top">
+            <div class="drive-capacity" :aria-label="capacitySnapshot ? 'Windows 磁盘容量' : undefined">
+              <div class="drive-capacity-heading">
+                <strong>{{ drive }} 磁盘</strong>
+                <template v-if="capacitySnapshot">
+                  <div v-if="driveUsage !== null" class="drive-capacity-track" role="meter" aria-label="Windows 已用空间比例" :aria-valuenow="Math.round(driveUsage)" aria-valuemin="0" aria-valuemax="100"><i :style="{ width: driveUsage + '%' }"></i></div>
+                  <span v-if="Number.isFinite(capacitySnapshot.drive?.usedBytes)">Windows 已用 {{ formatBytes(capacitySnapshot.drive.usedBytes) }}</span>
+                  <span v-if="Number.isFinite(capacitySnapshot.drive?.freeBytes)">剩余 {{ formatBytes(capacitySnapshot.drive.freeBytes) }}</span>
+                </template>
+                <span class="space-measure-note">按文件大小看分布，不代表能释放的空间。</span>
+              </div>
+            </div>
+            <div class="space-map-actions"><el-button type="primary" :disabled="busy || exporting" @click="startCapacity">{{ capacitySnapshot ? '重新统计' : '开始统计' }}</el-button></div>
           </div>
           <SpaceMap :rows="visibleCapacityRows" :ready="!!capacitySnapshot" :busy="busy" @select="selectSpaceItem" />
-          <div class="space-map-actions"><el-button type="primary" :disabled="busy || exporting" @click="startCapacity">{{ capacitySnapshot ? '重新统计' : '开始统计' }}</el-button></div>
-          <p class="space-measure-note">按文件大小看分布，不代表能释放的空间。</p>
+          <div v-if="capacitySnapshot" class="space-nav-row">
+            <h2 v-if="selectedDirectory" class="space-subdir-heading">{{ selectedDirectory.name }}</h2>
+            <nav class="space-breadcrumbs" aria-label="当前目录路径"><button type="button" :disabled="busy" :title="capacitySnapshot.root" @click="returnToRoot">{{ rootLabel }}</button><template v-for="(entry, index) in breadcrumbs" :key="entry.path"><span aria-hidden="true">›</span><button type="button" :disabled="busy" :title="entry.path" :aria-current="index === breadcrumbs.length - 1 ? 'location' : undefined" @click="goToBreadcrumb(index)">{{ entry.name }}</button></template></nav>
+          </div>
+        </section>
 
-        </aside>
+        <section class="capacity-panel" :class="{ 'is-idle': !busy && !(capacitySnapshot && (capacitySnapshot.stopReason || capacitySnapshot.cancelled || capacitySnapshot.partial)) }" aria-label="所选范围容量统计">
+          <div v-if="busy" class="capacity-busy-box">
+            <ScanProgress playable :percentage="progressPercent" :label="progress.phase || '正在读取文件信息'" :detail="progress.files != null ? `已检查 ${Number(progress.files || 0).toLocaleString()} 个文件、${Number(progress.directories || 0).toLocaleString()} 个目录${progress.bytes == null ? '' : ` · 已统计 ${formatBytes(progress.bytes)}`}${progress.unreadable ? ` · ${progress.unreadable} 个位置无法读取` : ''}` : ''" />
+            <ol v-if="progress.topDirectories && progress.topDirectories.length" class="live-top" aria-label="正在统计的主要目录">
+              <li v-for="row in progress.topDirectories" :key="row.path">
+                <span class="live-name">{{ row.name }}</span>
+                <span class="live-bytes">{{ formatBytes(row.bytes) }}</span>
+              </li>
+            </ol>
+            <el-button v-if="scanId" size="small" :disabled="stopping" @click="stopCapacity">{{ stopping ? '正在停止…' : '停止统计' }}</el-button>
+          </div>
+          <div v-else-if="capacitySnapshot && (capacitySnapshot.stopReason || capacitySnapshot.cancelled || capacitySnapshot.partial)" class="capacity-notice">
+            <p v-if="capacitySnapshot.stopReason" class="space-note">{{ capacitySnapshot.stopReason }}</p>
+            <div class="capacity-status"><span class="status-note">{{ capacitySnapshot.cancelled ? '已停止，只显示部分结果' : '统计不完整，只显示已读到的内容' }}</span><span v-if="capacitySnapshot.unreadable">{{ capacitySnapshot.unreadable }} 处没能读取</span></div>
+          </div>
+        </section>
+
         <section class="space-files-panel" aria-label="空间文件浏览">
-          <header class="space-browser-toolbar"><h2>{{ selectedDirectory?.name || '文件与目录' }}</h2><div class="space-nearby-tools">
-            <el-button :disabled="busy" data-guide="duplicates" @click="$emit('feature', 'duplicates')">重复文件</el-button>
-            <el-button :disabled="busy" data-guide="large" @click="$emit('feature', 'large')">大文件</el-button>
-          </div></header>
-          <nav v-if="capacitySnapshot" class="space-breadcrumbs" aria-label="当前目录路径"><button type="button" :disabled="busy" :title="capacitySnapshot.root" @click="returnToRoot">{{ rootLabel }}</button><template v-for="(entry, index) in breadcrumbs" :key="entry.path"><span aria-hidden="true">›</span><button type="button" :disabled="busy" :title="entry.path" :aria-current="index === breadcrumbs.length - 1 ? 'location' : undefined" @click="goToBreadcrumb(index)">{{ entry.name }}</button></template></nav>
           <template v-if="capacitySnapshot">
-      <div class="directory-browser">
-
-      <div class="directory-content">
-
-      <p v-if="selectedDirectory" class="data-subtitle">文件夹在前，文件按大小排序。硬链接可能与其他位置共享空间。</p>
-      <div ref="directoryList" class="directory-list data-table readable-table" tabindex="0" role="region" aria-label="目录文件清单">
-        <div class="data-head"><span>名称与位置</span><span>内容统计</span><span>文件大小</span><span>操作</span></div>
-        <article v-for="item in visibleCapacityRows" :key="item.path" class="space-row data-row" :class="{ selected: selectedSpacePath === item.path }" :data-space-path="item.path">
-          <div class="space-description data-cell"><i class="space-color" :style="{ background: spaceColor(item) }" aria-hidden="true"></i><button class="space-item-open data-title" type="button" :disabled="busy" @click="selectSpaceItem(item)">{{ item.name }}</button><span class="data-path">{{ item.path }}</span></div>
-          <div class="data-cell"><span>{{ item.kind === 'folder' || !item.kind && (item.children?.length || item.hasChildren) ? '文件夹' : '文件' }}</span><span class="data-subtitle">{{ item.files == null ? '文件数未知' : Number(item.files).toLocaleString() + ' 个文件' }}</span><span v-if="item.sharedContent" class="data-subtitle">与其他位置可能共用空间</span><span v-if="item.unreadable" class="data-subtitle">{{ item.unreadable }} 处未读到</span></div>
-          <strong class="data-cell data-size"><span class="directory-field-label">大小：</span>{{ item.unreadable && !item.files ? '无法读取' : `${item.unreadable ? '至少 ' : ''}${formatBytes(item.bytes)}` }}</strong>
-          <div class="space-actions data-actions"><FileActionMenu :context="item.name"><LocalExplainButton :path="item.path" :disabled="busy" /><el-button size="small" @click="locate(item)">位置</el-button></FileActionMenu></div>
-        </article>
-        <p v-if="!visibleCapacityRows.length" class="data-empty">这个目录没有可显示的项目。</p>
-      </div>
-      <nav v-if="capacityTotal > CAPACITY_PAGE_SIZE" class="capacity-pagination" aria-label="目录结果分页">
-        <el-pagination :current-page="capacityPage" :page-size="CAPACITY_PAGE_SIZE" :total="capacityTotal" :disabled="busy" :pager-count="5" small layout="prev, pager, next" @current-change="changeCapacityPage" />
-        <span>共 {{ capacityTotal.toLocaleString() }} 项</span>
-        <span class="visually-hidden" aria-live="polite">第 {{ capacityPage }} 页</span>
-      </nav>
-      </div></div>
+            <div class="directory-browser">
+              <div class="directory-content">
+                <p v-if="selectedDirectory" class="data-subtitle space-subdir-note">文件夹在前，文件按大小排序。硬链接可能与其他位置共享空间。</p>
+                <div ref="directoryList" class="directory-list data-table readable-table" tabindex="0" role="region" aria-label="目录文件清单">
+                  <div class="data-head"><span>名称与位置</span><span>文件大小</span><span>操作</span></div>
+                  <div class="directory-rows">
+                    <article v-for="item in visibleCapacityRows" :key="item.path" class="space-row data-row" :class="{ selected: selectedSpacePath === item.path }" :data-space-path="item.path">
+                      <div class="space-description data-cell"><i class="space-color" :style="{ background: spaceColor(item) }" aria-hidden="true"></i><button class="space-item-open data-title" type="button" :title="item.name" :disabled="busy" @click="selectSpaceItem(item)">{{ item.name }}</button><span class="data-path" :title="item.path">{{ item.path }}</span><div v-if="spacePercent(item) > 0" class="space-row-share" aria-hidden="true"><span class="space-share-track"><i :style="{ width: Math.max(2, spacePercent(item)) + '%', background: spaceColor(item) }"></i></span><span class="space-share-pct">{{ spacePercent(item) >= 0.1 ? spacePercent(item).toFixed(1) + '%' : '<0.1%' }}</span></div></div>
+                      <strong class="data-cell data-size">{{ item.unreadable && !item.files ? '无法读取' : `${item.unreadable ? '至少 ' : ''}${formatBytes(item.bytes)}` }}</strong>
+                      <div class="space-actions data-actions"><FileActionMenu :context="item.name"><LocalExplainButton :path="item.path" :disabled="busy" /><el-button size="small" @click="locate(item)">位置</el-button></FileActionMenu></div>
+                    </article>
+                    <p v-if="!visibleCapacityRows.length" class="data-empty">这个目录没有可显示的项目。</p>
+                  </div>
+                </div>
+                <nav v-if="capacityTotal > CAPACITY_PAGE_SIZE" class="capacity-pagination" aria-label="目录结果分页">
+                  <el-pagination :current-page="capacityPage" :page-size="CAPACITY_PAGE_SIZE" :total="capacityTotal" :disabled="busy" :pager-count="5" small layout="prev, pager, next" @current-change="changeCapacityPage" />
+                  <span>共 {{ capacityTotal.toLocaleString() }} 项</span>
+                  <span class="visually-hidden" aria-live="polite">第 {{ capacityPage }} 页</span>
+                </nav>
+              </div>
+            </div>
           </template>
-    <div v-else-if="!busy" class="space-empty workspace-empty"><h2>{{ capacityStale ? '统计结果已失效' : '还没有容量统计' }}</h2><p>{{ capacityStale ? '文件已经变化，请重新统计。' : '选择文件夹或磁盘范围，再点击“开始统计”。' }}</p></div>
-          <footer class="space-browser-footer"><span v-if="capacitySnapshot">本次找到的文件共 {{ formatBytes(capacitySnapshot.bytes) }}</span><el-button :loading="exporting" :disabled="busy || exporting" @click="exportSpaceReport">导出分析报告</el-button></footer>
+          <template v-else-if="!busy">
+            <div class="space-divider-head data-head" aria-hidden="true"><span>名称与位置</span><span>文件大小</span><span>操作</span></div>
+            <div class="space-empty workspace-empty">
+              <h2>{{ capacityStale ? '统计结果已失效' : '还没有容量统计' }}</h2>
+              <p>{{ capacityStale ? '文件已经变化，请重新统计。' : '点击上方“开始统计”，这里会展示文件夹大小排行与明细。' }}</p>
+            </div>
+          </template>
         </section>
       </div>
     </section>
   </main>
 </template>
 <style scoped>
-.directory-browser{display:grid;grid-template-columns:minmax(170px,220px) minmax(0,1fr);margin-top:14px;min-height:360px}.directory-content{min-width:0;padding-left:18px}.directory-content h2{margin:2px 0 12px;font-size:15px}.directory-list{--data-min-width:0!important;--data-columns:minmax(200px,1fr) 110px 110px 100px!important}@media(max-width:700px){.directory-browser{grid-template-columns:minmax(125px,34%) minmax(0,1fr)}.directory-content{padding-left:10px}}
+.directory-browser{display:grid;grid-template-columns:minmax(170px,220px) minmax(0,1fr);margin-top:14px;min-height:360px}.directory-content{min-width:0;padding-left:18px}.directory-content h2{margin:2px 0 12px;font-size:15px}@media(max-width:700px){.directory-browser{grid-template-columns:minmax(125px,34%) minmax(0,1fr)}.directory-content{padding-left:10px}}
 .space-toolbar,.capacity-overview,.capacity-status{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
 .space-toolbar{gap:6px}.space-toolbar :deep(.el-button+.el-button){margin-left:0}
 .space-page .workspace-heading{margin-bottom:10px}.space-page .page-actions{margin:0 0 var(--page-block-gap)}
@@ -277,27 +302,31 @@ function locate(item) { return locatePath(item.path) }
 .live-top .live-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .live-top .live-bytes{color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-.directory-list{--data-columns:minmax(320px,1fr) 140px 135px 164px;--data-min-width:840px}
-.directory-field-label{display:none;font-weight:400}
+
+
 .capacity-pagination{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:12px 0;color:var(--muted);font-size:12px}
 .space-row.data-row{display:grid;align-items:start;gap:10px 16px;padding:14px 16px;border-top:1px solid var(--line);border-bottom:0}
 .space-actions.data-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:0}
 .space-actions.data-actions :deep(.el-button+.el-button){margin-left:0}
 .directory-list .space-actions.data-actions{flex-direction:row;flex-wrap:wrap;gap:8px 6px}
-@media(max-width:900px){.directory-list{--data-min-width:0}.directory-list .data-head{display:none}.directory-list .space-row.data-row{grid-template-columns:minmax(0,1fr) auto;gap:7px 12px}.directory-list .space-description,.directory-list .space-actions{grid-column:1 / -1}.directory-list .data-size{grid-column:2;grid-row:2}.directory-field-label{display:inline}}
 @media(max-width:700px){.workspace-heading{align-items:flex-start}.space-toolbar{justify-content:flex-start}.capacity-overview{gap:5px 16px}}
+.directory-list .data-size { white-space: nowrap; overflow-wrap: normal; }
+.directory-list .space-item-open, .directory-list .space-description .data-path {
+  display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@media (max-width: 540px) {
+  .space-workbench .directory-list { --data-columns: minmax(0,1fr) 104px 66px; }
+  .space-divider-head { grid-template-columns: minmax(0,1fr) 104px 66px; gap: 8px; padding-inline: 10px; }
+  .directory-list .data-head, .directory-list .data-row { gap: 8px; padding-inline: 10px; }
+}
 </style>
 
 <style scoped>
-.space-scope{font-size:12px;color:var(--muted);overflow-wrap:anywhere;max-width:60%}.capacity-panel{border-bottom:0;padding:0}.capacity-status{margin-top:0}.space-workbench{display:grid;grid-template-columns:minmax(260px,30%) minmax(0,1fr);gap:38px;align-items:start;margin-top:18px}.space-map-panel{min-width:0;padding:10px 4px 0}.drive-capacity{margin-bottom:28px}.drive-capacity-heading{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:12px}.drive-capacity-heading strong{font-weight:600}.drive-capacity-heading span,.drive-capacity-used{font-size:11px;color:var(--muted)}.drive-capacity-track{height:7px;margin:12px 0 7px;background:var(--panel-2);border-radius:5px;overflow:hidden}.drive-capacity-track i{display:block;height:100%;background:var(--accent);border-radius:5px}.space-map-actions{display:flex;justify-content:center;margin:24px 0 12px}.space-map-actions :deep(.el-button){min-width:150px}.space-measure-note{text-align:center;color:var(--muted);font-size:11px;line-height:1.7;margin:0 0 12px}.space-files-panel{display:flex;flex-direction:column;min-width:0}.space-browser-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 0 18px;border-bottom:1px solid var(--line)}.space-browser-toolbar h2{margin:0;font-size:16px;font-weight:600;overflow-wrap:anywhere}.space-nearby-tools{display:flex;gap:8px;flex-wrap:wrap}.space-nearby-tools :deep(.el-button+.el-button){margin-left:0}.space-workbench .directory-browser{grid-template-columns:minmax(0,1fr);border-top:0;padding-top:18px;margin-top:0;min-height:280px;height:calc(100dvh - 285px)}.space-workbench .directory-content{display:flex;flex-direction:column;min-height:0;min-width:0;padding-left:0}.space-workbench .directory-list{min-height:0;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;--data-columns:minmax(120px,1fr) 78px 80px 88px!important}.space-workbench .directory-list .data-head{position:sticky;top:0;z-index:2;background:var(--panel-2)}.directory-list:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.capacity-pagination{flex-shrink:0}.space-item-open{border:0;padding:0;background:none;color:var(--text);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;overflow-wrap:anywhere}.space-item-open:hover{color:var(--accent)}.space-item-open:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.space-row.selected{background:var(--accent-soft)}.space-browser-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.space-files-panel>.space-empty{min-height:360px}
-@media(max-width:1100px){.space-workbench{grid-template-columns:minmax(230px,30%) minmax(0,1fr);gap:22px}.space-workbench .directory-browser{grid-template-columns:1fr}.space-workbench .directory-content{padding:12px 0 0}.space-workbench .directory-list{--data-columns:minmax(120px,1fr) 70px 75px 88px!important}}
-@media(max-width:850px){.space-workbench{grid-template-columns:1fr;gap:22px}.space-map-panel{max-width:380px;margin:auto;width:100%}.space-workbench .directory-browser{height:55dvh}.space-scope{max-width:100%}.space-browser-footer{padding-bottom:8px}}
+.space-page.workspace-page{--page-block:22px;height:100dvh;min-height:0;padding-bottom:16px;overflow:hidden}.space-page>.workspace-panel{display:flex;flex-direction:column;flex:1 1 auto;height:100%;min-height:0;overflow:hidden}.space-page .workspace-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;flex-shrink:0;min-height:34px;margin-bottom:8px}.space-heading-left{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;min-width:0}.space-browser-footer{font-size:12px;color:var(--muted);white-space:nowrap}.space-unified-card{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;gap:0;margin-top:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}.space-map-panel{flex-shrink:0;min-width:0;padding:12px 16px 10px;background:#fbfbfd;border:0;border-radius:0}.space-map-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}.drive-capacity{flex:1 1 260px;min-width:0;margin-bottom:0}.drive-capacity-heading{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;font-size:12px}.drive-capacity-heading strong{font-weight:600;color:var(--text)}.drive-capacity-heading span,.drive-capacity-used{font-size:11px;color:var(--muted)}.drive-capacity-track{width:120px;height:5px;margin:0;background:var(--panel-2);border-radius:4px;overflow:hidden;flex-shrink:0}.drive-capacity-track i{display:block;height:100%;background:var(--accent);border-radius:4px}.space-map-actions{display:flex;align-items:center;margin:0 0 0 auto}.space-map-actions :deep(.el-button){min-width:108px}.space-measure-note{margin:0;color:var(--muted);font-size:11px;line-height:1.4}.capacity-panel{flex-shrink:0;border-bottom:0;padding:0}.capacity-panel.is-idle{min-height:0;padding:0;margin:0}.capacity-busy-box,.capacity-notice{padding:10px 16px;border-top:1px solid var(--line);background:#ffffff}.capacity-status{margin-top:0}.space-row-share{grid-column:2;display:flex;align-items:center;gap:8px;margin-top:4px;max-width:260px}.space-share-track{flex:1;height:4px;background:var(--panel-2);border-radius:99px;overflow:hidden}.space-share-track i{display:block;height:100%;border-radius:99px}.space-share-pct{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:36px}.space-files-panel{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;background:#ffffff}.space-nav-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:6px}.space-subdir-heading{margin:0;font-size:13px;font-weight:600;color:var(--text);overflow-wrap:anywhere}.space-subdir-note{margin:0;padding:8px 16px 0;font-size:11.5px;color:var(--muted)}.space-divider-head{display:grid;flex-shrink:0;grid-template-columns:minmax(0,1fr) 116px 112px;gap:16px;padding:10px 16px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#f7f8fa;color:var(--tertiary);font-size:12px;font-weight:500}.space-empty.workspace-empty{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:200px;padding:24px;text-align:center;background:#ffffff;border:0;border-radius:0}.space-empty.workspace-empty h2{margin:0;font-size:16px;font-weight:600;color:var(--text)}.space-empty.workspace-empty p{margin:0;max-width:520px;font-size:13px;line-height:1.7;color:var(--muted)}.space-nearby-tools{display:flex;gap:8px;flex-wrap:wrap}.space-nearby-tools :deep(.el-button+.el-button){margin-left:0}.space-workbench .directory-browser{display:flex;flex-direction:column;flex:1 1 auto;border-top:0;padding-top:0;margin-top:0;min-height:0;height:auto}.space-workbench .directory-content{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;padding-left:0}.space-workbench .directory-list{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;border:0;border-radius:0;box-shadow:none;--data-min-width:0;--data-columns:minmax(0,1fr) 116px 112px}.space-workbench .directory-list .data-head{position:static;flex-shrink:0;padding:10px 16px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#f7f8fa}.directory-rows{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain;background:#ffffff}.directory-list:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.capacity-pagination{flex-shrink:0;padding:10px 16px;border-top:1px solid var(--line);background:#ffffff}.space-item-open{border:0;padding:0;background:none;color:var(--text);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer;overflow-wrap:anywhere}.space-item-open:hover{color:var(--accent)}.space-item-open:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.space-row.selected{background:var(--accent-soft)}
+@media(max-width:1100px){.space-workbench .directory-browser{display:flex;flex-direction:column}.space-workbench .directory-content{padding:0}.space-workbench .directory-list,.space-divider-head{--data-columns:minmax(0,1fr) 108px 86px;grid-template-columns:minmax(0,1fr) 108px 86px}}
+@media(max-width:850px){.space-workbench .directory-browser{height:auto}}
 </style>
 
 <style scoped>
-.space-breadcrumbs{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:14px 0 10px;min-width:0}.space-breadcrumbs button{padding:6px 9px;border:0;border-radius:6px;background:none;color:var(--accent);font:inherit;font-size:12px;cursor:pointer;overflow-wrap:anywhere;min-width:0}.space-breadcrumbs button:hover{background:var(--accent-soft)}.space-breadcrumbs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.space-breadcrumbs button[aria-current]{color:var(--text);font-weight:600}.space-breadcrumbs>span{color:var(--muted)}.space-description{position:relative;padding-left:17px}.space-color{position:absolute;left:0;top:7px;width:7px;height:7px;border-radius:3px}.space-workbench .directory-browser{height:calc(100dvh - 335px);padding-top:6px}.space-map-actions{margin-top:30px}
-.space-map-panel{display:flex;flex-direction:column;min-height:calc(100dvh - 155px)}
-.space-map-panel :deep(.space-map){flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:22px}
-.space-map-panel :deep(.map-canvas){flex-shrink:0}
-@media(max-width:850px),(max-height:740px){.space-map-panel{min-height:0;display:block}.space-map-panel :deep(.space-map){display:block}.space-map-panel :deep(.map-heading){margin-bottom:20px}.space-map-panel :deep(.map-canvas){margin:16px auto 24px}}
+.space-breadcrumbs{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:2px 0 0;min-width:0}.space-breadcrumbs button{padding:3px 8px;border:0;border-radius:6px;background:none;color:var(--accent);font:inherit;font-size:12px;cursor:pointer;overflow-wrap:anywhere;min-width:0}.space-breadcrumbs button:hover{background:var(--accent-soft)}.space-breadcrumbs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.space-breadcrumbs button[aria-current]{color:var(--text);font-weight:600}.space-breadcrumbs>span{color:var(--muted)}.space-description{position:relative;padding-left:17px}.space-color{position:absolute;left:0;top:7px;width:7px;height:7px;border-radius:3px}.space-workbench .directory-browser{height:auto;padding-top:0}
 </style>

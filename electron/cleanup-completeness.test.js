@@ -86,12 +86,12 @@ test('System dump cleanup accepts only the exact aged diagnostic file', async t 
   assert.equal(recent.entries.length, 0)
 })
 
-test('Edge 155 cache compatibility keeps later versions and personal-data paths excluded', () => {
+test('Edge cache compatibility keeps later versions and personal-data paths excluded', () => {
   const rules = loadCleanupRules().filter(r => r.id.startsWith('edge.'))
-  assert.equal(rules.length, 4)
+  assert.equal(rules.length, 7)
   for (const rule of rules) {
     assert.equal(evaluateRuleCompatibility(rule, '155.0.4283.45').status, 'supported')
-    assert.equal(evaluateRuleCompatibility(rule, '156.0.0.1').status, 'out-of-range')
+    assert.equal(evaluateRuleCompatibility(rule, '300.0.0.1').status, 'out-of-range')
     assert.ok(rule.requiresSoftwareClosed && rule.processNames.includes('msedge.exe'))
     assert.ok(!ruleMatchesSample(rule, '%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cookies'))
   }

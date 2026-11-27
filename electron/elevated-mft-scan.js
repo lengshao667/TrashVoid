@@ -11,13 +11,81 @@ const { execFile } = require('node:child_process')
 
 const ARGUMENT = '--tv-mft-scan'
 const JOB_ARGUMENT = '--tv-mft-job'
+const JOB_DEFAULT_ARGUMENT = '--tv-mft-job-default'
 const TASK_NAME = 'TrashVoid Fast Scan'
 const PIPE_PREFIX = 'TrashVoid-mft-'
+const JOB_FILENAME = 'fast-scan-job.json'
+const SNAPSHOT_NAME = /^snapshot-[a-f0-9-]{36}\.sqlite$/
+const DRIVE_ROOT = /^[a-z]:\\$/i
 const STARTUP_MS = 120000
 const MAX_LINE = 1024 * 1024
 // The helper exits on its own after this long without work, so a forgotten session
 // does not keep an elevated process (and its token) alive for hours.
 const IDLE_MS = 10 * 60 * 1000
+
+function defaultJobFile(userDataDir) {
+  const base = userDataDir || path.join(process.env.APPDATA || '', 'trashvoid-app')
+  return path.join(base, JOB_FILENAME)
+}
+
+async function assertPlainDirectoryChain(directory) {
+  if (typeof directory !== 'string' || !path.isAbsolute(directory) || directory.includes('\0') || path.dirname(directory) === directory) {
+    throw Error('目标目录路径无效。')
+  }
+  let current = path.resolve(directory)
+  while (true) {
+    const stat = await fs.lstat(current)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('目标目录包含链接或不是普通目录。')
+    const parent = path.dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+}
+
+// The elevated helper may only write a fresh snapshot inside a TrashVoid-owned index
+// directory (verified via owner.json with zero symlinks along the chain). It can never
+// overwrite an existing file or write anywhere else on disk.
+async function validateSnapshotTarget(filename) {
+  if (typeof filename !== 'string' || !path.isAbsolute(filename) || filename.includes('\0')) throw Error('管理员扫描目标路径无效。')
+  const resolved = path.resolve(filename)
+  if (!SNAPSHOT_NAME.test(path.basename(resolved))) throw Error('管理员扫描只能写入标准快照文件。')
+  const directory = path.dirname(resolved)
+  await assertPlainDirectoryChain(directory)
+  const marker = path.join(directory, 'owner.json')
+  const markerStat = await fs.lstat(marker)
+  if (!markerStat.isFile() || markerStat.isSymbolicLink() || markerStat.size > 2048) throw Error('目标目录归属无法确认。')
+  const owner = JSON.parse(await fs.readFile(marker, 'utf8'))
+  if (owner?.kind !== 'TV-unified-index-directory-v1') throw Error('目标目录归属无法确认。')
+  try {
+    await fs.lstat(resolved)
+    throw Error('目标快照文件已存在，管理员扫描拒绝覆盖。')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  return resolved
+}
+
+async function readAndConsumeJobFile(jobFile) {
+  if (typeof jobFile !== 'string' || !path.isAbsolute(jobFile) || jobFile.includes('\0')) throw Error('快速扫描缺少任务文件。')
+  const resolved = path.resolve(jobFile)
+  if (path.basename(resolved).toLowerCase() !== JOB_FILENAME) throw Error('快速扫描任务文件名称无效。')
+  await assertPlainDirectoryChain(path.dirname(resolved))
+  const stat = await fs.lstat(resolved)
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16384) throw Error('快速扫描任务文件无效。')
+  const raw = await fs.readFile(resolved, 'utf8')
+  await fs.unlink(resolved).catch(() => {})
+  return JSON.parse(raw)
+}
+
+function sanitizeExcludedRoots(values) {
+  if (!Array.isArray(values)) return []
+  return values.filter(value => typeof value === 'string' && path.isAbsolute(value) && !value.includes('\0')).slice(0, 64).map(value => path.resolve(value))
+}
+
+function sanitizeStorageRoots(values) {
+  if (!Array.isArray(values)) return []
+  return values.filter(row => row && typeof row.path === 'string' && ['cloud', 'network'].includes(row.kind)).slice(0, 256)
+}
 
 // The parent process remembers a refusal for the whole session; the helper only reports
 // what happened so the parent can decide whether to ask again.
@@ -58,18 +126,22 @@ function launchElevated({ pipe, nonce, executable, appPath, development }) {
 
 // The one-time setup the user triggers from settings: register a task that may start the
 // helper with administrator rights. Windows asks for consent here, exactly once.
-function registerHelper({ executable = process.execPath, jobFile }) {
-  const action = `-Execute '${executable.replace(/'/g, "''")}' -Argument '${JOB_ARGUMENT} "${jobFile.replace(/'/g, "''")}"'`
+function registerHelper({ executable = process.execPath, jobFile = null } = {}) {
+  const argText = jobFile ? `${JOB_ARGUMENT} "${jobFile.replace(/'/g, "''")}"` : JOB_DEFAULT_ARGUMENT
+  const action = `-Execute '${executable.replace(/'/g, "''")}' -Argument '${argText}'`
   const script = [
+    `$ErrorActionPreference = 'Stop'`,
     `$action = New-ScheduledTaskAction ${action}`,
     `$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)`,
     `Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Settings $settings -RunLevel Highest -Force | Out-Null`,
     `$task = Get-ScheduledTask -TaskName '${TASK_NAME}'`,
-    `"registered=$($task.State)"`
+    `if (-not $task) { exit 1 }`
   ].join('; ')
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
   return new Promise((resolve, reject) => {
-    const quoted = script.replace(/"/g, '\\"')
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-Command',${JSON.stringify(quoted)}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode`], { windowsHide: true, timeout: 180000 },
+    execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+      `$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand','${encoded}') -Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode`
+    ], { windowsHide: true, timeout: 180000 },
       error => {
         if (error) { reject(Object.assign(Error('没有获得管理员授权，快速扫描没有启用。'), { code: 'ELEVATION_DENIED', cause: error })); return }
         registeredCache = null
@@ -153,14 +225,17 @@ function openSession({ executable = process.execPath, appPath, development = fal
       connection.on('close', () => { if (!closed) failAll(Error('管理员扫描通道已关闭。')) })
     })
   })
+  ready.catch(() => {})
+  let deadline = null
   function failAll(error) {
     closed = true
     session = null
+    clearTimeout(deadline)
     for (const job of waiters.values()) job.reject(error)
     waiters.clear()
     try { server.close() } catch {}
   }
-  const deadline = setTimeout(() => { if (!socket?.authed) { failAll(Error('管理员扫描没有在预期时间内开始。')); close() } }, timeoutMs)
+  deadline = setTimeout(() => { if (!socket?.authed) { failAll(Error('管理员扫描没有在预期时间内开始。')); close() } }, timeoutMs)
   function close() {
     closed = true
     session = null
@@ -220,9 +295,10 @@ async function requestElevatedScan({ root, filename, onProgress = () => {}, sign
 }
 
 // Zero-prompt path: the registered task starts a helper that reads its job from a file,
-// so no UAC appears during a scan. Falls back to the prompt path only if allowed.
-async function requestTaskScan({ root, filename, jobFile, onProgress = () => {}, signal, timeoutMs = STARTUP_MS }) {
-  if (!await helperRegistered()) throw Object.assign(Error('快速扫描还没有启用。'), { code: 'ELEVATION_UNAVAILABLE' })
+// so no UAC appears during a scan. Falls back to the verified directory walk on any error.
+async function requestTaskScan({ root, filename, jobFile = defaultJobFile(), excludedRoots = [], storageRoots = [], onProgress = () => {}, signal, timeoutMs = STARTUP_MS, connectTimeoutMs = 15000, startTask = startHelperTask, checkRegistered = helperRegistered }) {
+  if (!await checkRegistered()) throw Object.assign(Error('快速扫描还没有启用。'), { code: 'ELEVATION_UNAVAILABLE' })
+  if (signal?.aborted) throw Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })
   const id = randomUUID(), nonce = randomUUID(), pipe = pipePath(id)
   const payload = { pipe, nonce, root, filename, pid: process.pid }
   const temporary = jobFile + '.' + randomUUID() + '.new'
@@ -230,110 +306,175 @@ async function requestTaskScan({ root, filename, jobFile, onProgress = () => {},
   await fs.writeFile(temporary, JSON.stringify(payload), { flag: 'wx', mode: 0o600 })
   await fs.rename(temporary, jobFile)
   const server = net.createServer()
+  let socket = null, connectTimer = null, rejectConnection = null
   const connection = new Promise((resolve, reject) => {
-    server.on('error', error => reject(Object.assign(Error('无法建立快速扫描通道。'), { cause: error })))
-    server.on('connection', socket => {
-      lineReader(socket, value => {
-        if (!socket.authed) {
-          if (value?.type !== 'hello' || !sameSecret(value.nonce, nonce)) { socket.destroy(Error('快速扫描通道身份校验失败。')); return }
-          socket.authed = true
-          socket.write(JSON.stringify({ type: 'start', root, filename }) + '\n')
-          resolve(socket)
+    rejectConnection = reject
+    connectTimer = setTimeout(() => reject(Object.assign(Error('快速扫描助手未在预期时间内连接。'), { code: 'ELEVATION_UNAVAILABLE' })), connectTimeoutMs)
+    server.on('error', error => { clearTimeout(connectTimer); reject(Object.assign(Error('无法建立快速扫描通道。'), { cause: error })) })
+    server.on('connection', incoming => {
+      if (socket) { incoming.destroy(); return }
+      socket = incoming
+      lineReader(incoming, value => {
+        if (!incoming.authed) {
+          if (value?.type !== 'hello' || !sameSecret(value.nonce, nonce)) { incoming.destroy(Error('快速扫描通道身份校验失败。')); return }
+          incoming.authed = true
+          clearTimeout(connectTimer)
+          incoming.write(JSON.stringify({ type: 'scan', id: 1, root, filename, excludedRoots, storageRoots }) + '\n')
+          resolve(incoming)
           return
         }
         if (value?.type === 'progress') { try { onProgress(value) } catch {} return }
-        if (value?.type === 'done') { socket.done = true; socket.state = value.state; socket.end(); return }
-        if (value?.type === 'error') { socket.done = true; socket.failure = Object.assign(Error(String(value.message || '快速扫描失败。')), { code: value.code }); socket.end() }
+        if (value?.type === 'done') { incoming.done = true; incoming.state = value.state; incoming.end(); return }
+        if (value?.type === 'error') { incoming.done = true; incoming.failure = Object.assign(Error(String(value.message || '快速扫描失败。')), { code: value.code }); incoming.end() }
       })
+      incoming.on('close', () => {
+        if (!incoming.authed) {
+          clearTimeout(connectTimer)
+          reject(Object.assign(Error('快速扫描助手未完成身份校验。'), { code: 'ELEVATION_UNAVAILABLE' }))
+        }
+      })
+      incoming.on('error', () => {})
     })
   })
-  let socket = null
-  const abort = () => { if (socket) socket.destroy(); server.close() }
+  // Prevent an unhandledRejection if listen/startTask/abort exits before `await connection`.
+  connection.catch(() => {})
+  const abort = () => {
+    clearTimeout(connectTimer)
+    try { socket?.write(JSON.stringify({ type: 'cancel', id: 1 }) + '\n') } catch {}
+    try { socket?.destroy() } catch {}
+    try { server.close() } catch {}
+    rejectConnection?.(Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' }))
+  }
   try {
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(pipe, () => resolve()) })
-    await startHelperTask()
+    await startTask()
     if (signal?.aborted) throw Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })
     signal?.addEventListener('abort', abort, { once: true })
-    socket = await connection
+    const active = await connection
     return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(Error('快速扫描没有在预期时间内结束。')), timeoutMs)
-      socket.on('close', () => {
+      let timer = null
+      const finish = () => {
         clearTimeout(timer)
-        if (socket.state) resolve(socket.state)
-        else reject(socket.failure || Object.assign(Error('快速扫描通道已关闭。'), { code: 'ELEVATION_CLOSED' }))
-      })
+        if (signal?.aborted) reject(Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' }))
+        else if (active.state) resolve(active.state)
+        else reject(active.failure || Object.assign(Error('快速扫描通道已关闭。'), { code: 'ELEVATION_CLOSED' }))
+      }
+      if (active.closed || active.destroyed) { finish(); return }
+      timer = setTimeout(() => { try { active.destroy() } catch {}; reject(Error('快速扫描没有在预期时间内结束。')) }, timeoutMs)
+      active.on('close', finish)
     })
   } finally {
+    clearTimeout(connectTimer)
     signal?.removeEventListener?.('abort', abort)
     try { if (socket) socket.destroy() } catch {}
     try { server.close() } catch {}
+    await fs.unlink(jobFile).catch(() => {})
   }
 }
 
+function exitHelper(code = 0) {
+  try {
+    if (process.versions?.electron) { require('electron').app.exit(code); return }
+  } catch {}
+  process.exit(code)
+}
+
 // Child side: connect back, run the requested scans, exit when idle or told to.
-async function serveScanner({ pipe, nonce, appPath, connect = net.connect }) {
+async function serveScanner({ pipe, nonce, appPath, connect = net.connect, oneShot = false, build = null, startupTimeoutMs = 20000 }) {
   if (appPath) process.chdir(appPath)
   const socket = connect(pipe)
-  const { buildIndex } = require('./unified-index-scan')
+  const buildIndex = build || require('./unified-index-scan').buildIndex
+  const { setStorageRoots } = require('./cloud-storage')
   const send = value => { try { socket.write(JSON.stringify(value) + '\n') } catch {} }
   let cancelled = null, idleTimer = null
-  const armIdle = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => { socket.end(); process.exit(0) }, IDLE_MS); idleTimer.unref() }
+  const armIdle = (ms = IDLE_MS) => {
+    clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => {
+      try { socket.end() } catch {}
+      if (!build) exitHelper(0)
+    }, ms)
+    idleTimer.unref()
+  }
+  const finishOneShot = () => {
+    clearTimeout(idleTimer)
+    try { socket.end() } catch {}
+    if (!build) setTimeout(() => exitHelper(0), 1500).unref()
+  }
+  armIdle(oneShot ? startupTimeoutMs : IDLE_MS)
   socket.write(JSON.stringify({ type: 'hello', nonce, pid: process.pid }) + '\n')
   socket.setEncoding('utf8')
   let buffer = ''
-  socket.on('close', () => process.exit(0))
-  socket.on('error', () => process.exit(0))
+  socket.on('close', () => { clearTimeout(idleTimer); if (!build) exitHelper(0) })
+  socket.on('error', () => { clearTimeout(idleTimer); if (!build) exitHelper(0) })
   socket.on('data', async chunk => {
-    buffer += chunk
-    if (buffer.length > 64 * 1024) { socket.destroy(); return }
-    let newline
-    while ((newline = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1)
-      let value
-      try { value = JSON.parse(line) } catch { socket.destroy(); return }
-      if (value?.type === 'dispose') { socket.end(); return }
-      if (value?.type === 'cancel') { if (cancelled && cancelled.id === value.id) cancelled.flag.aborted = true; continue }
-      if (value?.type !== 'scan') { socket.destroy(); return }
-      const root = String(value.root || ''), filename = String(value.filename || ''), id = value.id
-      if (root.length !== 3 || root[1] !== ':' || !path.isAbsolute(filename)) { send({ type: 'error', id, message: '管理员扫描范围无效。' }); continue }
-      const flag = { aborted: false }
-      cancelled = { id, flag }
-      armIdle()
-      try {
-        const state = await buildIndex(root, filename, {
-          mft: true,
-          signal: { get aborted() { return flag.aborted } },
-          onProgress: progress => send({ type: 'progress', id, files: progress.files, directories: progress.directories, pendingDirectories: progress.pendingDirectories })
-        })
-        send({ type: 'done', id, state })
-      } catch (error) {
-        send({ type: 'error', id, message: String(error?.message || error), code: error?.code })
-      } finally { cancelled = null; armIdle() }
+    try {
+      buffer += chunk
+      if (buffer.length > 64 * 1024) { socket.destroy(); return }
+      let newline
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1)
+        let value
+        try { value = JSON.parse(line) } catch { socket.destroy(); return }
+        if (value?.type === 'dispose') { clearTimeout(idleTimer); socket.end(); return }
+        if (value?.type === 'cancel') { if (cancelled && cancelled.id === value.id) cancelled.flag.aborted = true; continue }
+        if (value?.type !== 'scan') { socket.destroy(); return }
+        const root = String(value.root || ''), filename = String(value.filename || ''), id = value.id
+        if (!DRIVE_ROOT.test(root)) { send({ type: 'error', id, message: '管理员扫描范围无效。' }); if (oneShot) finishOneShot(); continue }
+        let safeFilename
+        try { safeFilename = await validateSnapshotTarget(filename) }
+        catch (error) { send({ type: 'error', id, message: String(error?.message || '管理员扫描目标路径无效。') }); if (oneShot) finishOneShot(); continue }
+        const excludedRoots = sanitizeExcludedRoots(value.excludedRoots)
+        setStorageRoots(sanitizeStorageRoots(value.storageRoots))
+        const flag = { aborted: false }
+        cancelled = { id, flag }
+        armIdle(IDLE_MS)
+        try {
+          const state = await buildIndex(root, safeFilename, {
+            mft: true,
+            excludedRoots,
+            signal: { get aborted() { return flag.aborted } },
+            onProgress: progress => send({ type: 'progress', id, files: progress.files, directories: progress.directories, pendingDirectories: progress.pendingDirectories })
+          })
+          send({ type: 'done', id, state })
+        } catch (error) {
+          send({ type: 'error', id, message: String(error?.message || error), code: error?.code })
+        } finally {
+          cancelled = null
+          if (oneShot) finishOneShot()
+          else armIdle(IDLE_MS)
+        }
+      }
+    } catch {
+      clearTimeout(idleTimer)
+      try { socket.destroy() } catch {}
+      if (!build) exitHelper(1)
     }
   })
 }
 
 // Entry point used by both transports: either a pipe/nonce on the command line, or a job
 // file written by the app for the scheduled task.
-async function runScannerProcess(argv = process.argv.slice(2), { connect = net.connect } = {}) {
+// Slice from index 1 (not 2) so packaged Electron apps—where argv[1] is the first flag—
+// and development/Node invocations—where argv[1] is the script path—both match flags.
+async function runScannerProcess(argv = process.argv.slice(1), { connect = net.connect, build = null } = {}) {
+  const defaultJob = argv.includes(JOB_DEFAULT_ARGUMENT)
   const jobIndex = argv.indexOf(JOB_ARGUMENT)
-  if (jobIndex !== -1) {
-    const jobFile = argv[jobIndex + 1]
-    if (typeof jobFile !== 'string' || !path.isAbsolute(jobFile)) throw Error('快速扫描缺少任务文件。')
-    const raw = await fs.readFile(jobFile, 'utf8')
-    const job = JSON.parse(raw)
+  if (defaultJob || jobIndex !== -1) {
+    const jobFile = defaultJob ? defaultJobFile() : argv[jobIndex + 1]
+    const job = await readAndConsumeJobFile(jobFile)
     if (typeof job.pipe !== 'string' || !job.pipe.startsWith('\\\\.\\pipe\\' + PIPE_PREFIX) || typeof job.nonce !== 'string') throw Error('快速扫描任务无效。')
-    return serveScanner({ pipe: job.pipe, nonce: job.nonce, connect })
+    return serveScanner({ pipe: job.pipe, nonce: job.nonce, connect, oneShot: true, build })
   }
   const index = argv.indexOf(ARGUMENT)
   if (index === -1) throw Error('管理员扫描缺少参数。')
   const pipe = argv[index + 1], nonce = argv[index + 2], appPath = argv[index + 3]
   if (typeof pipe !== 'string' || !pipe.startsWith('\\\\.\\pipe\\' + PIPE_PREFIX) || typeof nonce !== 'string') throw Error('管理员扫描参数无效。')
-  return serveScanner({ pipe, nonce, appPath, connect })
+  return serveScanner({ pipe, nonce, appPath, connect, build })
 }
 
 module.exports = {
-  ARGUMENT, JOB_ARGUMENT, TASK_NAME, pipePath, requestElevatedScan, requestTaskScan, registerHelper,
-  helperRegistered, removeHelper, runScannerProcess, elevationOutcome: () => outcome, elevationConsent: () => consent,
+  ARGUMENT, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, TASK_NAME, pipePath, defaultJobFile, validateSnapshotTarget,
+  requestElevatedScan, requestTaskScan, registerHelper, helperRegistered, removeHelper, runScannerProcess,
+  elevationOutcome: () => outcome, elevationConsent: () => consent,
   closeElevationSession: () => { session?.close(); session = null }
 }

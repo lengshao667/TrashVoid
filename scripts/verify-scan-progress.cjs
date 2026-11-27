@@ -119,7 +119,7 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
     }
     {
       const { page, errors } = await fixture('monitor')
-      await page.getByRole('button', { name: '检查整个磁盘', exact: true }).click(); await pending(page, 'monitor'); await unknown(page)
+      await page.getByRole('button', { name: '记录起点', exact: true }).click(); await pending(page, 'monitor'); await unknown(page)
       await waitingGame(page)
       assert.match(await page.locator('.scan-progress').innerText(), /293 个文件/)
       await page.evaluate(() => window.scanFixture.callbacks.monitor({ drive: 'C:', phase: 'checking', scanPhase: '正在比较上次记录', files: 50, workDone: 50, workTotal: 200 }))
@@ -199,7 +199,7 @@ createApp({render:()=>h(View,mode==='contract'?{percentage:percentage.value,labe
         return Math.abs(fill.width / track.width - .7) < .01
       })
       assert.match(await page.locator('.daily-status').innerText(), /正在统计：Videos 70%/, 'the status line carries the real percentage')
-      assert.equal(await page.locator('.primary-clean').innerText(), '正在扫描…', 'the scan does not take over the cleanup button')
+      assert.equal(await page.locator('.primary-clean').getAttribute('aria-label'), '正在扫描…', 'the scan does not take over the cleanup button')
       await page.screenshot({ path: path.join(output, 'daily-70.png') }); await finish(page, 'daily')
       await clean(page, errors, 'daily real percentage in one place only')
     }

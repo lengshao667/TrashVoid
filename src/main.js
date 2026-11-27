@@ -19,6 +19,7 @@ import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
 import App from './App.vue'
 import './styles.css'
+import './theme-apple.css'
 
 const app = createApp(App)
 

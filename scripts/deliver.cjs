@@ -110,7 +110,12 @@ async function applyDelivery(options, expectedId) {
             PSModulePath: path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/Modules') },
             onSpawn: async child => { active.childPid = child.pid; await state.writeState(state.activePath(root), active, active.kind); child.stdin.end(session + '\n') } })
         lease.assertHeld(); targetLease.assertHeld()
-        if (!options['verify-only']) await runCommand(process.execPath, [path.join(root, 'scripts/verify-package-content.cjs'), installed])
+        if (!options['verify-only']) {
+          await runCommand(process.execPath, [path.join(root, 'scripts/verify-package-content.cjs'), installed])
+          const { registerManagedWorkspace } = require('../electron/managed-temp-recycle')
+          try { await registerManagedWorkspace(root, process.env.APPDATA) }
+          catch (error) { console.warn('未登记验收目录整组回收：' + error.message) }
+        }
         return { status: options['verify-only'] ? 'verified-only' : 'updated', sourceHash: receipt.sourceHash, archiveHash: receipt.archiveHash, report: receipt.report }
       } finally {
         let current

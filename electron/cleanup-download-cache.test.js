@@ -18,6 +18,17 @@ const hash = '01234' + 'a'.repeat(51)
 const relative = '0/1/2/3/4/' + hash
 const ids = ['pip.http-cache', 'windows.dism-history']
 
+test('npm recognizes only download cache entries at the approved root', async () => {
+  const { cacheFileLayoutAllows } = require('./cache-file-layout')
+  const { explainFile } = require('./file-explainer')
+  const relative = 'index-v5/ab/cd/' + 'e'.repeat(60)
+  assert.equal(cacheFileLayoutAllows('npm-cacache', relative), true)
+  assert.equal(cacheFileLayoutAllows('npm-cacache', 'content-v2/sha512/ab/cd/' + 'e'.repeat(124)), true)
+  assert.equal(cacheFileLayoutAllows('npm-cacache', 'tmp/pending.tmp'), false)
+  assert.equal(cacheFileLayoutAllows('npm-cacache', 'notes.txt'), false)
+  assert.equal(explainFile({ path: 'C:/fixture/npm-cache/_cacache/' + relative }).kind, 'application-cache')
+})
+
 test('pip cache layout requires the full 56-character name and matching five-directory prefix', () => {
   for (const name of [relative, relative + '.body', relative.replaceAll('/', '\\').toUpperCase()]) assert.equal(cacheFileLayoutAllows('pip-http-v2', name), true)
   for (const name of [hash + '.body', 'private.log', relative + '.lock', relative + '.body.zip', relative.slice(0, -1),
@@ -26,7 +37,7 @@ test('pip cache layout requires the full 56-character name and matching five-dir
 })
 test('pip and DISM rules are caution-only and cannot be widened through an imported layout declaration', () => {
   const rules = loadCleanupRules(), pip = rules.find(rule => rule.id === ids[0]), dism = rules.find(rule => rule.id === ids[1])
-  assert.equal(rules.length, 69)
+  assert.equal(rules.length, 114)
   for (const rule of [pip, dism]) { assert.equal(rule.risk, 'caution'); assert.equal(rule.minAgeHours, 168); assert.equal(rule.requiresSoftwareClosed, true) }
   assert.equal(dism.requiresServicesStopped, true)
   for (const changed of [{ ...pip, risk: 'safe' }, { ...pip, minAgeHours: 1 }, { ...pip, requiresSoftwareClosed: false },
@@ -94,11 +105,11 @@ async function fixture(t) {
   const build = await buildCleanupRuleCandidates({ environment, detectedVersions: { 'windows.dism-history': '10.0.26200' } })
   return { root, files, candidates: build.candidates.filter(rule => ids.includes(rule.ruleId)) }
 }
-test('Actual fixture discovery and semantic review exclude fresh entries, locks and unrelated files', async t => {
+test('Actual fixture discovery admits recent pip cache files and excludes locks and unrelated files', async t => {
   const { root, files, candidates } = await fixture(t), collected = await collectCleanupEntries(candidates, { safeRoots: [root], protectedRoots: [] })
   const rows = collected.entries.map(row => ({ ...row, path: row.root }))
-  assert.deepEqual(rows.map(row => row.path).sort(), ['metadata', 'body', 'old-dism'].map(id => files.get(id)).sort())
-  assert.equal((await reviewCleanupCandidates(rows)).allowedIds.length, 3)
+  assert.deepEqual(rows.map(row => row.path).sort(), ['metadata', 'body', 'fresh', 'old-dism'].map(id => files.get(id)).sort())
+  assert.equal((await reviewCleanupCandidates(rows)).allowedIds.length, 4)
   assert.ok(rows.every(row => row.risk === 'caution'))
   const groups = buildCleanupGroups(collected.entries)
   assert.equal(groups.flatMap(group => group.items).find(item => item.path === files.get('body')).ruleFileLayout, 'pip-http-v2')
@@ -112,12 +123,12 @@ test('Indexed scanning applies the same cache layout and keeps all new candidate
   let plan
   try { plan = await buildIndexedCleanup(candidates, indexed) } finally { indexed.close() }
   assert.equal(plan.summary.total, 0)
-  assert.equal(plan.summary.groups.reduce((sum, group) => sum + group.count, 0), 3)
+  assert.equal(plan.summary.groups.reduce((sum, group) => sum + group.count, 0), 4)
   const actual = []
   for (const group of plan.summary.groups) for (const item of cleanupPage(plan.filename, plan.rules, group.key, 0, { groups: [], included: [], excluded: [] }, false).items) {
     assert.equal(item.selected, false); actual.push(item.path)
   }
-  assert.deepEqual(actual.sort(), ['metadata', 'body', 'old-dism'].map(id => files.get(id)).sort())
+  assert.deepEqual(actual.sort(), ['metadata', 'body', 'fresh', 'old-dism'].map(id => files.get(id)).sort())
 })
 test('Execution blocks Python or repair activity and enforces the layout again before mock recycling', async t => {
   const { root, files, candidates } = await fixture(t), collected = await collectCleanupEntries(candidates, { safeRoots: [root], protectedRoots: [] })
@@ -146,6 +157,37 @@ test('Ignored paths, linked files and a newly modified cache entry cannot be rec
   const review = await reviewCleanupCandidates([body], { lstat: async () => ({ isFile: () => true, isSymbolicLink: () => true }) })
   assert.deepEqual(review.allowedIds, [])
   const now = new Date(); await fs.utimes(body.path, now, now)
-  assert.equal((await run({ ...body, fileIdentity: undefined })).results[0].status, 'too-new')
+  assert.equal((await run({ ...body, fileIdentity: undefined })).results[0].status, 'unsafe-path')
+  assert.equal((await run(body)).count, 0)
   assert.equal(moves, 0)
+})
+
+test('Recent shader and messaging web caches are offered only in their existing caution rules', async t => {
+  const { root } = await fixture(t)
+  const local = path.join(root, 'Local'), roaming = path.join(root, 'Roaming')
+  const entries = [
+    ['nvidia.dx-cache', path.join(local, 'NVIDIA/DXCache/fresh.nvph')],
+    ['amd.dx-cache', path.join(local, 'AMD/DxCache/fresh.bin')],
+    ['wechat.desktop-web-cache', path.join(roaming, 'Tencent/xwechat/radium/cache/fresh.tmp')],
+    ['qq.desktop-web-cache', path.join(roaming, 'Tencent/QQ/webkit_cache/fresh.tmp')]
+  ]
+  const outside = path.join(roaming, 'Tencent/xwechat/radium/chat/fresh.tmp')
+  for (const file of [...entries.map(([, file]) => file), outside]) {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, 'fixture')
+  }
+  const build = await buildCleanupRuleCandidates({ environment: { LOCALAPPDATA: local, APPDATA: roaming } })
+  const ids = new Set(entries.map(([id]) => id))
+  const collected = await collectCleanupEntries(build.candidates.filter(rule => ids.has(rule.ruleId)), { safeRoots: [root], protectedRoots: [] })
+  assert.deepEqual(collected.entries.map(item => item.root).sort(), entries.map(([, file]) => file).sort())
+  assert.ok(collected.entries.every(item => item.risk === 'caution' && item.ruleRecentReview && item.ruleMinAgeHours === 0))
+  const moves = []
+  for (const [id, processName] of [['wechat.desktop-web-cache', 'wechat.exe'], ['qq.desktop-web-cache', 'qq.exe']]) {
+    const item = collected.entries.find(candidate => candidate.ruleId === id)
+    const result = await trashSafeItems([{ ...item, path: item.root }], file => moves.push(file), null, {
+      allowCaution: true, runningProcessNames: new Set([processName])
+    })
+    assert.equal(result.results[0].status, 'software-running')
+  }
+  assert.deepEqual(moves, [])
 })

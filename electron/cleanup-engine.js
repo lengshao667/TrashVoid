@@ -20,8 +20,13 @@ async function validateCleanupTarget(item, exclusions = [], { details = false } 
   if (storageContext(item.path)) return false
   const targetStat = await fsp.lstat(item.path)
   if (targetStat.isSymbolicLink()) return false
-  if (item.fileIdentity) await validateFileSnapshot(item, exclusions)
-  else await inspectPlainPath(item.path, exclusions)
+  if (item.ruleRecentReview && (!item.fileIdentity || !targetStat.isFile() || item.risk !== 'caution')) return false
+  // The single-file execution path runs the full snapshot and ancestor check
+  // just before mutation. Other callers still validate the path at this point.
+  if (!details || item.itemKind !== 'file' || !targetStat.isFile()) {
+    if (item.fileIdentity) await validateFileSnapshot(item, exclusions)
+    else await inspectPlainPath(item.path, exclusions)
+  }
   if (!item.ruleId) return details ? { stat: targetStat } : true
   if (typeof item.ruleRoot !== 'string' || !path.isAbsolute(item.ruleRoot)) return false
   if (!isSameOrInside(item.path, item.ruleRoot)) return false
@@ -40,10 +45,11 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
   const context = await require('./file-action-context').canonicalActionContext({ exclusions: options.exclusions || [] })
   const exclusions = prepareIgnoredExclusions(context.exclusions)
   const allowCaution = options.allowCaution === true
-  // "direct" deletes for good instead of moving to the recycle bin. Cautious
-  // items stay recycle-only: a permanent delete must never be the fast path
-  // for something we are not sure about.
   const direct = options.deleteMode === 'direct'
+  const recycleWhileRunning = item => item.itemKind === 'file' &&
+    /^(?:edge\.(?:web|code|gpu|media)-cache|windows\.directx-shader-cache|nvidia\.(?:dx|gl)-cache|amd\.(?:dx|dx9|dxc|vulkan|opengl)-cache)$/.test(item.ruleId)
+  const useBatch = items.some(recycleWhileRunning) || (items.length >= 32 && items.every(item => item.itemKind === 'file'))
+  const batchRecycle = !direct && useBatch && typeof options.recycleBatch === 'function' ? options.recycleBatch : null
   if (direct && typeof options.deleteItem !== 'function') throw Error('永久删除组件没有加载成功，请重新打开 TrashVoid。')
   const remove = direct ? options.deleteItem : trashItem
   const doneStatus = direct ? 'deleted' : 'trashed'
@@ -91,7 +97,7 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     const requiredSoftwareRunning = item.requiresSoftwareClosed && item.processNames?.some((name) => (
       runningProcessNames?.has(String(name).toLowerCase())
     ))
-    if (softwareStateUnknown || requiredSoftwareRunning) {
+    if ((softwareStateUnknown || requiredSoftwareRunning) && !(batchRecycle && recycleWhileRunning(item))) {
       return { id: item.id, status: 'software-running', count: 0, bytes: 0 }
     }
     const serviceStateUnknown = item.requiresServicesStopped && runningServiceNames == null
@@ -101,7 +107,7 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     if (serviceStateUnknown || requiredServiceRunning) {
       return { id: item.id, status: 'service-running', count: 0, bytes: 0 }
     }
-    const riskAllowed = item.risk === 'safe' || (!direct && allowCaution && item.risk === 'caution')
+    const riskAllowed = item.risk === 'safe' || (allowCaution && item.risk === 'caution')
     if (!riskAllowed || item.type !== 'cache') {
       return { id: item.id, status: 'blocked', count: 0, bytes: 0 }
     }
@@ -113,6 +119,8 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
         return { id: item.id, status: 'unsafe-path', count: 0, bytes: 0 }
       }
     } catch (error) {
+      if (isPermissionDenied(error)) return { id: item.id, status: 'skipped', count: 0, bytes: 0,
+        skippedEntries: [skippedEntry(item.path, PERMISSION_SKIP_REASON)] }
       return { id: item.id, status: error.code === 'ESTORAGE' ? 'unsafe-path' : 'unreadable', count: 0, bytes: 0, reason: storageFailure(error) }
     }
 
@@ -139,7 +147,17 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
         if (item.ruleMinAgeHours > 0 && Date.now() - statTimeMs(current) < item.ruleMinAgeHours * 60 * 60 * 1000) {
           return { id: item.id, status: 'too-new', count: 0, bytes: 0 }
         }
+        if (item.ruleId === 'windows.user-temp' && (!current.isFile() ||
+            await require('./cleanup-semantic-guard').isProtectedTempBinary({ ...item, path: actual.target }))) {
+          return { id: item.id, status: 'blocked', count: 0, bytes: 0, reason: '不是可清理的普通 Temp 文件，或检测到系统组件。' }
+        }
         skippedPath = actual.target
+        if (batchRecycle && item.itemKind === 'file' && current.isFile()) {
+          return { pendingRecycle: { path: actual.target, device: String(current.dev), index: String(current.ino),
+            modifiedNs: String(current.mtimeNs), changedNs: String(current.ctimeNs), bytes: Number(current.size),
+            identity: actual.fileIdentity } }
+        }
+        if (direct && !await canContinue()) return null
         await remove(actual.target, actual.fileIdentity)
         return {
           id: item.id,
@@ -195,6 +213,7 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
             failed += 1; failureReason ||= '部分文件或文件夹尚未确认符合保留时间，已保留。'; continue
           }
         }
+        if (direct && !await canContinue()) break
         await remove(actual.target, actual.fileIdentity)
         count += 1
         bytes += stat.isFile() ? stat.size : 0
@@ -225,13 +244,11 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
     }
   }
 
-  // Whole-file batches dominate cleanup, and each trash operation waits on the OS.
-  // Running a few at a time keeps a 10k-file list from taking ten minutes while the
-  // per-file validation stays identical.
-  // A cancel signal has to land between two files, so anything that can be
-  // stopped keeps the original one-at-a-time order.
+  // A native batch is already in flight when cancellation arrives. Stop before
+  // submitting another batch; direct deletion checks cancellation before each file.
   const stoppable = typeof options.shouldContinue === 'function'
-  const size = stoppable ? 1 : Number.isInteger(options.concurrency) && options.concurrency > 0 ? Math.min(16, options.concurrency) : 6
+  const size = batchRecycle ? (items.length >= 256 ? 128 : 64) : stoppable && !direct ? 1
+    : Number.isInteger(options.concurrency) && options.concurrency > 0 ? Math.min(16, options.concurrency) : direct ? 4 : 6
   let pendingPaths = []
   const syncMovedPaths = async () => {
     if (!pendingPaths.length || typeof options.afterTrash !== 'function') return
@@ -248,6 +265,35 @@ async function trashSafeItems(items, trashItem, onProgress, options = {}) {
         return { id: item.id, status: error.code === 'ESTORAGE' ? 'unsafe-path' : 'unreadable', count: 0, bytes: 0, reason: storageFailure(error) }
       }
     }))
+    const queued = produced.flatMap((result, slot) => result?.pendingRecycle ? [{ slot, ...result.pendingRecycle }] : [])
+    if (queued.length) {
+      if (cancelled || !await canContinue()) break
+      let outcomes, batchError
+      try { outcomes = await batchRecycle(queued) }
+      catch (error) { batchError = error }
+      for (let i = 0; i < queued.length; i++) {
+        const { slot, path: target, bytes, identity } = queued[i]
+        const item = slice[slot]
+        const strictRecycle = recycleWhileRunning(item)
+        if (outcomes === null && !strictRecycle) {
+          if (!await canContinue()) { produced[slot] = null; continue }
+          try { await remove(target, identity) }
+          catch (error) {
+            produced[slot] = { id: item.id, status: 'unreadable', count: 0, bytes: 0, reason: storageFailure(error) }; continue
+          }
+        } else if (outcomes?.[i] === 'permission') {
+          produced[slot] = { id: item.id, status: 'skipped', count: 0, bytes: 0,
+            skippedEntries: [skippedEntry(target, PERMISSION_SKIP_REASON)] }
+          continue
+        } else if (outcomes?.[i] !== true && outcomes?.[i] !== 'recycled') {
+          produced[slot] = { id: item.id, status: 'unreadable', count: 0, bytes: 0,
+            reason: batchError?.message || 'Windows 未确认该文件已移入回收站，请核对后再试。' }
+          continue
+        }
+        produced[slot] = { id: item.id, status: 'trashed', count: 1, bytes, trashedPaths: [target] }
+      }
+      if (batchError) cancelled = true
+    }
     for (let index = 0; index < slice.length; index += 1) {
       if (!produced[index]) { cancelled = true; break }
       pushResult(slice[index], produced[index])

@@ -42,6 +42,9 @@ async function run() {
     const listed = await page.evaluate(() => window.trashVoidAPI.listCleanupExclusions())
     assert.equal(listed.length, 3)
     assert.ok(listed.some(item => item.path.endsWith('video cache.bin')))
+    await page.evaluate(target => window.trashVoidAPI.removeCleanupExclusion(target), fixture[0])
+    const afterRemoval = await page.evaluate(() => window.trashVoidAPI.listCleanupExclusions())
+    assert.deepEqual(afterRemoval.map(item => item.path), listed.map(item => item.path).filter(target => target !== fixture[0]))
 
     const invalid = await page.evaluate(() => window.trashVoidAPI.addCleanupExclusions(['relative.tmp']).then(() => null, error => error.message))
     // Older archives still say "Invalid exclusion path"; what matters is that a
@@ -52,6 +55,7 @@ async function run() {
       'paths with spaces are accepted',
       'a second batch still adds',
       'the list keeps every ignored path',
+      'removing one ignored path retains the others',
       'relative paths fail with a readable reason'
     ] }))
   } finally {

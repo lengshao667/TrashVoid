@@ -12,7 +12,7 @@ function run() {
       writer.scope(index + 1, snapshot)
       let lastBeat = Date.now()
       try {
-        for (const row of reader.searchFiles(target, { query: workerData.query, yieldProgress: true })) {
+        for (const row of reader.searchFiles(target, { query: workerData.query, batch: 16000, yieldProgress: true })) {
           if (row.batchComplete) {
             checked = previous + row.scanned
             if (Date.now() - lastBeat >= 200) {

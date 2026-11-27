@@ -65,6 +65,38 @@ test('Cleanup flushes completed moves to the index when cancellation stops the b
   assert.deepEqual(updates, [items[0].path])
 })
 
+test('Native recycle batches preserve selection, per-file failure and cancellation boundaries', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-native-batch-test-'))
+  t.after(() => fsp.rm(root, { recursive: true, force: true }))
+  const { fileIdentity, statTimeMs } = require('./file-operation-guard')
+  const items = await Promise.all(Array.from({ length: 260 }, async (_, index) => {
+    const target = path.join(root, 'cache-' + index + '.tmp')
+    await fsp.writeFile(target, 'fixture')
+    const stat = await fsp.lstat(target, { bigint: true })
+    return { id: String(index), path: target, risk: 'safe', type: 'cache', itemKind: 'file',
+      bytes: Number(stat.size), mtimeMs: statTimeMs(stat), fileIdentity: fileIdentity(stat) }
+  }))
+  await fsp.writeFile(items[0].path, 'changed fixture')
+  let cancelled = false
+  const submitted = [], updated = []
+  const result = await trashSafeItems(items, () => assert.fail('do not retry a submitted Windows operation'), undefined, {
+    shouldContinue: async () => !cancelled,
+    recycleBatch: async files => {
+      submitted.push(...files.map(file => file.path))
+      cancelled = true
+      return files.map((_, index) => index === 0 ? 'permission' : 'recycled')
+    },
+    afterTrash: async paths => updated.push(...paths)
+  })
+  assert.deepEqual(submitted, items.slice(1, 128).map(item => item.path))
+  assert.deepEqual(updated, submitted.slice(1))
+  assert.equal(result.count, 126)
+  assert.equal(result.failed, 1)
+  assert.equal(result.skipped.length, 1)
+  assert.equal(result.skipped[0].path, items[1].path)
+  assert.equal(result.cancelled, true)
+})
+
 test('Cleanup reports progress once for every selected item', async (t) => {
   const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-progress-'))
   const filePath = path.join(tempRoot, 'cache.tmp')
@@ -291,6 +323,29 @@ test('Cleanup blocks a rule while its related software is running', async (t) =>
   assert.deepEqual(trashed, [])
 })
 
+test('Selected Edge and shader caches share silent recycle even while Edge runs', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-running-cache-'))
+  t.after(() => fsp.rm(root, { recursive: true, force: true }))
+  const items = await Promise.all(['edge.web-cache', 'windows.directx-shader-cache', 'chrome.web-cache'].map(async ruleId => {
+    const target = path.join(root, ruleId + '.tmp')
+    await fsp.writeFile(target, 'cache')
+    return { id: ruleId, ruleId, ruleRoot: root, path: target, itemKind: 'file', type: 'cache', risk: 'safe',
+      requiresSoftwareClosed: true, processNames: ['msedge.exe'] }
+  }))
+  const fallback = () => assert.fail('must use silent recycle')
+  const options = { runningProcessNames: new Set(['msedge.exe']), recycleBatch: async candidates => {
+    assert.deepEqual(candidates.map(candidate => candidate.path), items.slice(0, 2).map(item => item.path))
+    await fsp.unlink(candidates[0].path)
+    return ['recycled', 'permission']
+  } }
+  const direct = await trashSafeItems(items, fallback, undefined, { ...options, deleteMode: 'direct', deleteItem: fallback })
+  assert.deepEqual(direct.results.map(row => row.status), ['software-running', 'software-running', 'software-running'])
+  const result = await trashSafeItems(items, fallback, undefined, options)
+  assert.deepEqual(result.results.map(row => row.status), ['trashed', 'skipped', 'software-running'])
+  assert.equal(result.skipped.length, 1)
+  assert.equal(await fsp.readFile(items[1].path, 'utf8'), 'cache')
+})
+
 test('Cleanup rechecks the retention period before moving a rule file', async (t) => {
   const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-age-recheck-'))
   const filePath = path.join(tempRoot, 'recent.tmp')
@@ -408,18 +463,21 @@ test('Direct deletion reports deleted statuses without calling the recycle helpe
   assert.deepEqual(trashed, [])
 })
 
-test('A caution target is blocked from direct deletion even when caution is allowed', async t => {
+test('Direct deletion requires explicit consent for a caution target', async t => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cleanup-direct-caution-'))
   t.after(() => fsp.rm(root, { recursive: true, force: true }))
   const target = path.join(root, 'cache.tmp')
   await fsp.writeFile(target, 'cache')
-  const result = await trashSafeItems([{ id: '1', path: target, risk: 'caution', type: 'cache', itemKind: 'file' }], async () => {
-    assert.fail('the recycle helper must not run')
-  }, undefined, { allowCaution: true, deleteMode: 'direct', deleteItem: async () => { assert.fail('a caution target must not be deleted') } })
-  assert.equal(result.count, 0)
-  assert.equal(result.failed, 1)
-  assert.equal(result.results[0].status, 'blocked')
+  const items = [{ id: '1', path: target, risk: 'caution', type: 'cache', itemKind: 'file' }]
+  const recycle = async () => assert.fail('the recycle helper must not run')
+  const options = { deleteMode: 'direct', deleteItem: require('./permanent-delete').deletePermanently }
+  const blocked = await trashSafeItems(items, recycle, undefined, options)
+  assert.equal(blocked.results[0].status, 'blocked')
   assert.equal(await fsp.readFile(target, 'utf8'), 'cache')
+  const confirmed = await trashSafeItems(items, recycle, undefined, { ...options, allowCaution: true })
+  assert.equal(confirmed.results[0].status, 'deleted')
+  assert.equal(confirmed.count, 1)
+  await assert.rejects(fsp.stat(target), { code: 'ENOENT' })
 })
 
 async function permissionFixture(t, count = 2) {

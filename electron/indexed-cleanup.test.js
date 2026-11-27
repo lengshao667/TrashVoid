@@ -38,6 +38,53 @@ test('Batched cleanup reads retain identities and stop after a source record dis
   assert.throws(() => cleanupPage(filename, rules, '0:safe', 200), /文件已经变化/)
 })
 
+test('A recycled managed directory contributes its file count once and is omitted from individual cleanup', async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-cleanup-managed-count-')), managed = path.join(base, 'managed')
+  t.after(() => fs.rm(base, { recursive: true, force: true }))
+  const snapshot = path.join(base, 'snapshot-11111111-1111-1111-1111-111111111111.sqlite'), filename = path.join(base, 'analysis.sqlite')
+  const { indexWriter, indexReader } = require('./unified-index-store')
+  const { analysisWriter } = require('./indexed-analysis-store')
+  const stat = await fs.lstat(base, { bigint: true }), writer = indexWriter(snapshot), folder = writer.directory(base, stat)
+  const managedFolder = writer.directory(managed, { ...stat, ino: 1000n }, folder)
+  for (let i = 1; i <= 201; i++) writer.file(path.join(managed, `cache-${i}.tmp`), { ...stat, ino: BigInt(i), size: 3n, nlink: 1n }, managedFolder)
+  const ordinary = path.join(base, 'ordinary.tmp')
+  writer.file(ordinary, { ...stat, ino: 202n, size: 3n, nlink: 1n }, folder)
+  writer.finish({ root: base, files: 202 })
+  const source = indexReader(snapshot), rows = [...source.files()]; source.close()
+  const analysis = analysisWriter(filename, 'cleanup')
+  analysis.scope(1, { filename: snapshot, root: base })
+  for (const row of rows) analysis.add(1, Number(row.id), row.bytes, 'caution', 0, '0:caution')
+  analysis.finish()
+  const selection = { groups: ['0:caution'], included: [], excluded: [] }
+  const result = await executeCleanupPlan(filename, [{ root: base, type: 'cache', risk: 'caution' }], selection, true, {
+    recycleDirectories: async targets => {
+      assert.equal(targets.length, 202)
+      return [{ path: managed, count: 201, bytes: 603 }]
+    },
+    clean: async items => {
+      assert.deepEqual(items.map(item => item.path), [ordinary])
+      return { count: 1, bytes: 3, failed: 0, results: [{ status: 'trashed' }] }
+    }
+  })
+  assert.equal(result.count, 202)
+  assert.equal(result.bytes, 606)
+  assert.equal(result.failed, 0)
+
+  const cacheRule = { root: managed, ruleId: 'edge.web-cache', cleanupOperation: 'delete-children', type: 'cache', risk: 'caution' }
+  const cacheSelection = { ...selection, excluded: [String(rows.find(row => row.path === ordinary).id)] }
+  const whole = await executeCleanupPlan(filename, [cacheRule], cacheSelection, true, {
+    recycleCacheGroups: async items => {
+      assert.equal(items.length, 201, 'whole folder gets the selected files across indexed pages')
+      assert.ok(items.every(item => path.dirname(item.path) === managed && item.fileIdentity))
+      return [{ path: managed, count: 201, bytes: 603 }]
+    },
+    clean: async () => assert.fail('files in the recycled folder must be counted only once')
+  })
+  assert.equal(whole.count, 201)
+  assert.equal(whole.bytes, 603)
+  assert.equal(whole.failed, 0)
+})
+
 test('Background cleanup matches main-thread analysis with application and cloud context', async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-cleanup-context-')), root = path.join(base, 'Temp')
   await fs.mkdir(root); const app = path.join(root, 'specific-product'), cloud = path.join(root, 'cloud-sample')
@@ -115,6 +162,8 @@ test('Indexed cleanup counts all moves but persists only failures', async t => {
   assert.equal(plan.summary.total, 501); assert.equal(plan.summary.cautionCount, 0)
   assert.equal(plan.statistics[0].preservedFiles, 2)
   const safe = plan.summary.groups.find(group => group.risk === 'safe'), caution = plan.summary.groups.find(group => group.risk === 'caution')
+  assert.equal(safe.root, cache)
+  assert.equal(caution.root, dumps)
   const first = cleanupPage(plan.filename, plan.rules, safe.key)
   assert.equal(first.total, 501); assert.equal(first.items.length, 40)
   assert.equal(cleanupPage(plan.filename, plan.rules, safe.key, 480).items.length, 21)
@@ -151,7 +200,7 @@ test('Indexed cleanup counts all moves but persists only failures', async t => {
     if (++cancelBatch > 1) return { count: 0, bytes: 0, failed: 0, results: [], status: 'cancelled' }
     return { count: items.length, bytes: items.length * 3, failed: 0, results: items.map(item => ({ id: item.id, path: item.path, status: 'trashed', count: 1, bytes: 3 })) }
   } })
-  assert.equal(stopped.count, 200); assert.equal(stopped.failed, 300); assert.equal(stopped.totalResults, 0); assert.equal(stopped.status, 'cancelled')
+  assert.equal(stopped.count, 200); assert.equal(stopped.failed, 0); assert.equal(stopped.totalResults, 0); assert.equal(stopped.status, 'cancelled')
   const failed = await executeCleanupPlan(plan.filename, plan.rules, selection, false, { clean: async items => ({
     count: 0, bytes: 0, failed: items.length, results: items.map(item => ({ id: item.id, path: item.path, status: 'unreadable', count: 0, bytes: 0 }))
   }) })

@@ -199,6 +199,10 @@ function enrichExplanation(input, original) {
   if (context.role?.kind === 'database' && original.kind === 'thumbnail-cache' && /\\microsoft\\windows\\explorer\\thumbcache_[^\\]+\.db$/i.test(input?.path || '')) return original
   // A generic archive format must not hide a more precise update-cache rule.
   if (context.role?.kind === 'archive' && original.kind === 'windows-update-cache') return original
+  if (original.source === 'audited-cache-rule' && context.evidence.startsWith('文件格式：')
+    && !['document', 'security-data', 'design-project', 'virtual-disk', 'game-save'].includes(context.role?.kind)) {
+    return original
+  }
   if (original.kind === 'application-folder' && !context.role) return context.owner ? { ...original, owner: context.owner } : original
   if (context.role && context.evidence.startsWith('文件格式：') && original.source === 'local-rule' &&
     ['executable', 'program-resource'].includes(original.kind) && original.confidence >= 0.9) {

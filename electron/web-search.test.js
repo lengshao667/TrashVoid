@@ -22,7 +22,9 @@ test('Search adapters keep only safe HTTPS results and bounded snippets', () => 
 
 test('Unknown directories require explicit useful terms; arbitrary paths cannot become queries', () => {
   assert.equal(searchQuery({ software: '未确定', extension: '不适用（文件夹）', kind: 'unknown' }), '')
-  assert.match(searchQuery({}, 'ImHex'), /^ImHex/)
+  assert.equal(searchQuery({ software: 'Other App', extension: '.xshader', formatKind: 'media-file' }, '  "ImHex"  guide  '), '"ImHex"  guide')
+  assert.equal(searchQuery({ extension: '.xshader', formatKind: 'media-file', software: '未知' }), '')
+  assert.match(searchQuery({ extension: '.xshader' }), /shader effect/)
   assert.throws(() => searchQuery({}, 'C:\\Users\\private'), /完整路径/)
   const results = normalizeResults('tavily', { results: [null, { url: 'https://user:secret@example.com', content: 'no' }, { url: 'javascript:alert(1)', content: 'no' }, { url: 'https://example.com/a', content: 'yes' }, { url: 'https://example.com/a', content: 'duplicate' }] })
   assert.equal(results.length, 1)

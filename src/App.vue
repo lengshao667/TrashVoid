@@ -8,7 +8,6 @@ import WorkspaceNav from './components/WorkspaceNav.vue'
 import FirstRunGuide from './components/FirstRunGuide.vue'
 import ApplicationUninstallDialog from './components/ApplicationUninstallDialog.vue'
 import ResidueRecoveryDialog from './components/ResidueRecoveryDialog.vue'
-import { aiRequestScope } from './utils/ai-request-scope.mjs'
 import { drives as mockDrives, categories as mockCategories, cleanupGroups as mockCleanupGroups } from './data/mock.js'
 
 const asyncView = loader => defineAsyncComponent({ loader, loadingComponent: ViewLoading, errorComponent: ViewLoadFailure, delay: 200, timeout: 15000,
@@ -20,6 +19,7 @@ const FileIdentifyView = asyncView(() => import('./views/FileIdentifyView.vue'))
 const AdvancedView = asyncView(() => import('./views/AdvancedView.vue'))
 const SpaceView = asyncView(() => import('./views/SpaceView.vue'))
 const DiskMonitorView = asyncView(() => import('./views/DiskMonitorView.vue'))
+const StartupView = asyncView(() => import('./views/StartupView.vue'))
 
 const isElectronRuntime = /Electron/i.test(navigator.userAgent)
 const previewMode = !isElectronRuntime
@@ -47,24 +47,20 @@ const selectedFeature = ref('duplicates')
 const residueFocusId = ref('')
 const capacityResults = ref({})
 const guideActive = ref(false)
+const guideToolsExpanded = ref(false)
 const tipsRequested = ref(false)
 watch(view, next => { if (next !== 'more') tipsRequested.value = false }, { flush: 'sync' })
 let startupRevision = 0, initializingDrive = false
 watch([view, cleanSection, currentDrive, workspaceBusy, scanReady], () => { if (!initializingDrive) startupRevision++ }, { flush: 'sync' })
-const aiPageContext = computed(() => view.value === 'advanced'
-  ? `advanced:${selectedFeature.value}:${currentDrive.value}`
-  : `${view.value}:${currentDrive.value}`)
-watch(aiPageContext, context => aiRequestScope.setContext(context), { immediate: true, flush: 'sync' })
 const cleanWorkspace = computed(() => view.value === 'dashboard' || view.value === 'space' || view.value === 'monitor' ||
   (view.value === 'advanced' && ['apps', 'duplicates', 'large', 'reports'].includes(selectedFeature.value)))
 const drivePickerEnabled = computed(() => cleanWorkspace.value)
 const primaryNavigation = computed(() => {
   if (view.value === 'search') return 'search'
   if (view.value === 'identify') return 'identify'
-  if (view.value === 'more') return 'more'
+  if (view.value === 'more' || view.value === 'startup') return 'more'
   if (view.value === 'advanced' && selectedFeature.value === 'recycle') return 'recycle'
   if (view.value === 'advanced' && ['schedule', 'ai'].includes(selectedFeature.value)) return 'settings'
-  if (view.value === 'advanced' && selectedFeature.value === 'memory') return 'more'
   return 'clean'
 })
 watch(view, async (next, previous) => {
@@ -81,6 +77,7 @@ function openLeftovers(event) {
 }
 async function closeGuide() {
   guideActive.value = false
+  guideToolsExpanded.value = false
   try { localStorage.setItem('trashvoid-onboarding-v1', 'done') } catch {}
   await nextTick()
   window.scrollTo(0, 0)
@@ -93,7 +90,7 @@ onMounted(() => {
   stopRecordClear = window.trashVoidAPI?.onScanRecordsCleared?.(invalidateScan)
   stopShowDaily = window.trashVoidAPI?.onShowDaily?.(() => { view.value = 'dashboard'; cleanSection.value = 'daily' })
 })
-onBeforeUnmount(() => { aiRequestScope.setContext('app-unmounted'); window.removeEventListener('trashvoid-open-leftovers', openLeftovers); stopFileChanges?.(); stopRecordClear?.(); stopShowDaily?.() })
+onBeforeUnmount(() => { window.removeEventListener('trashvoid-open-leftovers', openLeftovers); stopFileChanges?.(); stopRecordClear?.(); stopShowDaily?.() })
 
 onMounted(async () => {
   const revision = startupRevision
@@ -159,6 +156,7 @@ function openCleanSection(section) {
 }
 
 function openFeature(feature) {
+  if (feature === 'startup') { view.value = 'startup'; window.scrollTo(0, 0); return }
   if (feature === 'search') { navigatePrimary('search'); return }
   if (feature === 'more') { navigatePrimary('more'); return }
   if (feature === 'recycle') { selectedFeature.value = 'recycle'; view.value = 'advanced'; return }
@@ -229,7 +227,7 @@ function goHome() {
 <template>
   <div class="app-shell has-workspace-nav">
     <WorkspaceNav
-      :tools-expanded="guideActive"
+      :tools-expanded="guideToolsExpanded"
       :active="primaryNavigation"
       :clean-section="cleanSection"
       :clean-workspace="cleanWorkspace"
@@ -243,6 +241,7 @@ function goHome() {
     />
     <SearchView v-if="view === 'search'" :drives="drives" @daily-cleanup="openCleanSection('daily')" />
     <MoreView v-else-if="view === 'more'" :focus-tip="tipsRequested" @tip-opened="tipsRequested = false" @feature="openFeature" @guide="replayGuide" />
+    <StartupView v-else-if="view === 'startup'" @back="view = 'more'" />
     <LeftoversView v-else-if="view === 'leftovers'" :focus-id="residueFocusId" :drive="currentDrive" @busy-change="workspaceBusy = $event" @changed="invalidateScan" />
     <DashboardView
       v-if="view === 'dashboard'"
@@ -267,7 +266,6 @@ function goHome() {
     <FileIdentifyView
       v-else-if="view === 'identify'"
       :disabled="workspaceBusy"
-      @changed="invalidateScan"
       @started="inspectionStarted"
     />
     <SpaceView v-else-if="view === 'space'" :key="currentDrive" :drive="currentDrive" :capacity-snapshot="capacityResults[currentDrive]" @capacity-done="handleCapacityDone" @scope-change="clearCapacityScope" @feature="openFeature" @busy-change="workspaceBusy = $event" />
@@ -284,7 +282,7 @@ function goHome() {
     <FirstRunGuide v-if="guideActive && view === 'dashboard'"
       :scan-ready="scanReady && !scanStale && !cleanupRuleError"
       :quick-clean-available="cleanupGroups.some(group => group.key === 'safe' && group.items?.length)"
-      :drive-available="drivePickerEnabled && drives.length > 0" @done="closeGuide" />
+      :drive-available="drivePickerEnabled && drives.length > 0" @tools-stage="guideToolsExpanded = $event" @done="closeGuide" />
     <ApplicationUninstallDialog @changed="invalidateScan" />
     <ResidueRecoveryDialog @changed="invalidateScan" />
   </div>

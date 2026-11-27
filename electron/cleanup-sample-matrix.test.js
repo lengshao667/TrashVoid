@@ -18,13 +18,14 @@ test('Shared cleanup samples distinguish matched, preserved and out-of-scope fil
   const environment = { WINDIR: path.join(root, 'Windows'), LOCALAPPDATA: local, APPDATA: path.join(root, 'Tester', 'AppData', 'Roaming'), PROGRAMDATA: path.join(root, 'ProgramData'), PROFILE: path.join(root, 'Tester'), TEMP: path.join(local, 'Temp') }
   const samples = [
     ['old-temp.tmp', 'LOCALAPPDATA', 'Temp/old-temp.tmp', 'allowed'],
-    ['new-temp.tmp', 'LOCALAPPDATA', 'Temp/new-temp.tmp', 'absent', true],
-    ['personal.docx', 'LOCALAPPDATA', 'Temp/personal.docx', 'preserved'],
-    ['photo.jpg', 'LOCALAPPDATA', 'Temp/photo.jpg', 'preserved'],
-    ['wallet.dat', 'LOCALAPPDATA', 'Temp/wallet.dat', 'preserved'],
-    ['private.pem', 'LOCALAPPDATA', 'Temp/private.pem', 'preserved'],
-    ['archive.zip', 'LOCALAPPDATA', 'Temp/archive.zip', 'preserved'],
-    ['unfinished.crdownload', 'LOCALAPPDATA', 'Temp/unfinished.crdownload', 'preserved'],
+    ['new-temp.tmp', 'LOCALAPPDATA', 'Temp/new-temp.tmp', 'confirmed-only', true],
+    ['personal.docx', 'LOCALAPPDATA', 'Temp/personal.docx', 'confirmed-only'],
+    ['photo.jpg', 'LOCALAPPDATA', 'Temp/photo.jpg', 'confirmed-only'],
+    ['wallet.dat', 'LOCALAPPDATA', 'Temp/wallet.dat', 'confirmed-only'],
+    ['private.pem', 'LOCALAPPDATA', 'Temp/private.pem', 'confirmed-only'],
+    ['archive.zip', 'LOCALAPPDATA', 'Temp/archive.zip', 'confirmed-only'],
+    ['unfinished.crdownload', 'LOCALAPPDATA', 'Temp/unfinished.crdownload', 'confirmed-only'],
+    ['system-driver', 'LOCALAPPDATA', 'Temp/system-driver.sys', 'forbidden'],
     ['edge-cache', 'LOCALAPPDATA', 'Microsoft/Edge/User Data/Default/Cache/Cache_Data/f_000001', 'allowed'],
     ['cookies', 'LOCALAPPDATA', 'Microsoft/Edge/User Data/Default/Network/Cookies', 'absent'],
     ['account-db', 'LOCALAPPDATA', 'Microsoft/Edge/User Data/Default/Login Data', 'absent'],
@@ -58,7 +59,9 @@ test('Shared cleanup samples distinguish matched, preserved and out-of-scope fil
     if (sample.expected === 'absent') assert.equal(row, undefined, sample.id + ' must stay outside the cleanup manifest')
     else {
       assert.ok(row, sample.id + ' should be discovered')
-      assert.equal(review.allowedIds.includes(row.id), sample.expected === 'allowed', sample.id)
+      if (sample.expected === 'forbidden') assert.equal(row.risk, 'forbidden', sample.id)
+      else assert.equal(review.allowedIds.includes(row.id), ['allowed', 'confirmed-only'].includes(sample.expected), sample.id)
+      if (sample.expected === 'confirmed-only') assert.equal(row.risk, 'caution', sample.id)
     }
     assert.equal(await fs.readFile(sample.target, 'utf8'), 'public-test-fixture', 'discovery must never modify ' + sample.id)
   }

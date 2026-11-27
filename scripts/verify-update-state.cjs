@@ -1,3 +1,4 @@
+const { clickWorkspaceTool } = require('./fixtures/workspace-nav.cjs')
 const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
@@ -31,8 +32,8 @@ async function run() {
           scanDrive: async () => { fixture.scanCalls++; return result(false, true) }, onScanProgress: () => () => {},
           cancelSearch: async () => true, onSearchProgress: () => () => {}, cancelAdvancedScan: async () => true,
           aiSettings: async () => ({ enabled: true, autoExplain: false, hasKey: true }),
-          aiPreviewApplication: async () => ({ objectType: '应用', software: app.name, softwarePurposeSummary: '文件管理应用。' }), aiAnalyzeApplication: deferAI,
-          aiPreview: async () => ({ objectType: '文件', localDescription: '测试文件 A。', preserve: true, kind: 'unknown' }), aiAnalyze: deferAI,
+          describeApplication: async () => ({ objectType: '应用', software: app.name, softwarePurposeSummary: '文件管理应用。' }), aiAnalyzeApplication: deferAI,
+          aiPreview: async () => ({ objectType: '文件', localDescription: '测试文件 A。', preserve: true, kind: 'unknown' }), aiAnalyze: deferAI, assistantRecognize: deferAI,
           findLargeFiles: async () => ({ token: 'fixture-large', items: [fixture.useFileB ? { ...file, name: 'file-B.bin', path: file.path.replace('file-A.bin', 'file-B.bin') } : file], scannedFiles: 1, partial: false }),
           inspectFile: async target => { fixture.inspections.push(target); return { ...file, id: target, name: target.endsWith('file-B.bin') ? 'file-B.bin' : file.name, path: target } }
         }
@@ -42,7 +43,7 @@ async function run() {
       const tab = name => page.getByRole('button', { name, exact: true }).click()
       const search = async () => { await revealWorkspaceTools(page); await page.locator('.workspace-nav-links').getByRole('button', { name: '搜索', exact: true }).click() }
       const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      const closeLocal = () => page.getByRole('dialog', { name: '用途与处理影响', exact: true }).getByRole('button', { name: '知道了', exact: true }).click()
+      const closeLocal = () => page.getByRole('dialog', { name: '文件识别', exact: true }).getByRole('button', { name: '知道了', exact: true }).click()
       if (scenario.startsWith('cache-')) {
         await page.getByRole('combobox', { name: '当前磁盘' }).waitFor()
         assert.equal(await page.evaluate(() => window.updateFixture.cacheReady), false, 'retired cache is not requested at startup')
@@ -66,7 +67,7 @@ async function run() {
         assert.equal(await page.evaluate(() => window.updateFixture.cacheDelivered), false)
       } else {
         const fileScenario = scenario.startsWith('ai-file')
-        if (fileScenario) { await tab('空间'); await tab('大文件') } else await tab('应用')
+        if (fileScenario) { await clickWorkspaceTool(page, '空间'); await tab('大文件') } else await tab('应用')
         if (fileScenario) {
           await page.getByRole('button', { name: '开始扫描', exact: true }).click()
         }
@@ -76,26 +77,28 @@ async function run() {
         }
         const dialog = await aiRecognition(page, page.locator(fileScenario ? '.large-file-entry .data-actions' : '.application-actions'), fileScenario ? '识别' : '分析')
         await page.waitForFunction(() => !!window.updateFixture.ai)
+        await page.evaluate(() => { window.updateFixture.originalAI = window.updateFixture.ai })
         if (scenario !== 'ai-file-current-page') {
-          await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+          await dialog.getByRole('button', { name: '取消', exact: true }).click()
           await closeLocal()
           if (scenario === 'ai-file-change') {
             await page.evaluate(() => { window.updateFixture.useFileB = true })
             await page.locator('.advanced-page .page-actions').getByRole('button', { name: '重新扫描此范围', exact: true }).click()
             const nextLocal = await localRecognition(page, page.locator('.large-file-entry .data-actions'), '识别')
-            assert.match(await nextLocal.locator('.local-path').textContent(), /file-B\.bin/)
+            assert.match(await nextLocal.locator('.local-heading h3').textContent(), /file-B\.bin/)
+            await page.waitForFunction(() => window.updateFixture.ai !== window.updateFixture.originalAI)
           } else if (scenario === 'ai-disk') await page.getByRole('combobox', { name: '当前磁盘' }).selectOption('D:')
           else { await search(); if (scenario === 'ai-return') await tab('应用') }
         }
-        if (scenario === 'ai-error') await page.evaluate(() => window.updateFixture.ai.reject(Error('OLD-AI-ERROR-SENTINEL')))
-        else await page.evaluate(() => window.updateFixture.ai.resolve({ text: '这是先前目标 A 的解释。建议保留。', sources: [] }))
+        if (scenario === 'ai-error') await page.evaluate(() => window.updateFixture.originalAI.reject(Error('OLD-AI-ERROR-SENTINEL')))
+        else await page.evaluate(() => window.updateFixture.originalAI.resolve({ text: '这是先前目标 A 的解释。建议保留。', sources: [] }))
         await settle()
         if (scenario === 'ai-file-current-page') {
-          await dialog.locator('.ai-part').first().waitFor(); assert.match(await dialog.textContent(), /先前目标 A/)
+          await dialog.locator('.assistant-result').first().waitFor(); assert.match(await dialog.textContent(), /先前目标 A/)
           assert.equal(await page.locator('.large-file-entry').count(), 1, 'AI remains in the current page'); await page.screenshot({ path: path.join(output, 'valid-current-page.png') })
-          await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+          await closeLocal()
         } else {
-          assert.equal(await page.locator('.ai-part').count(), 0, 'retired request must not render a result')
+          assert.equal(await page.locator('.assistant-result').count(), 0, 'retired request must not render a result')
           assert.equal(await page.getByText('OLD-AI-ERROR-SENTINEL', { exact: true }).count(), 0)
         }
       }

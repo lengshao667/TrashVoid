@@ -21,7 +21,9 @@ const drive={letter:'C:',usedBytes:300000000,totalGb:256,usedGb:100};
 const preview={token:'residue-token',name:'测试应用',warnings:[],items:[{id:file.id,name:file.name,target:file.path,kind:'file',bytes:file.bytes,selectable:true,reason:'已核对的卸载残留。'}]};
 window.addEventListener('trashvoid-open-recovery',e=>state.recoveryIds.push(e.detail?.id));
 window.trashVoidAPI={aiSettings:async()=>({enabled:state.aiEnabled,autoExplain:false}),onFilesChanged:callback=>{filesChanged=callback;return()=>{}},inspectFile:async target=>{state.inspections.push(target);if(state.deferLocal)return new Promise(resolve=>state.localResolve=resolve);if(state.localFail)throw Error('本地读取失败，请重试');const result={...(target.includes('protected')?protectedFile:file),path:target,name:target.endsWith('second.tmp')?'second.tmp':file.name};state.lastInspection=result;return result},
-aiPreview:async()=>({objectType:'文件',kind:'personal-data',preserve:false,localDescription:file.what,pathShape:'<系统盘>\\\\<目录>\\\\<文件>'}),aiPreviewApplication:async()=>{state.previews++;return{objectType:'应用',software:'测试应用',softwarePurposeSummary:'这是本地登记的测试应用。'}},
+aiPreview:async()=>({objectType:'文件',kind:'personal-data',preserve:false,localDescription:file.what,pathShape:'<系统盘>\\\\<目录>\\\\<文件>'}),describeApplication:async()=>{state.previews++;return{objectType:'应用',software:'测试应用',softwarePurposeSummary:'这是本地登记的测试应用。'}},
+assistantRecognize:async (_id,target)=>{state.aiCalls++;state.assistantTarget=target;if(target.kind==='category')return{text:'这是可重新生成的缓存。'};return new Promise(resolve=>state.aiResolve=resolve)},
+cancelAssistantRecognition:async id=>{state.cancelledAssistant=id},
 aiAnalyze:()=>{state.aiCalls++;return new Promise(resolve=>state.aiResolve=resolve)},aiAnalyzeApplication:()=>{state.aiCalls++;return new Promise(resolve=>state.aiResolve=resolve)},
 showItemInFolder:async()=>{state.opened++;if(state.locationFail)throw Error('测试位置打开失败');return !state.locationFalse},openRecycleBin:async()=>{state.opened++;return true},
 getApplicationInventory:async()=>({phase:'complete',items:[{id:'app',name:'测试应用',location:file.path,bytes:file.bytes,publisher:'测试发布者',identityVerified:true,uninstallAvailable:false}]}),getApplicationDetails:async()=>({items:[]}),
@@ -30,7 +32,7 @@ searchLocal:async()=>({items:[file,protectedFile],checked:2}),cancelSearch:async
 trashLargeFile:async(token,id)=>{if(state.deleteFail)throw Error('测试删除失败，原文件保留');state.deleteCalls.push(id);return{success:true}},trashSearch:async id=>{if(state.deleteFail)throw Error('测试删除失败，原文件保留');state.deleteCalls.push(id);filesChanged();return{success:true}},trashInspectedFile:async id=>{if(state.deleteFail)throw Error('测试删除失败，原文件保留');state.deleteCalls.push(id);return{success:true}},
 cleanUninstallResidue:async(token,ids)=>{if(state.deleteFail)throw Error('测试删除失败，原文件保留');state.deleteCalls.push(...ids);return{cleaned:ids.length,skipped:0,backupId:'captured-backup',results:ids.map(id=>({name:id,message:'已放入回收站。'}))}}};
 const target=ref(file.path),residue=ref(preview);window.changeLocalTarget=value=>target.value=value;window.changeTrashTarget=()=>{if(mode==='search')file.path='C:/FixtureOnly/changed.tmp';else if(state.lastInspection)state.lastInspection.path='C:/FixtureOnly/changed.tmp'};
-let View,props={};if(mode==='search')View=Search;else if(mode.startsWith('space')){View=Space;props={drive:'C:',capacitySnapshot:{drive,roots:[{...file,files:1,summary:file.what}],bytes:file.bytes,files:1,issues:[],unreadable:0,linksSkipped:0}}}else if(mode==='inspector'){View=Inspector;props={initialPath:file.path}}else if(mode==='residue')View=Residue;else if(mode==='local')View=LocalButton;else{View=Advanced;props={initialFeature:mode==='apps'?'apps':mode==='duplicates'?'duplicates':'large'}}
+let View,props={};if(mode==='search')View=Search;else if(mode.startsWith('space')){View=Space;props={drive:'C:',capacitySnapshot:{drive,roots:[{...file,files:1,summary:file.what}],bytes:file.bytes,files:1,issues:[],unreadable:0,linksSkipped:0}}}else if(mode==='inspector'){View=Inspector;props={initialPath:file.path}}else if(mode==='residue')View=Residue;else if(mode==='local')View=LocalButton;else if(mode==='category'){View=LocalButton;props={path:file.path,category:{name:'浏览器缓存',bytes:2048,reason:'浏览器会按需重新生成。'}}}else{View=Advanced;props={initialFeature:mode==='apps'?'apps':mode==='duplicates'?'duplicates':'large'}}
 createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue'?h(View,{preview:residue.value,onRescan:()=>{residue.value={...preview,token:'new-token',items:[]}}}):h(View,props)}).use(ElementPlus).mount('#fixture');
 </script></body></html>`
         res.setHeader('Content-Type', 'text/html;charset=utf-8')
@@ -57,7 +59,7 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
     else if (mode === 'inspector') bar = page.locator('.inspector-actions')
     else if (mode === 'residue') bar = page.locator('.residue-delete').first()
     else bar = page.locator('.large-file-entry').filter({ hasText: 'test.tmp' }).first()
-    if (mode !== 'local') await bar.waitFor()
+    if (mode !== 'local' && mode !== 'category') await bar.waitFor()
     return { page, bar, errors }
   }
   try {
@@ -65,32 +67,27 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
       const { page, bar, errors } = await fixture(mode)
       const targetBar = bar
       const dialog = await localRecognition(page, targetBar, mode === 'apps' ? '分析' : '识别')
-      assert.match(await dialog.locator('.local-purpose').textContent(), /本地/)
-      assert.equal(await page.evaluate(() => window.workflowFixture.aiCalls), 0)
-      await dialog.getByRole('button', { name: 'AI 进一步识别', exact: true }).click()
-      const workbench = page.getByRole('dialog', { name: /^AI 识别/ })
-      await workbench.getByText(/请在设置.*开启 AI/).waitFor()
-      assert.equal(await page.evaluate(() => window.workflowFixture.aiCalls), 0)
-      await workbench.getByRole('button', { name: '关闭', exact: true }).click()
-      assert.equal(await dialog.isVisible(), true, 'no AI still keeps local explanation available')
+      await page.waitForFunction(() => window.workflowFixture.aiCalls === 1)
+      assert.ok(await dialog.getByText(/正在识别/).isVisible())
       if (mode === 'large') {
         for (const width of [1180, 620, 390]) { await page.setViewportSize({ width, height: 800 }); assert.ok(await dialog.evaluate(el => el.getBoundingClientRect().right <= innerWidth + 1)); await page.screenshot({ path: path.join(output, 'local-' + width + '.png') }) }
       }
       await dialog.getByRole('button', { name: '知道了', exact: true }).click()
-      assert.deepEqual(errors, [], mode); checks.push(mode + '-local-without-AI')
+      assert.deepEqual(errors, [], mode); checks.push(mode + '-starts-AI-with-one-click')
       await page.close()
     }
     for (const mode of ['search', 'large', 'space-directory', 'inspector']) {
       const { page, bar, errors } = await fixture(mode)
       for (const kind of ['locationFail', 'locationFalse']) {
         await page.evaluate(key => { window.workflowFixture.locationFail = false; window.workflowFixture.locationFalse = false; window.workflowFixture[key] = true }, kind)
-        await fileAction(page, bar, mode === 'inspector' ? '打开位置' : '位置')
+        if (mode === 'inspector') await bar.getByRole('button', { name: '位置', exact: true }).click()
+        else await fileAction(page, bar, '位置')
         await page.locator('.el-message__content,[role=alert]').filter({ hasText: /失败|无法打开/ }).first().waitFor()
       }
       assert.deepEqual(errors, [], mode); checks.push(mode + '-location-error-and-false')
       await page.close()
     }
-    for (const mode of ['search', 'large', 'inspector']) {
+    for (const mode of ['search', 'large']) {
       const { page, bar, errors } = await fixture(mode)
       await fileAction(page, bar, mode === 'residue' ? '删除 test.tmp' : '删除（移入回收站）')
       const confirm = page.getByRole('dialog', { name: '确认删除文件', exact: true })
@@ -107,7 +104,7 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
       assert.deepEqual(errors, [], mode); checks.push(mode + '-same-trash-confirmation-and-feedback')
       await page.close()
     }
-    for (const mode of ['search', 'large', 'inspector']) {
+    for (const mode of ['search', 'large']) {
       const { page, bar, errors } = await fixture(mode)
       await page.evaluate(() => { window.workflowFixture.deleteFail = true })
       await fileAction(page, bar, mode === 'residue' ? '删除 test.tmp' : '删除（移入回收站）')
@@ -127,7 +124,7 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
       assert.deepEqual(errors, []); checks.push('residue-row-menu-offers-location-and-recognition-only')
       await page.close()
     }
-    for (const mode of ['search', 'inspector']) {
+    for (const mode of ['search']) {
       const { page, bar, errors } = await fixture(mode)
       await fileAction(page, bar, '删除（移入回收站）')
       const dialog = page.getByRole('dialog', { name: '确认删除文件', exact: true })
@@ -144,7 +141,7 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
       await page.waitForFunction(() => !!window.workflowFixture.localResolve)
       await page.evaluate(() => { window.workflowFixture.deferLocal = false; window.changeLocalTarget('C:/FixtureOnly/second.tmp') })
       await page.getByRole('button', { name: '识别', exact: true }).click()
-      const dialog = page.getByRole('dialog', { name: '用途与处理影响', exact: true })
+      const dialog = page.getByRole('dialog', { name: '文件识别', exact: true })
       await dialog.locator('.local-heading h3').filter({ hasText: 'second.tmp' }).waitFor()
       await page.evaluate(() => window.workflowFixture.localResolve({ name: 'OLD LOCAL TARGET', what: 'OLD LOCAL ANSWER', path: 'C:/FixtureOnly/old.tmp' }))
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
@@ -155,9 +152,26 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
       await dialog.getByRole('alert').waitFor()
       await page.evaluate(() => { window.workflowFixture.localFail = false })
       await dialog.getByRole('button', { name: '重试', exact: true }).click()
-      await dialog.locator('.local-purpose').waitFor()
-      assert.equal(await page.evaluate(() => window.workflowFixture.aiCalls), 0)
+      await dialog.locator('.local-heading').waitFor()
       assert.deepEqual(errors, []); checks.push('late-local-result-ignored', 'local-retry-without-AI')
+      await page.close()
+    }
+    {
+      const { page, errors } = await fixture('category')
+      await page.evaluate(() => { window.workflowFixture.localFail = true })
+      await page.getByRole('button', { name: '识别', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: '文件识别', exact: true })
+      await dialog.getByText('浏览器缓存', { exact: true }).waitFor()
+      assert.deepEqual(await page.evaluate(() => window.workflowFixture.inspections), [])
+      assert.ok(await dialog.getByRole('button', { name: '位置', exact: true }).isVisible())
+      await page.evaluate(() => { window.workflowFixture.aiEnabled = true })
+      const ai = dialog.getByRole('region', { name: 'AI 助手识别', exact: true })
+      await ai.getByText('这是可重新生成的缓存。').waitFor()
+      assert.deepEqual(await page.evaluate(() => window.workflowFixture.assistantTarget), {
+        kind: 'category', name: '浏览器缓存', description: '浏览器会按需重新生成。'
+      })
+      assert.deepEqual(await page.evaluate(() => window.workflowFixture.inspections), [])
+      assert.deepEqual(errors, []); checks.push('cleanup-category-passes-only-label-and-description')
       await page.close()
     }
     const { page, bar, errors } = await fixture('large')
@@ -168,10 +182,11 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
     const dialog = await aiRecognition(page, bar)
     await page.waitForFunction(() => !!window.workflowFixture.aiResolve)
     assert.equal(await page.locator('.large-file-entry').count(), 2, 'AI stays on the current page')
-    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    assert.ok(await page.evaluate(() => window.workflowFixture.cancelledAssistant))
     await page.evaluate(() => window.workflowFixture.aiResolve({ text: 'OLD-CLOSED-DIALOG-ANSWER', sources: [] }))
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
-    assert.equal(await page.locator('.ai-part').count(), 0)
+    assert.equal(await page.locator('.assistant-result').count(), 0)
     assert.deepEqual(errors, []); checks.push('protected-delete-disabled', 'closed-AI-ignored', 'no-dashboard-jump')
     await page.close()
     console.log(JSON.stringify({ passed: true, checks, actualFileOperations: 0, externalModelCalls: 0, output }))

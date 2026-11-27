@@ -51,7 +51,10 @@ async function run() {
     // The isolated IPC fixture hides its OS window. Invoke the real Vue handler;
     // mouse actionability and layout are checked by the separate visible UI test.
     await revealWorkspaceTools(page)
-    for (const name of ['搜索', '空间', '应用', '磁盘监管', '日常清理']) await page.locator('.workspace-nav').getByRole('button', { name, exact: true }).evaluate(button => button.click())
+    for (const name of ['搜索', '空间', '应用', '磁盘监管', '日常清理']) {
+      if (['搜索', '空间', '磁盘监管'].includes(name)) await revealWorkspaceTools(page)
+      await page.locator('.workspace-nav').getByRole('button', { name, exact: true }).evaluate(button => button.click())
+    }
     // Large files and duplicates now live inside the space page.
     for (const name of ['重复文件', '大文件']) {
       await revealWorkspaceTools(page)
@@ -332,6 +335,7 @@ async function run() {
     assert.equal(quitAudit.readerStillRunning, false); assert.equal(quitAudit.tasks, tasksBeforeQuit + 1); assert.deepEqual(quitAudit.violations, [])
     console.log(JSON.stringify({ passed: true, sourceKind: source.endsWith('.asar') ? 'packaged' : 'source', realMainPreloadAndIndex: true, isolatedScopeOnly: true, mutationCancelsScans: true, preflightInvalidation: true, recordFailureInvalidates: true, movedResultRetires: true, quitWaitsForActualReader: true, quitBlocksNewWork: true, actualUserMutations: 0, monitorAdded: monitorUpdate.added, ...results }))
   } catch (error) {
+    console.error(error)
     if (electron) {
       const page = await electron.firstWindow().catch(() => null)
       const text = page ? await page.locator('body').innerText({ timeout: 1500 }).catch(() => null) : null

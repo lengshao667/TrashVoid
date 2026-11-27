@@ -1,3 +1,4 @@
+const { clickWorkspaceTool } = require('./fixtures/workspace-nav.cjs')
 const { fileMenu } = require('./fixtures/file-menu.cjs')
 // Render the real page components with synthetic file records; never scan or delete real files.
 const fs = require('node:fs/promises')
@@ -42,7 +43,7 @@ async function main() {
       }
     }, items)
     await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}`)
-    await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
+    await clickWorkspaceTool(page, '空间')
     await page.getByRole('button', { name: '大文件', exact: true }).click()
     await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     await page.locator('.large-file-entry').first().waitFor()

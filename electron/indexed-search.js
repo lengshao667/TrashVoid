@@ -43,11 +43,15 @@ async function searchIndexed(roots, query, filters, { signal, progress, software
       partial ||= Boolean(snapshot.state.partial)
       scopes.push({ target, snapshot })
     }
-    ;({ checked, unreadable, skippedDirectories, found, filteredBySize } = await searchInWorker({ filename, scopes, query, minBytes }, signal, progress))
+    const softwarePromise = filters.kind === 'file' ? Promise.resolve(null) : Promise.resolve().then(() => softwareSearch())
+    softwarePromise.catch(() => {})
+    const [fileResult, software] = await Promise.all([
+      searchInWorker({ filename, scopes, query, minBytes }, signal, progress),
+      softwarePromise
+    ])
+    ;({ checked, unreadable, skippedDirectories, found, filteredBySize } = fileResult)
     check()
-    progress({ checked, found, phase: filters.kind === 'file' ? '正在整理搜索结果' : '正在核对应用', items: [] })
-    const software = filters.kind === 'file' ? null : await softwareSearch()
-    check()
+    progress({ checked, found, phase: '正在整理搜索结果', items: [] })
     pageSession = createFileReadSession({ analysisFilename: filename }, { signal, timeoutMs: 0 })
     if (software?.items?.length) {
       const records = software.items.map(({ uninstallCommand, icon, iconDataUrl, ...record }) => record)

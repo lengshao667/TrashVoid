@@ -299,18 +299,27 @@ function indexReader(filename) {
     const size = Math.max(200, Math.min(20000, Math.floor(Number(batch)) || 4000))
     const exact = file(target)
     const range = exact ? { sql: 'd.path=? AND f.name=?', args: [path.dirname(exact.path), exact.name] } : scope(target)
-    const statement = db.prepare(`SELECT ${needle ? 'f.id,f.bytes,d.path,f.name' : 'f.id,f.bytes'} FROM files f JOIN folders d ON d.id=f.folder WHERE ${range.sql} AND f.id>? ORDER BY f.id LIMIT ${size}`)
+    const needsSeparator = needle.includes(path.sep)
+    const statement = db.prepare(`SELECT ${needle ? 'f.id,f.bytes,f.folder,d.k AS folderKey,f.name' : 'f.id,f.bytes'} FROM files f JOIN folders d ON d.id=f.folder WHERE ${range.sql} AND f.id>? ORDER BY f.id LIMIT ${size}`)
+    const folderCache = needle ? new Map() : null
     let cursor = 0, scanned = 0
     for (;;) {
       const rows = statement.all(...range.args, cursor)
       if (!rows.length) return
       cursor = rows[rows.length - 1].id
-      const prefixes = needle ? new Map() : null
       for (const row of rows) {
         if (needle) {
-          let prefix = prefixes.get(row.path)
-          if (prefix === undefined) { prefix = (row.path + (row.path.endsWith(path.sep) ? '' : path.sep)).toLowerCase(); prefixes.set(row.path, prefix) }
-          if (!prefix.includes(needle) && !(prefix + row.name.toLowerCase()).includes(needle)) continue
+          let cached = folderCache.get(row.folder)
+          if (cached === undefined) {
+            const prefix = row.folderKey.endsWith(path.sep) ? row.folderKey : row.folderKey + path.sep
+            cached = { matched: prefix.includes(needle), prefix }
+            if (folderCache.size >= 32768) folderCache.clear()
+            folderCache.set(row.folder, cached)
+          }
+          if (!cached.matched) {
+            const lowerName = row.name.toLowerCase()
+            if (needsSeparator ? !(cached.prefix + lowerName).includes(needle) : !lowerName.includes(needle)) continue
+          }
         }
         yield { id: row.id, bytes: row.bytes, scanned: cursor }
       }

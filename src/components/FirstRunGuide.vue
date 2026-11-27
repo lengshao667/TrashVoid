@@ -3,9 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onboardingSteps } from '../data/onboarding.mjs'
 import { guidePosition } from '../utils/guide-position.mjs'
 const props = defineProps({ scanReady: Boolean, quickCleanAvailable: Boolean, driveAvailable: { type: Boolean, default: true } })
-const emit = defineEmits(['done'])
+const emit = defineEmits(['done', 'tools-stage'])
 const steps = computed(() => onboardingSteps(props))
 const step = ref(0)
+const skippedTools = ref(false)
 const targetRect = ref(null)
 const cardRect = ref({ left: 16, top: 16, width: 340 })
 const card = ref(null)
@@ -13,6 +14,19 @@ const content = ref(null)
 const contentOverflows = ref(false)
 const current = computed(() => steps.value[step.value])
 const arrow = ref(null)
+const toolsIndex = computed(() => steps.value.findIndex(item => item.target === 'tools'))
+function skipTools() {
+  skippedTools.value = true
+  step.value = steps.value.findIndex(item => item.target === 'settings')
+}
+function previousStep() {
+  step.value = current.value.target === 'settings' && skippedTools.value ? toolsIndex.value : step.value - 1
+}
+function nextStep() {
+  if (step.value === steps.value.length - 1) { emit('done'); return }
+  if (current.value.target === 'tools') skippedTools.value = false
+  step.value++
+}
 let previousFocus, previousOverflow, observer
 function position() {
   const target = current.value.overview ? null : document.querySelector(`[data-guide="${current.value.target}"]`)
@@ -25,6 +39,7 @@ function position() {
 const highlightStyle = computed(() => targetRect.value ? Object.fromEntries(Object.entries(targetRect.value).map(([key, value]) => [key, value + 'px'])) : {})
 const cardStyle = computed(() => ({ left: cardRect.value.left + 'px', top: cardRect.value.top + 'px', width: cardRect.value.width + 'px' }))
 async function showStep() {
+  emit('tools-stage', Boolean(current.value.tool))
   await nextTick()
   if (content.value) content.value.scrollTop = 0
   if (!current.value.overview) document.querySelector(`[data-guide="${current.value.target}"]`)?.scrollIntoView({ block: 'center', behavior: 'auto' })
@@ -69,20 +84,23 @@ onBeforeUnmount(() => {
       <div class="guide-blocker" :class="{ 'without-target': !targetRect }"></div>
       <div v-if="targetRect" class="guide-highlight" :style="highlightStyle"></div>
       <svg class="guide-arrow" aria-hidden="true"><defs><marker id="guide-arrowhead" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7" fill="currentColor" /></marker></defs><line v-if="arrow" v-bind="arrow" stroke="currentColor" stroke-width="2" marker-end="url(#guide-arrowhead)" /></svg>
-      <section ref="card" tabindex="-1" class="guide-card" :class="{ 'is-overview': current.overview }" :style="cardStyle" role="dialog" aria-modal="true" aria-labelledby="first-guide-title" :aria-describedby="current.overview ? 'first-guide-text first-guide-start first-guide-note first-guide-safety' : 'first-guide-text first-guide-safety'">
+      <section ref="card" tabindex="-1" class="guide-card" :class="{ 'is-overview': current.overview }" :style="cardStyle" role="dialog" aria-modal="true" aria-labelledby="first-guide-title" :aria-describedby="current.routes ? 'first-guide-text first-guide-start' : 'first-guide-text'">
         <div class="guide-top"><span>新手指引 {{ step + 1 }} / {{ steps.length }}</span><button @click="$emit('done')">跳过</button></div>
         <h2 id="first-guide-title">{{ current.title }}</h2>
         <div ref="content" class="guide-content" :tabindex="current.overview ? 0 : undefined" :aria-label="current.overview ? current.title : undefined">
           <p id="first-guide-text">{{ current.text }}</p>
           <h3 v-if="current.routesTitle" id="first-guide-routes-title" class="guide-routes-title">{{ current.routesTitle }}</h3>
           <component :is="current.ordered ? 'ol' : 'ul'" v-if="current.routes" id="first-guide-start" class="guide-start-list" :class="{ 'is-ordered': current.ordered }" :aria-labelledby="current.routesTitle ? 'first-guide-routes-title' : undefined">
-            <li v-for="route in current.routes" :key="route.entry"><div class="guide-route-heading"><strong>{{ route.goal }}</strong><span>{{ route.entry }}</span></div><p>{{ route.text }}</p></li>
+            <li v-for="route in current.routes" :key="route.entry"><div class="guide-route-heading"><span>{{ route.entry }}</span><strong>{{ route.goal }}</strong></div><p v-if="route.text">{{ route.text }}</p></li>
           </component>
           <p v-if="current.note" id="first-guide-note" class="guide-start-note">{{ current.note }}</p>
         </div>
         <p v-if="current.overview && contentOverflows" class="guide-scroll-hint">小窗口里可上下滚动，阅读全部建议。</p>
-        <p id="first-guide-safety" class="guide-safety">本指引只介绍功能，不会操作你的文件。</p>
-        <div class="guide-controls"><button :disabled="step === 0" @click="step--">上一步</button><button class="guide-next" @click="step === steps.length - 1 ? $emit('done') : step++">{{ step === steps.length - 1 ? '开始使用' : '下一步' }}</button></div>
+        <div class="guide-controls">
+          <button :disabled="step === 0" @click="previousStep">上一步</button>
+          <button v-if="current.target === 'tools'" @click="skipTools">跳过工具</button>
+          <button class="guide-next" @click="nextStep">{{ step === steps.length - 1 ? '开始使用' : current.target === 'tools' ? '继续了解' : '下一步' }}</button>
+        </div>
       </section>
     </div>
   </Teleport>

@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import { formatBytes } from '../utils/space-summary.mjs'
 const info = ref({ bytes: 0, busy: false }), running = ref(false), error = ref(''), message = ref('')
 const api = window.trashVoidAPI
@@ -14,6 +14,27 @@ async function refresh() {
 }
 const stop = api?.onUnifiedScanProgress?.(() => refresh())
 onMounted(refresh); onBeforeUnmount(() => { disposed = true; clearTimeout(timer); stop?.() })
+async function deleteAll() {
+  if (info.value.busy || running.value || !api?.clearScanRecords) return
+  try {
+    await ElMessageBox.confirm(
+      '将删除日常审查清单、扫描与分析缓存，以及审查与清理历史。磁盘监管、卸载恢复记录、你的文件、忽略项和设置会保留。',
+      '全部删除',
+      { confirmButtonText: '全部删除', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch { return }
+  running.value = true
+  message.value = ''
+  try {
+    await api.clearScanRecords(true)
+    message.value = '审查清单、扫描缓存和审查与清理历史已删除。'
+  } catch (e) {
+    message.value = e.message || '记录未能全部删除，请稍后重试。'
+  } finally {
+    await refresh()
+    running.value = false
+  }
+}
 async function tidy() {
   if (info.value.busy || running.value) return
   try {
@@ -52,6 +73,7 @@ async function tidy() {
   <section class="scan-record-settings" aria-label="扫描记录">
     <div><strong>清单与记录</strong><span>已确认占用 {{ formatBytes(info.recordBytes ?? info.bytes) }}</span></div>
     <el-button size="small" :disabled="info.busy || Boolean(error) || (!api?.clearScanRecords && !api?.maintainRecords)" :loading="running" @click="tidy">整理记录</el-button>
+    <el-button size="small" type="danger" plain :disabled="info.busy || running || Boolean(error) || !api?.clearScanRecords" @click="deleteAll">全部删除</el-button>
     <small v-if="info.busy">请先停止扫描，或等待扫描结束。</small>
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="error" role="alert">{{ error }}</p>

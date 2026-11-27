@@ -1,32 +1,31 @@
 import { WAITING_GAME_LABEL } from './waiting-game.mjs'
 
+const tools = [
+  { target: 'space', title: '空间', summary: '查大目录', text: '查看空间分布，也能查重复文件和大文件。' },
+  { target: 'search', title: '搜索', summary: '找文件和应用', text: '按名称、路径或大小查找文件和应用。' },
+  { target: 'inspect', title: '文件识别', summary: '看用途和删除影响', text: '选个不认识或想删的文件，看看它有什么用、删了会怎样，以及软件是怎么判断的。' },
+  { target: 'recycle', title: '回收站', summary: '恢复或清空文件', text: '查看回收站里的文件，按需恢复或清空。' }
+]
+
 export function onboardingSteps() {
   return [
     {
-      target: 'welcome', overview: true, ordered: true, title: '使用前请注意',
-      text: 'TV 给的用途说明和 AI 解释只是参考，可能不准确或不完整。删除或卸载前请自己确认；拿不准的先保留，重要文件先备份。',
-      routesTitle: '推荐使用顺序',
+      target: 'welcome', overview: true, ordered: true, title: '推荐使用顺序',
+      text: '删除或卸载前请自己确认，拿不准的文件先保留。',
       routes: [
-        { goal: '先了解所有功能', entry: '新手指引', text: '先看完这几页，了解每个功能能做什么、怎么用，再按自己的需要操作。' },
-        { goal: '需要解释时，先配置 AI（可选）', entry: '设置 → 智能解释', text: '想要更详细的解释再配 AI，AI 服务可能收费，设置里有免费的配置教程，不配置也能看本地说明。' },
-        { goal: '想尽快腾出空间', entry: '日常清理', text: '打开日常清理，点“确认清理”就按审查结果处理能安全删的缓存。需要权限的项目会跳过并说明原因。' },
-        { goal: '想省更多空间', entry: '工具 → 更多 → 冷门技巧', text: '这里有 Windows 自带清理、迁移文件和管理磁盘空间的具体步骤。' }
-      ],
-      note: '按需要选择，不必每一步都做。后面会按左侧顺序逐项介绍每个页面。'
+        { entry: '日常清理', goal: '先清理缓存' },
+        { entry: '应用和卸载残留', goal: '看看有没有很久不用的应用，以及卸载后留下的文件' },
+        { entry: '更多 → 冷门技巧', goal: '按 Windows、常用软件、Steam 板块找更多腾空间办法' }
+      ]
     },
-    { target: 'drive', title: '选择磁盘', text: '这里选择要查看的磁盘，切换磁盘不会自动扫描。' },
-    { target: 'scan', title: '日常清理', text: '日常清理打开就会先做一次快速审查，列出能安全清理的缓存。点“确认清理”一次处理，需要权限的项目会跳过并说明原因。每一行右边有“位置”（打开文件夹）和“忽略”（以后不再列出这一类）。看完文件想重新核对，点右上角“重新审查”。' },
-    { target: 'space', title: '空间', text: '点击图下的“开始统计”。圆图显示本页文件大小分布，点击图块或列表里的文件夹可深入查看。点击路径可返回上层。清单旁可以查重复文件和大文件，底部可以导出报告。' },
-    { target: 'monitor', title: '磁盘监管', text: '这里看哪些内容在增加，以及增加的时间段。点“检查整个磁盘”记录一次现状，隔一段时间再检查，就能对比出这段时间多出了什么。' },
-    { target: 'apps', title: '应用管理', text: '这里列出电脑上的应用和占用空间，可以按大小排序，卸载也在这一页。' },
-    { target: 'leftovers', title: '卸载残留', text: '应用卸载后可能留下缓存、日志和空目录。这里按应用列出能核对的内容，检查时会重新确认，不会自动删除，只处理你勾选并确认的部分。' },
-    { target: 'inspect', title: '文件识别', text: '“文件识别”可以查看文件和文件夹的用途、大小，以及删除后可能带来的影响，帮你判断它们是否还需要保留。' },
-    { target: 'search', title: '搜索', text: '在“工具”下打开搜索，按名称、路径或大小查找文件和应用。点击结果名称打开预览。' },
-    { target: 'recycle', title: '回收站', text: '在“工具”下打开回收站，可以查看可恢复内容和符合保留期限的旧项目。找回文件请点“打开回收站”。永久删除前请核对确认。' },
-    { target: 'settings', title: '设置', text: `开启定期审查后，软件会在设定的时间准备清单，检查后自动退出，确认后才处理文件。在“智能解释”里配置 AI 看文件和应用的用途。“提醒、记录与小游戏”里可以调整空间提醒、扫描记录和“${WAITING_GAME_LABEL}”。` },
-    {
-      target: 'more', title: '更多',
-      text: '在“工具”下打开更多。页面左侧可以重看新手指引、打开恢复记录、查看微信和 QQ 缓存教程，也可以跳到右侧的冷门技巧。'
-    }
+    { target: 'scan', title: '日常清理', text: '主要用来清理缓存；连接 AI 助手后，还可点「AI 发现缓存」补充未覆盖的软件缓存。拿不准能不能删可点「识别」看看，不想再列入清单就加入忽略项。' },
+    { target: 'apps', title: '应用', text: '按占用大小找出不用的应用，再决定是否卸载。' },
+    { target: 'leftovers', title: '卸载残留', text: '检查应用卸载后留下的文件，确认后再清理。' },
+    { target: 'monitor', title: '磁盘监管', text: '可以预约或手动记录，对比两次检查之间磁盘占用变了多少，哪些文件增加得最多。' },
+    { target: 'more', title: '更多', text: '管理开机启动项，按 Windows、常用软件和 Steam 板块查看冷门腾空间技巧，了解微信和 QQ 缓存清理方法，也可以重看这份指引。' },
+    { target: 'tools', overview: true, title: '工具', text: '这里有帮你分析和了解磁盘空间占用的工具。',
+      routes: tools.map(item => ({ entry: item.title, goal: item.summary })) },
+    ...tools.map(item => ({ ...item, tool: true })),
+    { target: 'settings', title: '设置', text: `在这里设置定期审查、开机自启、默认 AI 助手和空间不足提醒。开启开机自启和空间不足提醒后，才能在登录 Windows 时自动检查并提醒。识别文件或用「AI 发现缓存」前，请先配置 AI 助手并测试连接。还可以开关「${WAITING_GAME_LABEL}」，或整理旧的检查清单。清除清单后，下次检查可能会慢一些。` }
   ]
 }

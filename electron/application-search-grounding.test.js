@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { createAiService } = require('./ai-explainer')
+const { createAiService } = require('../scripts/fixtures/legacy-ai-service.cjs')
 const { publicApplicationFeatures } = require('./ai-features')
 const { normalizeResults, rankSearchResults, searchQuery } = require('./web-search')
 

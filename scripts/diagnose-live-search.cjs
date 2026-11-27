@@ -5,7 +5,7 @@ const syncFs = require('node:fs')
 const path = require('node:path')
 const https = require('node:https')
 const os = require('node:os')
-const { createAiService, responsesEndpoint, endpoint, parseResponsesText } = require('../electron/ai-explainer')
+const { createAiService, responsesEndpoint, endpoint, parseResponsesText } = require('./fixtures/legacy-ai-service.cjs')
 const temp = syncFs.mkdtempSync(path.join(os.tmpdir(), 'trashvoid-live-probe-'))
 const configDirectory = path.join(process.env.APPDATA, 'trashvoid-app')
 // Chromium protects safeStorage with this OS-encrypted profile key. Copy only that

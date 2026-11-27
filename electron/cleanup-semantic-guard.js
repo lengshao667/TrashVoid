@@ -1,5 +1,6 @@
 const fsp = require('node:fs/promises')
 const path = require('node:path')
+const { isPermissionDenied, PERMISSION_SKIP_REASON } = require('./cleanup-skips')
 
 const REVIEW_KINDS = new Set([
   'account-data', 'archive', 'backup-file', 'chat-data', 'cloud-data', 'database',
@@ -17,22 +18,84 @@ const REVIEW_EXTENSIONS = new Set([
   '.vdi', '.vmdk', '.wallet', '.wps', '.xls', '.xlsx', '.zip'
 ])
 
-function localReviewReason(item) {
+const AUDITED_PACKAGE_CACHE_RULES = new Set([
+  'netease.music.song-cache', 'netease.music.update-cache',
+  'baidu-netdisk.update-cache',
+  'douyin.web-cache', 'douyin.code-cache', 'douyin.gpu-cache', 'douyin.ttnet-cache',
+  'jianying.effect-cache', 'jianying.downloader-cache',
+  'office.wef-cache', 'wps.office-cache', 'adobe.media-cache',
+  'bilibili.web-cache', 'bilibili.code-cache', 'bilibili.gpu-cache',
+  'dingtalk.web-cache', 'dingtalk.code-cache',
+  'feishu.web-cache', 'feishu.code-cache',
+  'windows.inet-cache', 'windows.delivery-optimization-cache',
+  'edge.component-crx-cache', 'chrome.component-crx-cache',
+  'vscode.cached-data',
+  'electron.download-cache', 'electron-builder.download-cache',
+  'pnpm.metadata-cache', 'yarn.download-cache', 'uv.download-cache', 'nuget.download-cache',
+  'jetbrains.ide-cache', 'android-studio.ide-cache'
+])
+const AUDITED_CACHE_ALLOWED_KINDS = new Set([
+  'application-cache', 'browser-cache', 'shader-cache', 'update-package', 'windows-update-cache'
+])
+const AUDITED_CACHE_EXTENSIONS = new Set(['.zip', '.7z', '.dat', '.db', '.sqlite', '.sqlite3'])
+
+const isUserTempRule = item => item?.ruleId === 'windows.user-temp'
+
+function ordinaryReviewReason(item) {
   const kind = String(item?.explanationKind || '').toLowerCase()
   const extension = path.extname(String(item?.path || '')).toLowerCase()
   if (!kind || kind === 'unknown') return '用途仍不明确，需要先查看文件。'
   if (kind === 'system-data') return '这是系统组件或维护数据，先保留，不当作普通缓存清理。'
   if (REVIEW_KINDS.has(kind)) return '本地识别为个人资料、项目、配置或其他需保留内容。'
-  const verifiedExtensionException = extension === '.db' && kind === 'thumbnail-cache'
+  const verifiedExtensionException = (extension === '.db' && kind === 'thumbnail-cache')
+    || (AUDITED_PACKAGE_CACHE_RULES.has(item?.ruleId)
+      && AUDITED_CACHE_ALLOWED_KINDS.has(kind)
+      && AUDITED_CACHE_EXTENSIONS.has(extension))
   if (REVIEW_EXTENSIONS.has(extension) && !verifiedExtensionException) {
     return `扩展名 ${extension} 可能属于文档、项目、密钥、数据库或压缩资料。`
   }
   return ''
 }
 
+function systemTempFile(item) {
+  const target = String(item?.path || item?.root || '')
+  return item?.explanationKind === 'system-data' ||
+    /(?:^|[\\/])(?:WinSxS|System32|SysWOW64|System Volume Information|\$WINDOWS\.~BT|\$WinREAgent)(?:[\\/]|$)/i.test(target) ||
+    /\.(?:sys|efi|cat|mui)$/i.test(target) ||
+    /^(?:ntuser\.dat(?:\.log\d*)?|usrclass\.dat(?:\.log\d*)?|bootmgr|pagefile\.sys|hiberfil\.sys)$/i.test(path.basename(target))
+}
+
+function tempCleanupRisk(item, now = Date.now()) {
+  if (!isUserTempRule(item) || item.risk === 'forbidden') return item.risk
+  if (systemTempFile(item)) return 'forbidden'
+  const tooNew = item.ruleMinAgeHours > 0 && now - item.mtimeMs < item.ruleMinAgeHours * 3600000
+  return tooNew || ordinaryReviewReason(item) ? 'caution' : item.risk
+}
+
+function localReviewReason(item) {
+  if (isUserTempRule(item) && item.risk === 'caution' && !systemTempFile(item)) return ''
+  return ordinaryReviewReason(item)
+}
+
+async function isProtectedTempBinary(item) {
+  if (!isUserTempRule(item)) return false
+  if (systemTempFile(item)) return true
+  const target = item.path || item.root
+  if (!/\.(?:exe|dll|ocx|cpl|scr)$/i.test(target)) return false
+  const signature = await require('./file-signature').readFileSignature(target)
+  if (signature.status === 'unreadable' || signature.status === 'skipped' || signature.status === 'changed') return true
+  if (!['executable', 'program-resource'].includes(signature.formatKind)) return false
+  const identity = signature.programIdentity
+  if (!identity) return true
+  const product = identity.productName || ''
+  return /\bwindows\b.*\boperating system\b/i.test(product) ||
+    /^(?:microsoft[®™]?\s+)?windows[®™]?$/i.test(product)
+}
+
 async function reviewCleanupCandidates(items, { lstat = fsp.lstat, maxItems = 2000 } = {}) {
   const allowedIds = []
   const reviewIds = []
+  const permissionIds = []
   const reasons = {}
   const rows = Array.isArray(items) ? items : []
 
@@ -54,11 +117,13 @@ async function reviewCleanupCandidates(items, { lstat = fsp.lstat, maxItems = 20
       return { id: item.id, reason }
     }
     try {
+      if (await isProtectedTempBinary(item)) return { id: item.id, reason: '系统组件或无法核实的程序文件，本次保留。' }
       const stat = await lstat(item.path)
       if (!stat.isFile() || stat.isSymbolicLink()) {
         return { id: item.id, reason: '文件类型或路径状态发生变化，需要重新扫描。' }
       }
-    } catch {
+    } catch (error) {
+      if (isPermissionDenied(error)) return { id: item.id, reason: PERMISSION_SKIP_REASON, permission: true }
       return { id: item.id, reason: '当前无法重新读取文件，需要重新扫描。' }
     }
     return { id: item.id }
@@ -67,24 +132,25 @@ async function reviewCleanupCandidates(items, { lstat = fsp.lstat, maxItems = 20
     const checked = await Promise.all(rows.slice(start, start + 8).map((_, offset) => check(start + offset)))
     for (const result of checked) {
       if (!result) continue
-      if (result.reason) { reviewIds.push(result.id); reasons[result.id] = result.reason }
+      if (result.reason) { reviewIds.push(result.id); reasons[result.id] = result.reason; if (result.permission) permissionIds.push(result.id) }
       else allowedIds.push(result.id)
     }
   }
 
-  return { allowedIds, reviewIds, reasons }
+  return { allowedIds, reviewIds, reasons, ...(permissionIds.length ? { permissionIds } : {}) }
 }
 
 function partitionCleanupCandidates(items, review) {
   const allowed = new Set(review?.allowedIds || [])
   const needsReview = new Set(review?.reviewIds || [])
+  const permission = new Set(review?.permissionIds || [])
   return {
     allowedItems: items.filter(item => allowed.has(item.id) && !needsReview.has(item.id)),
     reviewResults: items.filter(item => needsReview.has(item.id)).map(item => ({
       id: item.id,
       name: item.name || path.basename(item.path),
       path: item.path,
-      status: 'needs-review',
+      status: permission.has(item.id) ? 'skipped' : 'needs-review',
       count: 0,
       bytes: 0,
       reason: review.reasons?.[item.id] || '需要先确认文件用途。'
@@ -92,4 +158,4 @@ function partitionCleanupCandidates(items, review) {
   }
 }
 
-module.exports = { reviewCleanupCandidates, partitionCleanupCandidates, localReviewReason }
+module.exports = { reviewCleanupCandidates, partitionCleanupCandidates, localReviewReason, isUserTempRule, tempCleanupRisk, isProtectedTempBinary }

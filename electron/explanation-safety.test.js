@@ -66,9 +66,8 @@ test('Instructions cannot be adopted as advice, but their loss warning still pre
   assert.match(safeName.conclusion, /^不再需要时可以清理/)
 })
 
-test('Scheduled and permanent cleanup copy does not claim metadata bytes are measured free space', async () => {
-  const source = await require('node:fs/promises').readFile(require('node:path').join(__dirname, '../src/views/AdvancedView.vue'), 'utf8')
-  assert.match(source, /累计整理/)
-  assert.match(source, /移入回收站后仍占空间，不等于磁盘已释放容量/)
+test('Daily cleanup explains when recycling frees disk space', async () => {
+  const source = await require('node:fs/promises').readFile(require('node:path').join(__dirname, '../src/views/DashboardView.vue'), 'utf8')
+  assert.match(source, /默认移入回收站，清空回收站后才会释放磁盘空间/)
   assert.doesNotMatch(source, /累计释放|共释放/)
 })

@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 
 // Read-only metadata transport. No file-content handles, writes or elevation.
 public static class TvNativeIndexReader {
-  public sealed class Request { public string root; public int concurrency; public bool profiling; public string mode; }
+  public sealed class Request { public string root; public int concurrency; public bool profiling; public string mode; public string[] excludedRoots; public string[] storageRoots; }
   public sealed class Reply { public bool ok, directory, file, abort; public string[] allow; }
   sealed class Frame { public long id, parent; public string path, name; public ulong ino, inoHigh; }
   [StructLayout(LayoutKind.Sequential)] struct StatInfo {
@@ -444,23 +444,63 @@ public static class TvNativeIndexReader {
   static long I64(byte[] buffer, int offset) { return BitConverter.ToInt64(buffer, offset); }
   static ulong U64(byte[] buffer, int offset) { return BitConverter.ToUInt64(buffer, offset); }
 
-  sealed class MftNode {
+  struct MftName {
     public long parent;
+    public ushort parentSeq;
     public string name;
-    public long birth, mtime, ctime, size;
-    public bool directory, reparse;
   }
 
-  static string CleanName(string text) {
-    // Names are documented not to contain separators; a stray one means the record's
-    // name field is padded, so keep the valid prefix instead of aborting the scan.
+  sealed class MftNode {
+    public ushort seq;
+    public long birth, mtime, ctime, size;
+    public uint stdAttrs, reparseTag;
+    public bool directory, hasStdInfo, hasFnTimes, hasData, isReparse;
+    public List<MftName> names;
+  }
+
+  sealed class MftExt {
+    public long baseRef;
+    public ushort baseSeq;
+    public long birth, mtime, ctime, size;
+    public uint stdAttrs, reparseTag;
+    public bool hasStdInfo, hasData, isReparse;
+    public List<MftName> names;
+  }
+
+  struct MftChild {
+    public long record;
+    public string name;
+  }
+
+  struct MftDir {
+    public long record;
+    public long id;
+    public string prefix;
+  }
+
+  static bool ValidMftName(string text) {
+    if (string.IsNullOrEmpty(text) || text == "." || text == "..") return false;
     for (int n = 0; n < text.Length; n++) {
       int code = (int)text[n];
-      if (code < 32 || code == 92 || code == 47 || code == 58 || code == 42 || code == 63 || code == 34 || code == 60 || code == 62 || code == 124) {
-        return n == 0 ? null : text.Substring(0, n);
-      }
+      if (code < 32 || code == 92 || code == 47 || code == 58) return false;
     }
-    return text;
+    return true;
+  }
+
+  static bool ApplyFixup(byte[] buffer, int off, int recordSize) {
+    int usaOffset = U16(buffer, off + 4);
+    int usaCount = U16(buffer, off + 6);
+    if (usaOffset < 42 || usaCount < 2 || usaOffset + usaCount * 2 > recordSize) return false;
+    int usn = U16(buffer, off + usaOffset);
+    int sectors = usaCount - 1;
+    if (sectors * 512 > recordSize) return false;
+    for (int s = 1; s <= sectors; s++) {
+      int sectorEnd = off + s * 512 - 2;
+      if (U16(buffer, sectorEnd) != usn) return false;
+      buffer[sectorEnd] = buffer[off + usaOffset + s * 2];
+      buffer[sectorEnd + 1] = buffer[off + usaOffset + s * 2 + 1];
+    }
+    return true;
   }
 
   static bool ReadAt(IntPtr handle, long offset, byte[] buffer, int length) {
@@ -470,42 +510,148 @@ public static class TvNativeIndexReader {
     return ReadFile(handle, buffer, (uint)length, out read, IntPtr.Zero) && read == (uint)length;
   }
 
-  // $MFT's own data is fragmented, so its records are only reachable by following
-  // the data runs stored in record 0 rather than reading from one offset.
-  static List<long[]> MftRuns(byte[] record, int recordSize) {
+  static bool ReadRecordFromRuns(IntPtr volume, List<long[]> runs, int clusterSize, int recordSize, long recordNumber, byte[] buffer) {
+    long targetByte = recordNumber * recordSize;
+    long seenBytes = 0;
+    for (int i = 0; i < runs.Count; i++) {
+      long runBytes = runs[i][1] * clusterSize;
+      if (targetByte < seenBytes + runBytes) {
+        long diskOffset = runs[i][0] * clusterSize + (targetByte - seenBytes);
+        return ReadAt(volume, diskOffset, buffer, recordSize);
+      }
+      seenBytes += runBytes;
+    }
+    return false;
+  }
+
+  static void AppendDataRuns(byte[] record, int p, int length, List<long[]> runs) {
+    int runOffset = U16(record, p + 32);
+    if (runOffset < 64 || runOffset >= length) return;
+    int i = p + runOffset, end = p + length;
+    long lcn = 0;
+    while (i < end) {
+      int header = record[i++];
+      if (header == 0) break;
+      int countSize = header & 0x0f, offsetSize = (header >> 4) & 0x0f;
+      if (i + countSize + offsetSize > end) break;
+      long count = 0, delta = 0;
+      for (int n = 0; n < countSize; n++) count += (long)record[i + n] << (8 * n);
+      i += countSize;
+      for (int n = 0; n < offsetSize; n++) delta += (long)record[i + n] << (8 * n);
+      if (offsetSize > 0 && offsetSize < 8 && (record[i + offsetSize - 1] & 0x80) != 0) delta -= 1L << (8 * offsetSize);
+      i += offsetSize;
+      if (offsetSize == 0 || count <= 0) continue;
+      lcn += delta;
+      runs.Add(new long[] { lcn, count });
+    }
+  }
+
+  // $MFT's own data can be fragmented across record 0 and optional $ATTRIBUTE_LIST
+  // extension records. If any $ATTRIBUTE_LIST entry cannot be resolved, fail safely
+  // so the caller falls back to the verified directory walk instead of truncating.
+  static List<long[]> MftRuns(IntPtr volume, byte[] record, int clusterSize, int recordSize) {
     var runs = new List<long[]>();
+    var extRecords = new List<long[]>();
+    int used = U16(record, 24);
+    if (used < 48 || used > recordSize) return null;
     int p = U16(record, 20);
-    while (p + 8 < recordSize) {
+    while (p + 8 <= used) {
       uint type = U32(record, p);
       if (type == 0xffffffff) break;
       int length = (int)U32(record, p + 4);
-      if (length < 8 || p + length > recordSize) break;
-      if (type == 0x80 && record[p + 8] == 1) {
-        int runOffset = U16(record, p + 32);
-        int i = p + runOffset, end = p + length;
-        long lcn = 0;
-        while (i < end) {
-          int header = record[i++];
-          if (header == 0) break;
-          int countSize = header & 0x0f, offsetSize = (header >> 4) & 0x0f;
-          long count = 0, delta = 0;
-          for (int n = 0; n < countSize; n++) count += (long)record[i + n] << (8 * n);
-          i += countSize;
-          for (int n = 0; n < offsetSize; n++) delta += (long)record[i + n] << (8 * n);
-          if (offsetSize > 0 && offsetSize < 8 && (record[i + offsetSize - 1] & 0x80) != 0) delta -= 1L << (8 * offsetSize);
-          i += offsetSize;
-          if (offsetSize == 0) continue;
-          lcn += delta;
-          runs.Add(new long[] { lcn, count });
+      if (length < 8 || p + length > used) break;
+      if (type == 0x80 && record[p + 8] == 1 && record[p + 9] == 0) {
+        AppendDataRuns(record, p, length, runs);
+      } else if (type == 0x20) {
+        if (record[p + 8] != 0) return null;
+        int voff = U16(record, p + 20);
+        int vlen = (int)U32(record, p + 16);
+        int cur = p + voff, end = cur + vlen;
+        if (voff < 24 || end > p + length) return null;
+        while (cur + 26 <= end) {
+          uint attrType = U32(record, cur);
+          int entryLen = U16(record, cur + 4);
+          if (entryLen < 26 || cur + entryLen > end) break;
+          byte nameLen = record[cur + 6];
+          long startVcn = I64(record, cur + 8);
+          long extRef = (long)(U64(record, cur + 16) & 0xFFFFFFFFFFFFUL);
+          if (attrType == 0x80 && nameLen == 0 && extRef != 0) {
+            extRecords.Add(new long[] { startVcn, extRef });
+          }
+          cur += entryLen;
         }
-        return runs;
       }
       p += length;
+    }
+    if (extRecords.Count > 0) {
+      extRecords.Sort(delegate(long[] a, long[] b) { return a[0].CompareTo(b[0]); });
+      var seen = new HashSet<long>();
+      var extBuf = new byte[recordSize];
+      for (int e = 0; e < extRecords.Count; e++) {
+        long extRef = extRecords[e][1];
+        if (!seen.Add(extRef)) continue;
+        if (!ReadRecordFromRuns(volume, runs, clusterSize, recordSize, extRef, extBuf)) return null;
+        if (extBuf[0] != (byte)'F' || extBuf[1] != (byte)'I' || extBuf[2] != (byte)'L' || extBuf[3] != (byte)'E') return null;
+        if (!ApplyFixup(extBuf, 0, recordSize)) return null;
+        int eUsed = U16(extBuf, 24);
+        if (eUsed < 48 || eUsed > recordSize) return null;
+        int ep = U16(extBuf, 20);
+        while (ep + 8 <= eUsed) {
+          uint eType = U32(extBuf, ep);
+          if (eType == 0xffffffff) break;
+          int eLen = (int)U32(extBuf, ep + 4);
+          if (eLen < 8 || ep + eLen > eUsed) break;
+          if (eType == 0x80 && extBuf[ep + 8] == 1 && extBuf[ep + 9] == 0) AppendDataRuns(extBuf, ep, eLen, runs);
+          ep += eLen;
+        }
+      }
     }
     return runs;
   }
 
-  static bool MftScan(string root) {
+  static bool MatchesPathRoot(string fullPath, string[] roots) {
+    if (roots == null || roots.Length == 0) return false;
+    for (int i = 0; i < roots.Length; i++) {
+      string r = roots[i];
+      if (string.IsNullOrEmpty(r)) continue;
+      if (fullPath.Length == r.Length) {
+        if (string.Equals(fullPath, r, StringComparison.OrdinalIgnoreCase)) return true;
+      } else if (fullPath.Length > r.Length && fullPath[r.Length] == '\\') {
+        if (fullPath.StartsWith(r, StringComparison.OrdinalIgnoreCase)) return true;
+      }
+    }
+    return false;
+  }
+
+  static bool IsProtectedCloudName(string name) {
+    if (string.IsNullOrEmpty(name)) return false;
+    if (string.Equals(name, "OneDrive", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("OneDrive - ", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "Dropbox", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "Google Drive", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "GoogleDrive", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "iCloud", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "iCloud Drive", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "iCloudDrive", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "My Drive", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, "我的云端硬盘", StringComparison.OrdinalIgnoreCase)) return true;
+    return false;
+  }
+
+  static string[] NormalizeRoots(string[] raw) {
+    if (raw == null || raw.Length == 0) return null;
+    var list = new List<string>(raw.Length);
+    for (int i = 0; i < raw.Length; i++) {
+      string value = raw[i];
+      if (string.IsNullOrEmpty(value)) continue;
+      string trimmed = value.Length > 3 ? value.TrimEnd('\\', '/') : value;
+      if (trimmed.Length > 0) list.Add(trimmed);
+    }
+    return list.Count > 0 ? list.ToArray() : null;
+  }
+
+  static bool MftScan(Request request) {
+    string root = request.root;
     // The table describes one whole volume; a subfolder scan must keep walking.
     if (root.Length != 3 || root[1] != ':' || root[2] != (char)92) return false;
     IntPtr volume = CreateFileW(@"\\.\" + root.Substring(0, 2), 0x80000000u, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
@@ -513,6 +659,7 @@ public static class TvNativeIndexReader {
     try {
       var boot = new byte[512];
       if (!ReadAt(volume, 0, boot, 512)) return false;
+      if (boot[3] != (byte)'N' || boot[4] != (byte)'T' || boot[5] != (byte)'F' || boot[6] != (byte)'S') return false;
       int clusterSize = U16(boot, 0x0b) * boot[0x0d];
       int recordClusters = (sbyte)boot[0x40];
       int recordSize = recordClusters > 0 ? recordClusters * clusterSize : 1 << -recordClusters;
@@ -522,40 +669,47 @@ public static class TvNativeIndexReader {
       var first = new byte[recordSize];
       if (!ReadAt(volume, mftLcn * clusterSize, first, recordSize)) return false;
       if (first[0] != (byte)'F' || first[1] != (byte)'I' || first[2] != (byte)'L' || first[3] != (byte)'E') return false;
-      List<long[]> runs = MftRuns(first, recordSize);
-      if (runs.Count == 0) return false;
+      if (!ApplyFixup(first, 0, recordSize)) return false;
+      List<long[]> runs = MftRuns(volume, first, clusterSize, recordSize);
+      if (runs == null || runs.Count == 0) return false;
 
       long totalRecords = 0;
       for (int i = 0; i < runs.Count; i++) totalRecords += runs[i][1] * clusterSize / recordSize;
-      if (totalRecords <= 0 || totalRecords > 64L * 1024 * 1024) return false;
+      if (totalRecords <= 16 || totalRecords > 64L * 1024 * 1024) return false;
 
-      var nodes = new List<MftNode>();
-      var children = new Dictionary<long, List<long>>(1 << 16);
+      var nodes = new MftNode[totalRecords];
+      var extensions = new List<MftExt>(16384);
       var chunk = new byte[8 * 1024 * 1024];
+      long recordNumber = 0;
       for (int r = 0; r < runs.Count; r++) {
         long start = runs[r][0] * clusterSize;
         long bytes = runs[r][1] * clusterSize;
         long consumed = 0;
-        while (consumed < bytes) {
+        while (consumed < bytes && recordNumber < totalRecords) {
           int want = (int)Math.Min(chunk.Length, bytes - consumed);
           want -= want % recordSize;
           if (want == 0) break;
-          if (!ReadAt(volume, start + consumed, chunk, want)) break;
-          for (int off = 0; off + recordSize <= want; off += recordSize) {
-            long recordNumber = nodes.Count;
-            nodes.Add(null);
+          if (!ReadAt(volume, start + consumed, chunk, want)) return false;
+          for (int off = 0; off + recordSize <= want && recordNumber < totalRecords; off += recordSize, recordNumber++) {
             if (chunk[off] != (byte)'F' || chunk[off + 1] != (byte)'I' || chunk[off + 2] != (byte)'L' || chunk[off + 3] != (byte)'E') continue;
+            if (!ApplyFixup(chunk, off, recordSize)) continue;
             int used = U16(chunk, off + 24);
             if (used < 48 || used > recordSize) continue;
             int flags = U16(chunk, off + 22);
             if ((flags & 1) == 0) continue;
-            if (U64(chunk, off + 32) % (1UL << 48) != 0) continue;
-            var node = new MftNode();
-            node.directory = (flags & 2) != 0;
-            long baseRef = (long)(U64(chunk, off + 32) % (1UL << 48));
-            long owner = baseRef != 0 && baseRef != recordNumber ? baseRef : recordNumber;
-            uint residentSize = 0;
-            bool hasData = false;
+
+            ushort seq = (ushort)U16(chunk, off + 16);
+            ulong baseRaw = U64(chunk, off + 32);
+            long baseRef = (long)(baseRaw & 0xFFFFFFFFFFFFUL);
+            ushort baseSeq = (ushort)(baseRaw >> 48);
+            bool isExt = baseRef != 0 && baseRef != recordNumber;
+
+            long birth = 0, mtime = 0, ctime = 0, size = 0;
+            long fnBirth = 0, fnMtime = 0, fnCtime = 0;
+            uint stdAttrs = 0, reparseTag = 0;
+            bool hasStdInfo = false, hasFnTimes = false, hasData = false, isReparse = false;
+            List<MftName> names = null;
+
             int p = U16(chunk, off + 20);
             while (p + 8 <= used) {
               uint type = U32(chunk, off + p);
@@ -564,86 +718,196 @@ public static class TvNativeIndexReader {
               if (length < 8 || p + length > used) break;
               if (type == 0x10 && chunk[off + p + 8] == 0) {
                 int voff = U16(chunk, off + p + 20), d = off + p + voff;
-                if (d + 32 <= off + p + length) { node.birth = I64(chunk, d); node.mtime = I64(chunk, d + 8); node.ctime = I64(chunk, d + 16); }
+                if (d + 36 <= off + p + length) {
+                  birth = I64(chunk, d);
+                  mtime = I64(chunk, d + 8);
+                  ctime = I64(chunk, d + 16);
+                  stdAttrs = U32(chunk, d + 32);
+                  hasStdInfo = true;
+                }
+              } else if (type == 0xC0 && chunk[off + p + 9] == 0) {
+                isReparse = true;
+                if (chunk[off + p + 8] == 0) {
+                  int voff = U16(chunk, off + p + 20), d = off + p + voff;
+                  if (d + 4 <= off + p + length) reparseTag = U32(chunk, d);
+                }
               } else if (type == 0x30 && chunk[off + p + 8] == 0 && chunk[off + p + 9] == 0) {
                 int voff = U16(chunk, off + p + 20), d = off + p + voff;
                 if (d + 66 <= off + p + length) {
-                  node.parent = (long)(U64(chunk, d) % (1UL << 48));
-                  node.birth = I64(chunk, d + 8); node.mtime = I64(chunk, d + 16); node.ctime = I64(chunk, d + 24);
-                  node.size = I64(chunk, d + 48);
-                  node.reparse = (U32(chunk, d + 56) & 0x400) != 0;
+                  ulong parentRaw = U64(chunk, d);
+                  long parentRef = (long)(parentRaw & 0xFFFFFFFFFFFFUL);
+                  ushort parentSeq = (ushort)(parentRaw >> 48);
+                  if (!hasFnTimes) {
+                    fnBirth = I64(chunk, d + 8);
+                    fnMtime = I64(chunk, d + 16);
+                    fnCtime = I64(chunk, d + 24);
+                    hasFnTimes = true;
+                  }
+                  if ((U32(chunk, d + 56) & 0x400) != 0) isReparse = true;
                   int nameLength = chunk[d + 64];
-                  if (chunk[d + 65] != 2 && nameLength > 0 && d + 66 + nameLength * 2 <= off + p + length) {
-                    string text = CleanName(Encoding.Unicode.GetString(chunk, d + 66, nameLength * 2));
-                    if (text != null && node.name == null) node.name = text;
+                  byte ns = chunk[d + 65];
+                  if (ns != 2 && nameLength > 0 && d + 66 + nameLength * 2 <= off + p + length) {
+                    string text = Encoding.Unicode.GetString(chunk, d + 66, nameLength * 2);
+                    if (ValidMftName(text)) {
+                      if (names == null) names = new List<MftName>(1);
+                      names.Add(new MftName { parent = parentRef, parentSeq = parentSeq, name = text });
+                    }
                   }
                 }
               } else if (type == 0x80 && chunk[off + p + 9] == 0) {
-                // The authoritative size is in $DATA; $FILE_NAME sizes go stale.
-                hasData = true;
-                if (chunk[off + p + 8] == 1) { long real = I64(chunk, off + p + 48); if (real >= 0) node.size = real; }
-                else residentSize = U32(chunk, off + p + 16);
+                // Only the first extent (lowestVcn == 0) holds the real file size.
+                if (chunk[off + p + 8] == 1) {
+                  if (p + 56 <= used && I64(chunk, off + p + 16) == 0) {
+                    long real = I64(chunk, off + p + 48);
+                    if (real >= 0) { size = real; hasData = true; }
+                  }
+                } else {
+                  size = U32(chunk, off + p + 16);
+                  hasData = true;
+                }
               }
               p += length;
             }
-            if (hasData && !node.directory && residentSize != 0) node.size = residentSize;
-            if (node.name != null) {
-              // Names are documented not to contain separators; a stray one means the
-              // record's name field is padded, so keep the valid prefix instead of aborting.
-              int cut = -1;
-              for (int n = 0; n < node.name.Length; n++) {
-                int code = (int)node.name[n];
-                if (code < 32 || code == 92 || code == 47 || code == 58 || code == 42 || code == 63 || code == 34 || code == 60 || code == 62 || code == 124) { cut = n; break; }
+
+            if (isExt) {
+              if (hasStdInfo || hasData || isReparse || names != null) {
+                extensions.Add(new MftExt {
+                  baseRef = baseRef, baseSeq = baseSeq,
+                  birth = birth, mtime = mtime, ctime = ctime, size = size,
+                  stdAttrs = stdAttrs, reparseTag = reparseTag,
+                  hasStdInfo = hasStdInfo, hasData = hasData, isReparse = isReparse,
+                  names = names
+                });
               }
-              if (cut == 0) node.name = null;
-              else if (cut > 0) node.name = node.name.Substring(0, cut);
+            } else {
+              nodes[recordNumber] = new MftNode {
+                seq = seq,
+                directory = (flags & 2) != 0,
+                birth = hasStdInfo ? birth : fnBirth,
+                mtime = hasStdInfo ? mtime : fnMtime,
+                ctime = hasStdInfo ? ctime : fnCtime,
+                size = size,
+                stdAttrs = stdAttrs,
+                reparseTag = reparseTag,
+                hasStdInfo = hasStdInfo,
+                hasFnTimes = hasFnTimes,
+                hasData = hasData,
+                isReparse = isReparse,
+                names = names
+              };
             }
-            if (node.name == null || node.parent <= 0 || node.reparse) continue;
-            while (nodes.Count <= owner) nodes.Add(null);
-            if (nodes[(int)owner] != null) continue;
-            nodes[(int)owner] = node;
-            List<long> siblings;
-            if (!children.TryGetValue(node.parent, out siblings)) { siblings = new List<long>(4); children[node.parent] = siblings; }
-            siblings.Add(owner);
           }
           consumed += want;
         }
       }
 
+      // Merge attributes and hardlink names from extension records into their base records.
+      for (int i = 0; i < extensions.Count; i++) {
+        MftExt ext = extensions[i];
+        if (ext.baseRef < 0 || ext.baseRef >= totalRecords) continue;
+        MftNode node = nodes[ext.baseRef];
+        if (node == null || (ext.baseSeq != 0 && node.seq != ext.baseSeq)) continue;
+        if (ext.hasStdInfo && !node.hasStdInfo) {
+          node.birth = ext.birth; node.mtime = ext.mtime; node.ctime = ext.ctime;
+          node.stdAttrs = ext.stdAttrs; node.hasStdInfo = true;
+        }
+        if (ext.isReparse) {
+          node.isReparse = true;
+          if (ext.reparseTag != 0) node.reparseTag = ext.reparseTag;
+        }
+        if (ext.hasData && !node.hasData) {
+          node.size = ext.size; node.hasData = true;
+        }
+        if (ext.names != null) {
+          if (node.names == null) node.names = ext.names;
+          else node.names.AddRange(ext.names);
+        }
+      }
+      extensions.Clear();
+
+      // Build parent -> child name edges. Records 0..15 are NTFS system metafiles.
+      var children = new Dictionary<long, List<MftChild>>(1 << 16);
+      for (long r = 16; r < totalRecords; r++) {
+        MftNode node = nodes[r];
+        if (node == null || node.names == null || node.names.Count == 0) continue;
+        int nameCount = node.names.Count;
+        for (int n = 0; n < nameCount; n++) {
+          MftName fn = node.names[n];
+          if (fn.parent < 5 || fn.parent >= totalRecords || fn.parent == r) continue;
+          MftNode parentNode = nodes[fn.parent];
+          if (parentNode == null || !parentNode.directory) continue;
+          if (fn.parentSeq != 0 && parentNode.seq != fn.parentSeq) continue;
+          // Deduplicate identical (parent, name) pairs if base and extension both carried one.
+          if (nameCount > 1) {
+            bool duplicate = false;
+            for (int prev = 0; prev < n; prev++) {
+              if (node.names[prev].parent == fn.parent && string.Equals(node.names[prev].name, fn.name, StringComparison.OrdinalIgnoreCase)) { duplicate = true; break; }
+            }
+            if (duplicate) continue;
+          }
+          List<MftChild> siblings;
+          if (!children.TryGetValue(fn.parent, out siblings)) { siblings = new List<MftChild>(4); children[fn.parent] = siblings; }
+          siblings.Add(new MftChild { record = r, name = fn.name });
+        }
+        node.names = null;
+      }
+
       uint serial, maxComponent, fsFlags;
       var label = new StringBuilder(64);
-      GetVolumeInformationW(root.Substring(0, 3), label, 64, out serial, out maxComponent, out fsFlags, label, 0);
+      if (!GetVolumeInformationW(root.Substring(0, 3), label, 64, out serial, out maxComponent, out fsFlags, label, 0)) return false;
 
       const long rootRecord = 5;
-      if (rootRecord >= nodes.Count || nodes[(int)rootRecord] == null) return false;
-      MftNode rootNode = nodes[(int)rootRecord];
-      WriteFrame("{\"type\":\"ready\",\"narrowFallbackSafe\":true,\"attributes\":16,\"stat\":[" + Quote(Number(serial)) + "," + Quote(Number(rootRecord + 2)) + "," + Quote(Number(0)) + "," + Quote(Number(1)) + "," + Quote(Number(rootNode.birth)) + "," + Quote(Number(rootNode.mtime)) + "," + Quote(Number(rootNode.ctime)) + "]}");
+      MftNode rootNode = nodes[rootRecord];
+      if (rootNode == null || !rootNode.directory) return false;
+      ulong rootIno = ((ulong)rootNode.seq << 48) | (ulong)rootRecord;
+      WriteFrame("{\"type\":\"ready\",\"narrowFallbackSafe\":true,\"attributes\":16,\"stat\":[" + Quote(serial.ToString(culture)) + "," + Quote(rootIno.ToString(culture)) + "," + Quote(Number(0)) + "," + Quote(Number(1)) + "," + Quote(Number(rootNode.birth)) + "," + Quote(Number(rootNode.mtime)) + "," + Quote(Number(rootNode.ctime)) + "]}");
       if (!ReadReply().ok) return true;
 
-      var pending = new Queue<long>();
-      pending.Enqueue(rootRecord);
-      var ids = new Dictionary<long, long>(nodes.Count);
-      ids[rootRecord] = 1;
+      string[] excluded = NormalizeRoots(request.excludedRoots);
+      string[] storage = NormalizeRoots(request.storageRoots);
+      var pending = new Queue<MftDir>();
+      pending.Enqueue(new MftDir { record = rootRecord, id = 1, prefix = root });
+      var visitedDirs = new HashSet<long>();
+      visitedDirs.Add(rootRecord);
       long assigned = 1, emitted = 0;
       while (pending.Count != 0) {
-        long current = pending.Dequeue();
-        long parentId = ids[current];
-        List<long> siblings;
-        if (!children.TryGetValue(current, out siblings)) continue;
+        MftDir current = pending.Dequeue();
+        List<MftChild> siblings;
+        if (!children.TryGetValue(current.record, out siblings)) continue;
         for (int i = 0; i < siblings.Count; i++) {
-          long record = siblings[i];
-          MftNode node = nodes[(int)record];
-          if (node == null || record == current || record == rootRecord) continue;
-          if (ids.ContainsKey(record)) continue;
+          MftChild child = siblings[i];
+          MftNode node = nodes[child.record];
+          if (node == null || child.record == rootRecord) continue;
+          string childPath = current.prefix + child.name;
+          if (MatchesPathRoot(childPath, excluded)) continue;
+          if (MatchesPathRoot(childPath, storage) || (node.directory && IsProtectedCloudName(child.name))) {
+            Issue(childPath, -1, true);
+            continue;
+          }
+          uint attrs = node.hasStdInfo ? node.stdAttrs : (node.directory ? 16u : 128u);
+          if (node.isReparse) attrs |= 0x400u;
+          if ((attrs & 0x400u) != 0 && (node.reparseTag == 0xa0000003u || node.reparseTag == 0xa000000cu)) {
+            Skipped(childPath);
+            continue;
+          }
+          if ((attrs & 0x541400u) != 0) {
+            Issue(childPath, -1, true);
+            continue;
+          }
+          if (node.directory && !visitedDirs.Add(child.record)) continue;
           long id = ++assigned;
-          ids[record] = id;
-          WriteEntry(new Frame { id = id, parent = parentId, name = node.name }, serial, (ulong)record,
-            node.directory ? 0UL : (ulong)id, Math.Max(0, node.size), 1, node.birth, node.mtime, node.ctime,
-            // 'fresh' marks the first listing of a directory; files must not carry it or
-            // the scanner treats them as duplicate hardlink names and skips them.
-            node.directory ? 16u : 128u, node.directory);
+          if (!CompatibleTime(node.birth) || !CompatibleTime(node.mtime) || !CompatibleTime(node.ctime)) {
+            var frame = new Frame { id = id, parent = current.id, path = childPath, name = child.name };
+            var reply = Fallback(frame, node.directory);
+            if (reply.ok && reply.directory) pending.Enqueue(new MftDir { record = child.record, id = id, prefix = childPath + "\\" });
+            continue;
+          }
+          ulong ino = ((ulong)node.seq << 48) | (ulong)child.record;
+          uint cleanAttrs = node.directory ? ((attrs & ~0x541400u) | 0x10u) : ((attrs & ~0x541410u) == 0 ? 128u : (attrs & ~0x541410u));
+          WriteEntry(new Frame { id = id, parent = current.id, name = child.name }, serial, ino, 0UL,
+            node.directory ? 0L : Math.Max(0L, node.size), 1u, node.birth, node.mtime, node.ctime, cleanAttrs, node.directory);
           emitted++;
-          if (node.directory) pending.Enqueue(record);
+          if (node.directory) pending.Enqueue(new MftDir { record = child.record, id = id, prefix = childPath + "\\" });
           if (emitted % 8192 == 0) {
             Flush();
             int percent = (int)Math.Min(99, emitted * 100 / Math.Max(1, totalRecords));
@@ -671,7 +935,7 @@ public static class TvNativeIndexReader {
       StatInfo initial;
       // The $MFT pass needs an elevated volume handle; when that is unavailable the
       // directory walk below runs unchanged.
-      if (request.mode == "mft" && MftScan(request.root)) return;
+      if (request.mode == "mft" && MftScan(request)) return;
       if (!Ancestors(request.root, out error) || !Query(request.root, out initial) || (initial.attributes & 0x10) == 0 ||
           (Volatile.Read(ref byNameAvailable) == 0 && !BulkAvailable(request.root, initial))) { WriteFrame(narrowFallbackSafe ? "{\"type\":\"unsupported\"}" : "{\"type\":\"error\"}"); return; }
       WriteFrame("{\"type\":\"ready\",\"narrowFallbackSafe\":" + (narrowFallbackSafe ? "true" : "false") + ",\"attributes\":" + initial.attributes.ToString(culture) + ",\"stat\":" + Stat(initial) + "}");

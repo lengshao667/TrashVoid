@@ -3,255 +3,714 @@
   "rules": [
     {
       "id": "chrome.media-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Chrome 媒体缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe", "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Media Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+          "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Media Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chrome 播放网页音视频时保存的可重新下载媒体缓存。",
       "result": "不会删除下载的视频、收藏夹、密码或登录资料，相关媒体之后可能重新缓冲。",
       "plainSummary": "这是 Chrome 网页媒体缓存，建议关闭 Chrome 后删除；下载文件和账号资料不会受影响。",
-      "source": { "name": "Google Chrome：缓存文件可单独清除", "url": "https://support.google.com/chrome/answer/2392709", "license": "TrashVoid rule; Google documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Google Chrome", "versionRange": "120 至 152，使用标准 User Data 档案布局", "method": "媒体缓存精确目录、正反路径样本、Chrome 版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Media Cache\\media_0"], "negative": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Media History", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\Media Cache\\media_0"] }
+      "source": {
+        "name": "Google Chrome：缓存文件可单独清除",
+        "url": "https://support.google.com/chrome/answer/2392709",
+        "license": "TrashVoid rule; Google documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Google Chrome",
+        "versionRange": "120 至 152，使用标准 User Data 档案布局",
+        "method": "媒体缓存精确目录、正反路径样本、Chrome 版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Media Cache\\media_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Media History",
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\Media Cache\\media_0"
+        ]
+      }
     },
     {
       "id": "edge.media-cache",
-      "revision": 2,
+      "revision": 3,
       "label": "Edge 媒体缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Media Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Media Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["msedge.exe"],
+      "processNames": [
+        "msedge.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Edge 播放网页音视频时保存的可重新下载媒体缓存。",
       "result": "不会删除下载的视频、收藏夹、密码或登录资料，相关媒体之后可能重新缓冲。",
       "plainSummary": "这是 Edge 网页媒体缓存，建议关闭 Edge 后删除；下载文件和账号资料不会受影响。",
-      "source": { "name": "Chromium：Windows User Data 与缓存布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "媒体缓存精确目录、正反路径样本、Edge 版本与进程门禁", "status": "verified", "reviewedAt": "2026-10-15" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Media Cache\\media_0"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Media History", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Media Cache\\media_0"] }
+      "source": {
+        "name": "Chromium：Windows User Data 与缓存布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Edge",
+        "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局",
+        "method": "媒体缓存精确目录、正反路径样本、Edge 版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Media Cache\\media_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Media History",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Media Cache\\media_0"
+        ]
+      }
     },
     {
       "id": "brave.web-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Brave 网页缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["brave.exe"],
+      "processNames": [
+        "brave.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Brave 为网页图片、脚本和页面内容保存的临时缓存。",
       "result": "不会删除钱包、收藏夹、密码或登录资料，网页首次重新打开时可能稍慢。",
       "plainSummary": "这是 Brave 网页缓存，建议关闭 Brave 后删除；钱包、收藏夹和密码不会受影响。",
-      "source": { "name": "Brave Help：Windows User Data 位置", "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave", "license": "TrashVoid rule; Brave documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Brave Browser", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Wallet\\wallet.dat", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Guest Profile\\Cache\\data_0"] }
+      "source": {
+        "name": "Brave Help：Windows User Data 位置",
+        "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave",
+        "license": "TrashVoid rule; Brave documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Brave Browser",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Wallet\\wallet.dat",
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Guest Profile\\Cache\\data_0"
+        ]
+      }
     },
     {
       "id": "brave.code-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Brave 脚本缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["brave.exe"],
+      "processNames": [
+        "brave.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Brave 为网页脚本保存的可重新生成缓存。",
       "result": "不会删除钱包、扩展、密码或网站资料，首次打开部分网页时可能重新编译脚本。",
       "plainSummary": "这是 Brave 脚本缓存，建议关闭 Brave 后删除；钱包和账号资料不会受影响。",
-      "source": { "name": "Brave Help：Windows User Data 位置", "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave", "license": "TrashVoid rule; Brave documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Brave Browser", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Profile 1\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Profile 1\\Login Data", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Guest Profile\\Code Cache\\index"] }
+      "source": {
+        "name": "Brave Help：Windows User Data 位置",
+        "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave",
+        "license": "TrashVoid rule; Brave documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Brave Browser",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Profile 1\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Profile 1\\Login Data",
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Guest Profile\\Code Cache\\index"
+        ]
+      }
     },
     {
       "id": "brave.gpu-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Brave 图形缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\GPUCache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\GPUCache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["brave.exe"],
+      "processNames": [
+        "brave.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Brave 为网页图形渲染保存的可重新生成缓存。",
       "result": "不会删除钱包、账号或收藏夹，关闭浏览器后可以重新生成。",
       "plainSummary": "这是 Brave 图形缓存，建议关闭 Brave 后删除；钱包和收藏夹不会受影响。",
-      "source": { "name": "Brave Help：Windows User Data 位置", "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave", "license": "TrashVoid rule; Brave documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Brave Browser", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\History", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Guest Profile\\GPUCache\\data_0"] }
+      "source": {
+        "name": "Brave Help：Windows User Data 位置",
+        "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave",
+        "license": "TrashVoid rule; Brave documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Brave Browser",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\History",
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Guest Profile\\GPUCache\\data_0"
+        ]
+      }
     },
     {
       "id": "brave.media-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Brave 媒体缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe", "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Media Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%PROGRAMFILES(X86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Media Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["brave.exe"],
+      "processNames": [
+        "brave.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Brave 播放网页音视频时保存的可重新下载媒体缓存。",
       "result": "不会删除下载文件、钱包或账号资料，相关媒体之后可能重新缓冲。",
       "plainSummary": "这是 Brave 网页媒体缓存，建议关闭 Brave 后删除；下载文件和钱包不会受影响。",
-      "source": { "name": "Brave Help：缓存可作为独立浏览数据清除", "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave", "license": "TrashVoid rule; Brave documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Brave Browser", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "媒体缓存精确目录、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Media Cache\\media_0"], "negative": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Media History"] }
+      "source": {
+        "name": "Brave Help：缓存可作为独立浏览数据清除",
+        "url": "https://support.brave.com/hc/en-us/articles/4413256282765-How-do-I-delete-my-data-in-Brave",
+        "license": "TrashVoid rule; Brave documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Brave Browser",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "媒体缓存精确目录、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Media Cache\\media_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\Default\\Media History"
+        ]
+      }
     },
     {
       "id": "vivaldi.web-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Vivaldi 网页缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"], "minVersion": "6.0.0", "maxVersion": "8.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"
+        ],
+        "minVersion": "6.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["vivaldi.exe"],
+      "processNames": [
+        "vivaldi.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Vivaldi 为网页图片、脚本和页面内容保存的临时缓存。",
       "result": "不会删除笔记、收藏夹、密码或登录资料，网页首次重新打开时可能稍慢。",
       "plainSummary": "这是 Vivaldi 网页缓存，建议关闭 Vivaldi 后删除；笔记、收藏夹和密码不会受影响。",
-      "source": { "name": "Vivaldi Help：Profile Path 与 User Data", "url": "https://help.vivaldi.com/desktop/install-update/about-page/", "license": "TrashVoid rule; Vivaldi documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Vivaldi Browser", "versionRange": "6 至 8，使用标准 User Data 档案布局", "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Notes", "%LOCALAPPDATA%\\Vivaldi\\User Data\\Guest Profile\\Cache\\data_0"] }
+      "source": {
+        "name": "Vivaldi Help：Profile Path 与 User Data",
+        "url": "https://help.vivaldi.com/desktop/install-update/about-page/",
+        "license": "TrashVoid rule; Vivaldi documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Vivaldi Browser",
+        "versionRange": "6 至 8，使用标准 User Data 档案布局",
+        "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Notes",
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Guest Profile\\Cache\\data_0"
+        ]
+      }
     },
     {
       "id": "vivaldi.code-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Vivaldi 脚本缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"], "minVersion": "6.0.0", "maxVersion": "8.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Code Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"
+        ],
+        "minVersion": "6.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Code Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["vivaldi.exe"],
+      "processNames": [
+        "vivaldi.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Vivaldi 为网页脚本保存的可重新生成缓存。",
       "result": "不会删除笔记、扩展、密码或网站资料，首次打开部分网页时可能重新编译脚本。",
       "plainSummary": "这是 Vivaldi 脚本缓存，建议关闭 Vivaldi 后删除；笔记和账号资料不会受影响。",
-      "source": { "name": "Vivaldi Help：Profile Path 与 User Data", "url": "https://help.vivaldi.com/desktop/install-update/about-page/", "license": "TrashVoid rule; Vivaldi documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Vivaldi Browser", "versionRange": "6 至 8，使用标准 User Data 档案布局", "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Profile 1\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Profile 1\\Login Data", "%LOCALAPPDATA%\\Vivaldi\\User Data\\Guest Profile\\Code Cache\\index"] }
+      "source": {
+        "name": "Vivaldi Help：Profile Path 与 User Data",
+        "url": "https://help.vivaldi.com/desktop/install-update/about-page/",
+        "license": "TrashVoid rule; Vivaldi documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Vivaldi Browser",
+        "versionRange": "6 至 8，使用标准 User Data 档案布局",
+        "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Profile 1\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Profile 1\\Login Data",
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Guest Profile\\Code Cache\\index"
+        ]
+      }
     },
     {
       "id": "vivaldi.gpu-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Vivaldi 图形缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"], "minVersion": "6.0.0", "maxVersion": "8.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\GPUCache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"
+        ],
+        "minVersion": "6.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\GPUCache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["vivaldi.exe"],
+      "processNames": [
+        "vivaldi.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Vivaldi 为网页图形渲染保存的可重新生成缓存。",
       "result": "不会删除笔记、账号或收藏夹，关闭浏览器后可以重新生成。",
       "plainSummary": "这是 Vivaldi 图形缓存，建议关闭 Vivaldi 后删除；笔记和收藏夹不会受影响。",
-      "source": { "name": "Vivaldi Help：Profile Path 与 User Data", "url": "https://help.vivaldi.com/desktop/install-update/about-page/", "license": "TrashVoid rule; Vivaldi documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Vivaldi Browser", "versionRange": "6 至 8，使用标准 User Data 档案布局", "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\History", "%LOCALAPPDATA%\\Vivaldi\\User Data\\Guest Profile\\GPUCache\\data_0"] }
+      "source": {
+        "name": "Vivaldi Help：Profile Path 与 User Data",
+        "url": "https://help.vivaldi.com/desktop/install-update/about-page/",
+        "license": "TrashVoid rule; Vivaldi documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Vivaldi Browser",
+        "versionRange": "6 至 8，使用标准 User Data 档案布局",
+        "method": "精确厂商目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\History",
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Guest Profile\\GPUCache\\data_0"
+        ]
+      }
     },
     {
       "id": "vivaldi.media-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Vivaldi 媒体缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe", "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"], "minVersion": "6.0.0", "maxVersion": "8.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Media Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES%\\Vivaldi\\Application\\vivaldi.exe",
+          "%PROGRAMFILES(X86)%\\Vivaldi\\Application\\vivaldi.exe"
+        ],
+        "minVersion": "6.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Vivaldi\\User Data\\*\\Media Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["vivaldi.exe"],
+      "processNames": [
+        "vivaldi.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Vivaldi 播放网页音视频时保存的可重新下载媒体缓存。",
       "result": "不会删除下载文件、笔记或账号资料，相关媒体之后可能重新缓冲。",
       "plainSummary": "这是 Vivaldi 网页媒体缓存，建议关闭 Vivaldi 后删除；下载文件和笔记不会受影响。",
-      "source": { "name": "Vivaldi Help：Profile Path 与 User Data", "url": "https://help.vivaldi.com/desktop/install-update/about-page/", "license": "TrashVoid rule; Vivaldi documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Vivaldi Browser", "versionRange": "6 至 8，使用标准 User Data 档案布局", "method": "媒体缓存精确目录、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Media Cache\\media_0"], "negative": ["%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Notes"] }
+      "source": {
+        "name": "Vivaldi Help：Profile Path 与 User Data",
+        "url": "https://help.vivaldi.com/desktop/install-update/about-page/",
+        "license": "TrashVoid rule; Vivaldi documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Vivaldi Browser",
+        "versionRange": "6 至 8，使用标准 User Data 档案布局",
+        "method": "媒体缓存精确目录、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Media Cache\\media_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Vivaldi\\User Data\\Default\\Notes"
+        ]
+      }
     },
     {
       "id": "chromium.web-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Chromium 网页缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chromium 为网页图片、脚本和页面内容保存的临时缓存。",
       "result": "不会删除收藏夹、密码或登录资料，网页首次重新打开时可能稍慢。",
       "plainSummary": "这是 Chromium 网页缓存，建议关闭 Chromium 后删除；收藏夹和密码不会受影响。",
-      "source": { "name": "Chromium：Windows 默认 User Data 位置", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium BSD documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Chromium", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "精确产品目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Cookies", "%LOCALAPPDATA%\\Chromium\\User Data\\Guest Profile\\Cache\\data_0"] }
+      "source": {
+        "name": "Chromium：Windows 默认 User Data 位置",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium BSD documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Chromium",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "精确产品目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Cookies",
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Guest Profile\\Cache\\data_0"
+        ]
+      }
     },
     {
       "id": "chromium.code-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Chromium 脚本缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Code Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Code Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chromium 为网页脚本保存的可重新生成缓存。",
       "result": "不会删除账号和网页资料，首次打开部分网页时可能重新编译脚本。",
       "plainSummary": "这是 Chromium 脚本缓存，建议关闭 Chromium 后删除；账号和网页资料不会受影响。",
-      "source": { "name": "Chromium：Windows 默认 User Data 位置", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium BSD documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Chromium", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "精确产品目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Chromium\\User Data\\Profile 1\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\Chromium\\User Data\\Profile 1\\Login Data", "%LOCALAPPDATA%\\Chromium\\User Data\\Guest Profile\\Code Cache\\index"] }
+      "source": {
+        "name": "Chromium：Windows 默认 User Data 位置",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium BSD documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Chromium",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "精确产品目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Profile 1\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Profile 1\\Login Data",
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Guest Profile\\Code Cache\\index"
+        ]
+      }
     },
     {
       "id": "chromium.gpu-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Chromium 图形缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\GPUCache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\GPUCache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chromium 为网页图形渲染保存的可重新生成缓存。",
       "result": "不会删除账号、收藏夹和密码，关闭 Chromium 后可以重新生成。",
       "plainSummary": "这是 Chromium 图形缓存，建议关闭 Chromium 后删除；账号和收藏夹不会受影响。",
-      "source": { "name": "Chromium：Windows 默认 User Data 位置", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium BSD documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Chromium", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "精确产品目录、档案名白名单、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Chromium\\User Data\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\Chromium\\User Data\\Default\\History", "%LOCALAPPDATA%\\Chromium\\User Data\\Guest Profile\\GPUCache\\data_0"] }
+      "source": {
+        "name": "Chromium：Windows 默认 User Data 位置",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium BSD documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Chromium",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "精确产品目录、档案名白名单、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Default\\History",
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Guest Profile\\GPUCache\\data_0"
+        ]
+      }
     },
     {
       "id": "chromium.media-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Chromium 媒体缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Media Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES%\\Chromium\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Chromium\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Chromium\\User Data\\*\\Media Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chromium 播放网页音视频时保存的可重新下载媒体缓存。",
       "result": "不会删除下载文件、收藏夹或账号资料，相关媒体之后可能重新缓冲。",
       "plainSummary": "这是 Chromium 网页媒体缓存，建议关闭 Chromium 后删除；下载文件和账号资料不会受影响。",
-      "source": { "name": "Chromium：Windows 默认 User Data 位置", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium BSD documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Chromium", "versionRange": "120 至 152，使用官方 User Data 布局", "method": "媒体缓存精确目录、正反路径样本、版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Media Cache\\media_0"], "negative": ["%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Media History"] }
+      "source": {
+        "name": "Chromium：Windows 默认 User Data 位置",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium BSD documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Chromium",
+        "versionRange": "120 至 152，使用官方 User Data 布局",
+        "method": "媒体缓存精确目录、正反路径样本、版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Media Cache\\media_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Chromium\\User Data\\Default\\Media History"
+        ]
+      }
     }
   ]
 }

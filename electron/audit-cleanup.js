@@ -5,7 +5,7 @@ const { trashSafeItems } = require('./cleanup-engine')
 const { listRunningProcessNames, listRunningServiceNames } = require('./cleanup-rule-engine')
 const { canDeleteWithoutPrompt } = require('./delete-permission')
 
-async function auditCleanup({ ids, stored, candidates, listExclusions, trashItem, deleteItem, deleteMode = 'recycle', onProgress }) {
+async function auditCleanup({ ids, stored, candidates, listExclusions, trashItem, recycleBatch, recycleDirectory, deleteItem, deleteMode = 'recycle', onProgress, shouldContinue }) {
   if (stored?.version !== AUDIT_VERSION || stored.stale || !Array.isArray(stored.entries)) throw Error('审查结果已过期，请重新审查后再清理。')
   const wanted = new Set(Array.isArray(ids) ? ids : [])
   if (!wanted.size) throw Error('没有选择要清理的项目。')
@@ -18,6 +18,8 @@ async function auditCleanup({ ids, stored, candidates, listExclusions, trashItem
     const candidate = fresh.get(ruleKey(entry.ruleId, entry.ruleRoot))
     if (!candidate || !entry.fileIdentity || !path.isAbsolute(entry.path)) continue
     items.push({ ...candidate, id: entry.id, path: entry.path, ruleRoot: candidate.root, itemKind: 'file', name: path.basename(entry.path),
+      ruleMinAgeHours: candidate.ruleId === 'windows.user-temp' && entry.risk === 'caution' && entry.ruleMinAgeHours === 0
+        ? 0 : candidate.ruleMinAgeHours,
       bytes: entry.bytes, mtimeMs: entry.mtimeMs, fileIdentity: entry.fileIdentity, explanationKind: entry.explanationKind,
       risk: entry.risk === 'safe' && candidate.safeCleanup ? 'safe' : 'caution' })
   }
@@ -28,9 +30,9 @@ async function auditCleanup({ ids, stored, candidates, listExclusions, trashItem
     return remove(target, identity)
   }
   const result = await trashReviewedItems(items, { trashSafeItems,
-    trashItem: checkedRemove(trashItem), deleteItem: deleteItem && checkedRemove(deleteItem),
+    trashItem: checkedRemove(trashItem), recycleBatch, recycleDirectory, deleteItem: deleteItem && checkedRemove(deleteItem),
     listRunningProcessNames, listRunningServiceNames }, {
-    exclusions, deleteMode, onProgress, allowCaution: [...rows.values()].some(row => !row.safe) })
+    exclusions, deleteMode, onProgress, shouldContinue, allowCaution: [...rows.values()].some(row => !row.safe) })
   const errors = result.results.filter(row => !['trashed', 'deleted', 'skipped'].includes(row.status)).slice(0, 3).map(row =>
     `${row.name}：${row.reason || ({ 'software-running': '相关软件正在运行，已保留。', 'service-running': '系统服务正在运行或无法确认，已保留。', 'too-new': '尚未达到保留时间。' }[row.status]) || '文件已变化或未通过安全复核，已保留。'}`)
   return { ...result, moved: result.results.flatMap(row => row.trashedPaths || []), errors }

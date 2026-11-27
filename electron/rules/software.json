@@ -140,72 +140,244 @@
       }
     },
     {
-      "id": "pip.http-cache",
+      "id": "npm.download-cache",
       "revision": 1,
+      "label": "npm 下载缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "target": {
+        "template": "%LOCALAPPDATA%\\npm-cache\\_cacache",
+        "operation": "delete-children",
+        "fileLayout": "npm-cacache"
+      },
+      "processNames": [
+        "node.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "npm 下载软件包时保存的缓存。",
+      "result": "以后需要时会重新下载。离线安装可能需要这些缓存。",
+      "plainSummary": "这是 npm 的下载缓存。清理后 npm 会按需重新下载。",
+      "source": {
+        "name": "npm 官方文档：npm cache",
+        "url": "https://docs.npmjs.com/cli/cache/",
+        "license": "TrashVoid rule; npm documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11",
+        "product": "npm 下载缓存",
+        "versionRange": "Windows 默认 npm-cache 下的 content-v2 与 index-v5 格式",
+        "method": "官方目录说明、本机目录与文件名布局只读核对、隔离正反路径样本",
+        "status": "verified",
+        "reviewedAt": "2026-11-25"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\npm-cache\\_cacache\\index-v5\\ab\\cd\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\npm-cache\\_cacache\\tmp\\pending.tmp",
+          "%LOCALAPPDATA%\\npm-cache\\_cacache\\notes.txt",
+          "%LOCALAPPDATA%\\npm-cache\\_npx\\tool\\package.json"
+        ]
+      }
+    },
+    {
+      "id": "pip.http-cache",
+      "revision": 2,
       "label": "Python 安装包下载缓存",
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 168,
-      "target": { "template": "%LOCALAPPDATA%\\pip\\Cache\\http-v2", "operation": "delete-children", "fileLayout": "pip-http-v2" },
-      "processNames": ["python.exe", "pythonw.exe", "python3.exe", "py.exe", "pip.exe", "pip3.exe"],
+      "allowRecentWithConfirmation": true,
+      "target": {
+        "template": "%LOCALAPPDATA%\\pip\\Cache\\http-v2",
+        "operation": "delete-children",
+        "fileLayout": "pip-http-v2"
+      },
+      "processNames": [
+        "python.exe",
+        "pythonw.exe",
+        "python3.exe",
+        "py.exe",
+        "pip.exe",
+        "pip3.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "pip 安装 Python 软件包时保存的下载缓存，用来避免重复下载，不是已经安装的软件包。",
       "result": "没有安装任务且不需要保留离线下载副本时可以清理。不会卸载已经安装的软件包，但之后安装时可能需要联网重新下载。",
-      "plainSummary": "这是至少一周前的 Python 安装包下载缓存。没有安装任务且不需要离线下载副本时，确认后可以清理。",
-      "source": { "name": "pip 官方缓存文档及官方 SafeFileCache 目录结构", "url": "https://pip.pypa.io/en/stable/topics/caching/", "license": "TrashVoid rule; pip documentation and layout referenced, no third-party code copied" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "pip 默认 http-v2 下载缓存", "versionRange": "pip 23.3 起的五级目录与 56 位文件名布局，不自动适配未来布局", "method": "本机默认缓存目录只读核对、官方源码结构核对、文件与目录前缀一致性、反向样本、七天保留、进程关闭门禁和清理前复核", "status": "verified", "reviewedAt": "2026-10-19" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\4\\0123456789abcdef0123456789abcdef0123456789abcdef01234567", "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\4\\0123456789abcdef0123456789abcdef0123456789abcdef01234567.body"], "negative": ["%LOCALAPPDATA%\\pip\\Cache\\http-v2\\notes.docx", "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\5\\0123456789abcdef0123456789abcdef0123456789abcdef01234567.body", "%LOCALAPPDATA%\\pip\\Cache\\wheels\\package.whl", "%LOCALAPPDATA%\\Programs\\Python\\Python313\\Lib\\site-packages\\package.py"] }
+      "plainSummary": "这是Python 安装包下载缓存。没有安装任务且不需要离线下载副本时，确认后可以清理。",
+      "source": {
+        "name": "pip 官方缓存文档及官方 SafeFileCache 目录结构",
+        "url": "https://pip.pypa.io/en/stable/topics/caching/",
+        "license": "TrashVoid rule; pip documentation and layout referenced, no third-party code copied"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "pip 默认 http-v2 下载缓存",
+        "versionRange": "pip 23.3 起的五级目录与 56 位文件名布局，不自动适配未来布局",
+        "method": "本机默认缓存目录只读核对、官方源码结构核对、文件与目录前缀一致性、反向样本、七天保留、进程关闭门禁和清理前复核",
+        "status": "verified",
+        "reviewedAt": "2026-10-19"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\4\\0123456789abcdef0123456789abcdef0123456789abcdef01234567",
+          "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\4\\0123456789abcdef0123456789abcdef0123456789abcdef01234567.body"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\notes.docx",
+          "%LOCALAPPDATA%\\pip\\Cache\\http-v2\\0\\1\\2\\3\\5\\0123456789abcdef0123456789abcdef0123456789abcdef01234567.body",
+          "%LOCALAPPDATA%\\pip\\Cache\\wheels\\package.whl",
+          "%LOCALAPPDATA%\\Programs\\Python\\Python313\\Lib\\site-packages\\package.py"
+        ]
+      }
     },
     {
       "id": "vscode.web-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "VS Code 界面缓存",
       "category": "app-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", "%PROGRAMFILES%\\Microsoft VS Code\\Code.exe", "%PROGRAMFILES(X86)%\\Microsoft VS Code\\Code.exe"], "minVersion": "1.80.0", "maxVersion": "1.127.999" },
-      "target": { "template": "%APPDATA%\\Code\\Cache", "operation": "delete-children" },
-      "processNames": ["Code.exe"],
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+          "%PROGRAMFILES%\\Microsoft VS Code\\Code.exe",
+          "%PROGRAMFILES(X86)%\\Microsoft VS Code\\Code.exe"
+        ],
+        "minVersion": "1.80.0",
+        "maxVersion": "1.999.999"
+      },
+      "target": {
+        "template": "%APPDATA%\\Code\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Code.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "VS Code 界面使用的网页资源缓存。",
       "result": "不会删除项目、代码和设置，重新打开 VS Code 时会按需生成。",
       "plainSummary": "这是 VS Code 界面缓存，建议关闭 VS Code 后删除；项目和代码不会受影响。",
-      "source": { "name": "VS Code 官方用户数据路径（缓存子目录本机验证）", "url": "https://code.visualstudio.com/docs/setup/portable", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Visual Studio Code", "versionRange": "1.127.0 本机验证；同 %APPDATA%\\Code 布局的 1.x 版本", "method": "正反路径样本、真实目录只读扫描、Code.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\Code\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Code\\User\\settings.json"] }
+      "source": {
+        "name": "VS Code 官方用户数据路径（缓存子目录本机验证）",
+        "url": "https://code.visualstudio.com/docs/setup/portable",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Visual Studio Code",
+        "versionRange": "1.127.0 本机验证；同 %APPDATA%\\Code 布局的 1.x 版本",
+        "method": "正反路径样本、真实目录只读扫描、Code.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Code\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Code\\User\\settings.json"
+        ]
+      }
     },
     {
       "id": "vscode.code-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "VS Code 脚本缓存",
       "category": "app-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", "%PROGRAMFILES%\\Microsoft VS Code\\Code.exe", "%PROGRAMFILES(X86)%\\Microsoft VS Code\\Code.exe"], "minVersion": "1.80.0", "maxVersion": "1.127.999" },
-      "target": { "template": "%APPDATA%\\Code\\Code Cache", "operation": "delete-children" },
-      "processNames": ["Code.exe"],
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+          "%PROGRAMFILES%\\Microsoft VS Code\\Code.exe",
+          "%PROGRAMFILES(X86)%\\Microsoft VS Code\\Code.exe"
+        ],
+        "minVersion": "1.80.0",
+        "maxVersion": "1.999.999"
+      },
+      "target": {
+        "template": "%APPDATA%\\Code\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Code.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "VS Code 为界面脚本保存的可重新生成缓存。",
       "result": "不会删除项目、扩展和个人设置，首次启动可能稍慢。",
       "plainSummary": "这是 VS Code 脚本缓存，建议关闭 VS Code 后删除；项目、扩展和设置不会受影响。",
-      "source": { "name": "VS Code 官方用户数据路径（缓存子目录本机验证）", "url": "https://code.visualstudio.com/docs/setup/portable", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Visual Studio Code", "versionRange": "1.127.0 本机验证；同 %APPDATA%\\Code 布局的 1.x 版本", "method": "正反路径样本、真实目录只读扫描、Code.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\Code\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\Code\\User\\keybindings.json"] }
+      "source": {
+        "name": "VS Code 官方用户数据路径（缓存子目录本机验证）",
+        "url": "https://code.visualstudio.com/docs/setup/portable",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Visual Studio Code",
+        "versionRange": "1.127.0 本机验证；同 %APPDATA%\\Code 布局的 1.x 版本",
+        "method": "正反路径样本、真实目录只读扫描、Code.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Code\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Code\\User\\keybindings.json"
+        ]
+      }
     },
     {
       "id": "vscode.gpu-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "VS Code 图形缓存",
       "category": "app-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe", "%PROGRAMFILES%\\Microsoft VS Code\\Code.exe", "%PROGRAMFILES(X86)%\\Microsoft VS Code\\Code.exe"], "minVersion": "1.80.0", "maxVersion": "1.127.999" },
-      "target": { "template": "%APPDATA%\\Code\\GPUCache", "operation": "delete-children" },
-      "processNames": ["Code.exe"],
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+          "%PROGRAMFILES%\\Microsoft VS Code\\Code.exe",
+          "%PROGRAMFILES(X86)%\\Microsoft VS Code\\Code.exe"
+        ],
+        "minVersion": "1.80.0",
+        "maxVersion": "1.999.999"
+      },
+      "target": {
+        "template": "%APPDATA%\\Code\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Code.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "VS Code 为界面图形渲染保存的缓存。",
       "result": "不会删除项目和设置，关闭软件后可以重新生成。",
       "plainSummary": "这是 VS Code 图形缓存，建议关闭 VS Code 后删除；项目和设置不会受影响。",
-      "source": { "name": "Electron 官方 userData 与 Chromium 缓存目录说明", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Visual Studio Code (Electron)", "versionRange": "1.127.0 本机验证；同 %APPDATA%\\Code 布局的 1.x 版本", "method": "正反路径样本、真实目录只读扫描、Code.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\Code\\GPUCache\\data_0"], "negative": ["%APPDATA%\\Code\\User\\globalStorage\\state.vscdb"] }
+      "source": {
+        "name": "Electron 官方 userData 与 Chromium 缓存目录说明",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Visual Studio Code (Electron)",
+        "versionRange": "1.127.0 本机验证；同 %APPDATA%\\Code 布局的 1.x 版本",
+        "method": "正反路径样本、真实目录只读扫描、Code.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Code\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Code\\User\\globalStorage\\state.vscdb"
+        ]
+      }
     },
     {
       "id": "discord.web-cache",
@@ -213,16 +385,47 @@
       "label": "Discord 界面缓存",
       "category": "app-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Discord\\Update.exe", "%LOCALAPPDATA%\\Discord\\Discord.exe"], "minVersion": "1.0.0", "maxVersion": "1.999.99999" },
-      "target": { "template": "%APPDATA%\\discord\\Cache", "operation": "delete-children" },
-      "processNames": ["Discord.exe"],
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Discord\\Update.exe",
+          "%LOCALAPPDATA%\\Discord\\Discord.exe"
+        ],
+        "minVersion": "1.0.0",
+        "maxVersion": "1.999.99999"
+      },
+      "target": {
+        "template": "%APPDATA%\\discord\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Discord.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Discord 为界面和图片保存的临时缓存。",
       "result": "不会删除账号和聊天消息，重新打开时会按需下载。",
       "plainSummary": "这是 Discord 界面缓存，建议关闭 Discord 后删除；账号和聊天消息不会受影响。",
-      "source": { "name": "Electron 官方 userData 与 Chromium 缓存目录说明", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Discord Desktop (Electron)", "versionRange": "采用 %APPDATA%\\discord 标准 Electron userData 布局的版本", "method": "正反路径样本、精确软件目录、Discord.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\discord\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\discord\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Electron 官方 userData 与 Chromium 缓存目录说明",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Discord Desktop (Electron)",
+        "versionRange": "采用 %APPDATA%\\discord 标准 Electron userData 布局的版本",
+        "method": "正反路径样本、精确软件目录、Discord.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-09-03"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\discord\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\discord\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "discord.code-cache",
@@ -230,16 +433,47 @@
       "label": "Discord 脚本缓存",
       "category": "app-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Discord\\Update.exe", "%LOCALAPPDATA%\\Discord\\Discord.exe"], "minVersion": "1.0.0", "maxVersion": "1.999.99999" },
-      "target": { "template": "%APPDATA%\\discord\\Code Cache", "operation": "delete-children" },
-      "processNames": ["Discord.exe"],
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Discord\\Update.exe",
+          "%LOCALAPPDATA%\\Discord\\Discord.exe"
+        ],
+        "minVersion": "1.0.0",
+        "maxVersion": "1.999.99999"
+      },
+      "target": {
+        "template": "%APPDATA%\\discord\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Discord.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Discord 为界面脚本保存的可重新生成缓存。",
       "result": "不会删除账号和聊天消息，首次启动可能重新编译界面脚本。",
       "plainSummary": "这是 Discord 脚本缓存，建议关闭 Discord 后删除；账号和聊天消息不会受影响。",
-      "source": { "name": "Electron 官方 userData 与 Chromium 缓存目录说明", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Discord Desktop (Electron)", "versionRange": "采用 %APPDATA%\\discord 标准 Electron userData 布局的版本", "method": "正反路径样本、精确软件目录、Discord.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\discord\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\discord\\Cookies"] }
+      "source": {
+        "name": "Electron 官方 userData 与 Chromium 缓存目录说明",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Discord Desktop (Electron)",
+        "versionRange": "采用 %APPDATA%\\discord 标准 Electron userData 布局的版本",
+        "method": "正反路径样本、精确软件目录、Discord.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-09-03"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\discord\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\discord\\Cookies"
+        ]
+      }
     },
     {
       "id": "discord.gpu-cache",
@@ -247,16 +481,47 @@
       "label": "Discord 图形缓存",
       "category": "app-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%LOCALAPPDATA%\\Discord\\Update.exe", "%LOCALAPPDATA%\\Discord\\Discord.exe"], "minVersion": "1.0.0", "maxVersion": "1.999.99999" },
-      "target": { "template": "%APPDATA%\\discord\\GPUCache", "operation": "delete-children" },
-      "processNames": ["Discord.exe"],
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%LOCALAPPDATA%\\Discord\\Update.exe",
+          "%LOCALAPPDATA%\\Discord\\Discord.exe"
+        ],
+        "minVersion": "1.0.0",
+        "maxVersion": "1.999.99999"
+      },
+      "target": {
+        "template": "%APPDATA%\\discord\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Discord.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Discord 为界面图形渲染保存的缓存。",
       "result": "不会删除账号和聊天消息，关闭软件后可以重新生成。",
       "plainSummary": "这是 Discord 图形缓存，建议关闭 Discord 后删除；账号和聊天消息不会受影响。",
-      "source": { "name": "Electron 官方 userData 与 Chromium 缓存目录说明", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Discord Desktop (Electron)", "versionRange": "采用 %APPDATA%\\discord 标准 Electron userData 布局的版本", "method": "正反路径样本、精确软件目录、Discord.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\discord\\GPUCache\\data_0"], "negative": ["%APPDATA%\\discord\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Electron 官方 userData 与 Chromium 缓存目录说明",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Discord Desktop (Electron)",
+        "versionRange": "采用 %APPDATA%\\discord 标准 Electron userData 布局的版本",
+        "method": "正反路径样本、精确软件目录、Discord.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-09-03"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\discord\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\discord\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "codex.web-cache",
@@ -265,15 +530,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Codex\\web\\Codex\\Default\\Cache", "operation": "delete-children" },
-      "processNames": ["Codex.exe"],
+      "target": {
+        "template": "%APPDATA%\\Codex\\web\\Codex\\Default\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Codex.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Codex 桌面界面保存的网页资源缓存。",
       "result": "不会删除对话、项目和账号数据；重新打开 Codex 时需要重新加载部分界面资源。",
       "plainSummary": "这是 Codex 至少一天前的界面缓存；关闭 Codex 后可以确认删除，对话和项目不会受影响。",
-      "source": { "name": "Electron 官方 userData 说明（Codex 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "Codex Windows 桌面版", "versionRange": "2026-09-03 本机 web profile 布局", "method": "精确目录只读扫描、正反路径样本、Codex.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\Codex\\web\\Codex\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Codex\\web\\Codex\\Default\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Electron 官方 userData 说明（Codex 精确缓存子目录本机验证）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "Codex Windows 桌面版",
+        "versionRange": "2026-09-03 本机 web profile 布局",
+        "method": "精确目录只读扫描、正反路径样本、Codex.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-03"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Codex\\web\\Codex\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Codex\\web\\Codex\\Default\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "codex.code-cache",
@@ -282,15 +570,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Codex\\web\\Codex\\Default\\Code Cache", "operation": "delete-children" },
-      "processNames": ["Codex.exe"],
+      "target": {
+        "template": "%APPDATA%\\Codex\\web\\Codex\\Default\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Codex.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Codex 桌面界面保存的可重新生成脚本缓存。",
       "result": "不会删除对话、项目和个人设置；第一次重新打开时可能需要重新编译界面脚本。",
       "plainSummary": "这是 Codex 至少一天前的脚本缓存；关闭 Codex 后可以确认删除，对话、项目和设置不会受影响。",
-      "source": { "name": "Electron 官方 userData 说明（Codex 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "Codex Windows 桌面版", "versionRange": "2026-09-03 本机 web profile 布局", "method": "精确目录只读扫描、正反路径样本、Codex.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\Codex\\web\\Codex\\Default\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\Codex\\web\\Codex\\Default\\Preferences"] }
+      "source": {
+        "name": "Electron 官方 userData 说明（Codex 精确缓存子目录本机验证）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "Codex Windows 桌面版",
+        "versionRange": "2026-09-03 本机 web profile 布局",
+        "method": "精确目录只读扫描、正反路径样本、Codex.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-03"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Codex\\web\\Codex\\Default\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Codex\\web\\Codex\\Default\\Preferences"
+        ]
+      }
     },
     {
       "id": "codex.gpu-cache",
@@ -299,15 +610,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Codex\\web\\Codex\\Default\\GPUCache", "operation": "delete-children" },
-      "processNames": ["Codex.exe"],
+      "target": {
+        "template": "%APPDATA%\\Codex\\web\\Codex\\Default\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Codex.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Codex 桌面界面保存的可重新生成图形渲染缓存。",
       "result": "不会删除对话、项目和账号数据；首次启动时可能短暂重新生成图形缓存。",
       "plainSummary": "这是 Codex 至少一天前的图形缓存；关闭 Codex 后可以确认删除，对话和项目不会受影响。",
-      "source": { "name": "Electron 官方 userData 说明（Codex 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "Codex Windows 桌面版", "versionRange": "2026-09-03 本机 web profile 布局", "method": "精确目录只读扫描、正反路径样本、Codex.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\Codex\\web\\Codex\\Default\\GPUCache\\data_0"], "negative": ["%APPDATA%\\Codex\\web\\Codex\\Default\\Login Data"] }
+      "source": {
+        "name": "Electron 官方 userData 说明（Codex 精确缓存子目录本机验证）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "Codex Windows 桌面版",
+        "versionRange": "2026-09-03 本机 web profile 布局",
+        "method": "精确目录只读扫描、正反路径样本、Codex.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-03"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Codex\\web\\Codex\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Codex\\web\\Codex\\Default\\Login Data"
+        ]
+      }
     },
     {
       "id": "trae.web-cache",
@@ -316,15 +650,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Trae\\Cache", "operation": "delete-children" },
-      "processNames": ["Trae.exe"],
+      "target": {
+        "template": "%APPDATA%\\Trae\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Trae.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "TRAE 桌面界面保存的网页资源缓存。",
       "result": "不会清理 User、Local Storage、扩展包或项目文件，重新打开 TRAE 时会重新加载界面资源。",
       "plainSummary": "这是 TRAE 至少一天前的界面缓存；关闭 TRAE 后可以确认删除，项目、设置和扩展不会受影响。",
-      "source": { "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "TRAE Windows 桌面版", "versionRange": "2026-09-04 本机 AppData Electron 布局", "method": "精确 Cache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
-      "samples": { "positive": ["%APPDATA%\\Trae\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Trae\\User\\settings.json", "%APPDATA%\\Trae\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "TRAE Windows 桌面版",
+        "versionRange": "2026-09-04 本机 AppData Electron 布局",
+        "method": "精确 Cache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-04"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Trae\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Trae\\User\\settings.json",
+          "%APPDATA%\\Trae\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "trae.code-cache",
@@ -333,15 +691,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Trae\\Code Cache", "operation": "delete-children" },
-      "processNames": ["Trae.exe"],
+      "target": {
+        "template": "%APPDATA%\\Trae\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Trae.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "TRAE 桌面界面保存的可重新生成脚本缓存。",
       "result": "不会清理项目、用户设置和扩展，第一次重新打开时可能重新编译界面脚本。",
       "plainSummary": "这是 TRAE 至少一天前的脚本缓存；关闭 TRAE 后可以确认删除，项目、设置和扩展不会受影响。",
-      "source": { "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "TRAE Windows 桌面版", "versionRange": "2026-09-04 本机 AppData Electron 布局", "method": "精确 Code Cache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
-      "samples": { "positive": ["%APPDATA%\\Trae\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\Trae\\User\\settings.json", "%APPDATA%\\Trae\\CachedExtensionVSIXs\\extension.vsix"] }
+      "source": {
+        "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "TRAE Windows 桌面版",
+        "versionRange": "2026-09-04 本机 AppData Electron 布局",
+        "method": "精确 Code Cache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-04"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Trae\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Trae\\User\\settings.json",
+          "%APPDATA%\\Trae\\CachedExtensionVSIXs\\extension.vsix"
+        ]
+      }
     },
     {
       "id": "trae.gpu-cache",
@@ -350,15 +732,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Trae\\GPUCache", "operation": "delete-children" },
-      "processNames": ["Trae.exe"],
+      "target": {
+        "template": "%APPDATA%\\Trae\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Trae.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "TRAE 桌面界面保存的可重新生成图形渲染缓存。",
       "result": "不会清理项目、设置、登录状态或扩展，首次启动时会重新生成图形缓存。",
       "plainSummary": "这是 TRAE 至少一天前的图形缓存；关闭 TRAE 后可以确认删除，项目、设置和登录状态不会受影响。",
-      "source": { "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "TRAE Windows 桌面版", "versionRange": "2026-09-04 本机 AppData Electron 布局", "method": "精确 GPUCache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
-      "samples": { "positive": ["%APPDATA%\\Trae\\GPUCache\\data_0"], "negative": ["%APPDATA%\\Trae\\Local Storage\\leveldb\\CURRENT", "%APPDATA%\\Trae\\Preferences"] }
+      "source": {
+        "name": "Electron 官方 userData 说明（TRAE 精确缓存子目录本机验证）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "TRAE Windows 桌面版",
+        "versionRange": "2026-09-04 本机 AppData Electron 布局",
+        "method": "精确 GPUCache 目录只读扫描、正反路径样本、Trae.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-04"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Trae\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Trae\\Local Storage\\leveldb\\CURRENT",
+          "%APPDATA%\\Trae\\Preferences"
+        ]
+      }
     },
     {
       "id": "wechat-devtools.web-cache",
@@ -367,16 +773,40 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\微信开发者工具\\User Data\\*\\Default\\Cache", "operation": "delete-children" },
+      "target": {
+        "template": "%LOCALAPPDATA%\\微信开发者工具\\User Data\\*\\Default\\Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^[a-f0-9]{32}$",
-      "processNames": ["微信开发者工具.exe"],
+      "processNames": [
+        "微信开发者工具.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "微信开发者工具界面加载网页资源时留下的缓存。",
       "result": "不会清理项目、编辑器设置、小程序存储、插件或登录状态；再次打开时会重新加载界面资源。",
       "plainSummary": "这是微信开发者工具至少一天前的界面缓存；关闭开发者工具后可以确认删除，项目、设置和登录状态不会受影响。",
-      "source": { "name": "腾讯 CloudBase 微信开发者工具技能文档：debug_clear_cache", "url": "https://github.com/TencentCloudBase/skills/blob/main/skills/miniprogram-development/references/devtools-debug-preview.md", "license": "TrashVoid rule; Tencent CloudBase documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "微信开发者工具", "versionRange": "1.06.2504030 本机 Chromium User Data 布局", "method": "精确 Cache 子目录只读核对、32 位账户目录限制、正反路径样本、软件关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Local Storage\\leveldb\\CURRENT", "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Editor\\User\\settings.json"] }
+      "source": {
+        "name": "腾讯 CloudBase 微信开发者工具技能文档：debug_clear_cache",
+        "url": "https://github.com/TencentCloudBase/skills/blob/main/skills/miniprogram-development/references/devtools-debug-preview.md",
+        "license": "TrashVoid rule; Tencent CloudBase documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "微信开发者工具",
+        "versionRange": "1.06.2504030 本机 Chromium User Data 布局",
+        "method": "精确 Cache 子目录只读核对、32 位账户目录限制、正反路径样本、软件关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-04"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Local Storage\\leveldb\\CURRENT",
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Editor\\User\\settings.json"
+        ]
+      }
     },
     {
       "id": "wechat-devtools.code-cache",
@@ -385,16 +815,40 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\微信开发者工具\\User Data\\*\\Default\\Code Cache", "operation": "delete-children" },
+      "target": {
+        "template": "%LOCALAPPDATA%\\微信开发者工具\\User Data\\*\\Default\\Code Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^[a-f0-9]{32}$",
-      "processNames": ["微信开发者工具.exe"],
+      "processNames": [
+        "微信开发者工具.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "微信开发者工具界面运行时生成的脚本编译缓存。",
       "result": "不会清理项目代码、编辑器设置、小程序存储、插件或登录状态；首次打开时可能重新编译部分界面脚本。",
       "plainSummary": "这是微信开发者工具至少一天前的脚本缓存；关闭开发者工具后可以确认删除，项目代码、设置和登录状态不会受影响。",
-      "source": { "name": "腾讯 CloudBase 微信开发者工具技能文档：debug_clear_cache", "url": "https://github.com/TencentCloudBase/skills/blob/main/skills/miniprogram-development/references/devtools-debug-preview.md", "license": "TrashVoid rule; Tencent CloudBase documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "微信开发者工具", "versionRange": "1.06.2504030 本机 Chromium User Data 布局", "method": "精确 Code Cache 子目录只读核对、32 位账户目录限制、正反路径样本、软件关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\97c2c3ed9e9b4a343745d4ac3603eef1\\Default\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\97c2c3ed9e9b4a343745d4ac3603eef1\\Default\\IndexedDB\\data.leveldb", "%LOCALAPPDATA%\\微信开发者工具\\User Data\\97c2c3ed9e9b4a343745d4ac3603eef1\\WeappPlugin\\storage\\data"] }
+      "source": {
+        "name": "腾讯 CloudBase 微信开发者工具技能文档：debug_clear_cache",
+        "url": "https://github.com/TencentCloudBase/skills/blob/main/skills/miniprogram-development/references/devtools-debug-preview.md",
+        "license": "TrashVoid rule; Tencent CloudBase documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "微信开发者工具",
+        "versionRange": "1.06.2504030 本机 Chromium User Data 布局",
+        "method": "精确 Code Cache 子目录只读核对、32 位账户目录限制、正反路径样本、软件关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-04"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\97c2c3ed9e9b4a343745d4ac3603eef1\\Default\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\97c2c3ed9e9b4a343745d4ac3603eef1\\Default\\IndexedDB\\data.leveldb",
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\97c2c3ed9e9b4a343745d4ac3603eef1\\WeappPlugin\\storage\\data"
+        ]
+      }
     },
     {
       "id": "wechat-devtools.gpu-cache",
@@ -403,50 +857,125 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\微信开发者工具\\User Data\\*\\Default\\GPUCache", "operation": "delete-children" },
+      "target": {
+        "template": "%LOCALAPPDATA%\\微信开发者工具\\User Data\\*\\Default\\GPUCache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^[a-f0-9]{32}$",
-      "processNames": ["微信开发者工具.exe"],
+      "processNames": [
+        "微信开发者工具.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "微信开发者工具界面渲染时生成的图形缓存。",
       "result": "不会清理项目、小程序文件系统、插件、账号或登录状态；再次打开时会重新生成图形缓存。",
       "plainSummary": "这是微信开发者工具至少一天前的图形缓存；关闭开发者工具后可以确认删除，项目、小程序数据和账号不会受影响。",
-      "source": { "name": "腾讯 CloudBase 微信开发者工具技能文档：debug_clear_cache", "url": "https://github.com/TencentCloudBase/skills/blob/main/skills/miniprogram-development/references/devtools-debug-preview.md", "license": "TrashVoid rule; Tencent CloudBase documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "微信开发者工具", "versionRange": "1.06.2504030 本机 Chromium User Data 布局", "method": "精确 GPUCache 子目录只读核对、32 位账户目录限制、正反路径样本、软件关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-04" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Service Worker\\Database\\CURRENT", "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\WeappSimulator\\WeappStorage\\data"] }
+      "source": {
+        "name": "腾讯 CloudBase 微信开发者工具技能文档：debug_clear_cache",
+        "url": "https://github.com/TencentCloudBase/skills/blob/main/skills/miniprogram-development/references/devtools-debug-preview.md",
+        "license": "TrashVoid rule; Tencent CloudBase documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "微信开发者工具",
+        "versionRange": "1.06.2504030 本机 Chromium User Data 布局",
+        "method": "精确 GPUCache 子目录只读核对、32 位账户目录限制、正反路径样本、软件关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-04"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\Default\\Service Worker\\Database\\CURRENT",
+          "%LOCALAPPDATA%\\微信开发者工具\\User Data\\54252acabaf469132762ee64310ac078\\WeappSimulator\\WeappStorage\\data"
+        ]
+      }
     },
     {
       "id": "wechat.desktop-web-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "微信网页缓存",
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Tencent\\xwechat\\radium\\cache", "operation": "delete-children" },
-      "processNames": ["WeChat.exe", "Weixin.exe"],
+      "allowRecentWithConfirmation": true,
+      "target": {
+        "template": "%APPDATA%\\Tencent\\xwechat\\radium\\cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "WeChat.exe",
+        "Weixin.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "微信桌面版保存的网页资源缓存。",
       "result": "只处理精确的网页缓存目录，不处理聊天记录、附件、登录状态、账号资料或个人文件。",
-      "plainSummary": "这是微信至少一天前的网页缓存；关闭微信后可以确认删除，聊天记录、附件和登录状态不会受影响。",
-      "source": { "name": "微信桌面版 Chromium 缓存目录（精确路径本机验证）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 11 x64", "product": "微信桌面版", "versionRange": "xwechat radium cache 布局", "method": "精确 Cache 目录只读核对、敏感目录反向样本、微信进程关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-18" },
-      "samples": { "positive": ["%APPDATA%\\Tencent\\xwechat\\radium\\cache\\data_0"], "negative": ["%APPDATA%\\Tencent\\xwechat\\radium\\Local Storage\\leveldb\\CURRENT", "%PROFILE%\\Documents\\WeChat Files\\wxid\\FileStorage"] }
+      "plainSummary": "这是微信的专用网页缓存；关闭微信后可以确认删除，聊天记录、附件和登录状态不会受影响。",
+      "source": {
+        "name": "微信桌面版 Chromium 缓存目录（精确路径本机验证）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "微信桌面版",
+        "versionRange": "xwechat radium cache 布局",
+        "method": "精确 Cache 目录只读核对、敏感目录反向样本、微信进程关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-18"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Tencent\\xwechat\\radium\\cache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Tencent\\xwechat\\radium\\Local Storage\\leveldb\\CURRENT",
+          "%PROFILE%\\Documents\\WeChat Files\\wxid\\FileStorage"
+        ]
+      }
     },
     {
       "id": "qq.desktop-web-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "QQ 网页缓存",
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Tencent\\QQ\\webkit_cache", "operation": "delete-children" },
-      "processNames": ["QQ.exe"],
+      "allowRecentWithConfirmation": true,
+      "target": {
+        "template": "%APPDATA%\\Tencent\\QQ\\webkit_cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "QQ.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "QQ 桌面版保存的网页资源缓存。",
       "result": "只处理精确的网页缓存目录，不处理聊天记录、附件、登录状态、账号资料或个人文件。",
-      "plainSummary": "这是 QQ 至少一天前的网页缓存；关闭 QQ 后可以确认删除，聊天记录、附件和登录状态不会受影响。",
-      "source": { "name": "QQ 桌面版 WebKit 缓存目录（精确路径本机验证）", "url": "https://support.qq.com/", "license": "TrashVoid rule; vendor support reference" },
-      "tested": { "platform": "Windows 11 x64", "product": "QQ Windows 桌面版", "versionRange": "Tencent QQ webkit_cache 布局", "method": "精确 webkit_cache 目录只读核对、敏感目录反向样本、QQ 进程关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-09-18" },
-      "samples": { "positive": ["%APPDATA%\\Tencent\\QQ\\webkit_cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Tencent\\QQ\\Cookies", "%APPDATA%\\Tencent\\QQ\\Msg2.0"] }
+      "plainSummary": "这是 QQ 的专用网页缓存；关闭 QQ 后可以确认删除，聊天记录、附件和登录状态不会受影响。",
+      "source": {
+        "name": "QQ 桌面版 WebKit 缓存目录（精确路径本机验证）",
+        "url": "https://support.qq.com/",
+        "license": "TrashVoid rule; vendor support reference"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "QQ Windows 桌面版",
+        "versionRange": "Tencent QQ webkit_cache 布局",
+        "method": "精确 webkit_cache 目录只读核对、敏感目录反向样本、QQ 进程关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-09-18"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Tencent\\QQ\\webkit_cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Tencent\\QQ\\Cookies",
+          "%APPDATA%\\Tencent\\QQ\\Msg2.0"
+        ]
+      }
     }
   ]
 }

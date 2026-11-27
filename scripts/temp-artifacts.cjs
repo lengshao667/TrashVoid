@@ -95,7 +95,7 @@ async function retainReport(root, report) {
   const filename = path.join(registry(root), 'retained-reports.json')
   await writeState(filename, { kind: 'TV-retained-reports-v1', reports: [report, ...[...reports].filter(p => p !== path.dirname(report)).map(p => path.join(p, 'report.json'))].slice(0, 2) }, 'TV-retained-reports-v1')
 }
-async function planRetirement(root) {
+async function planRetirement(root, { select = () => true } = {}) {
   const records = await readRecords(root), protectedPaths = await protectedReports(root)
   const completed = records.filter(r => r.completedAt && r.entries && ['passed', 'failed'].includes(r.status))
     .sort((a, b) => b.completedAt.localeCompare(a.completedAt) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
@@ -104,6 +104,7 @@ async function planRetirement(root) {
   for (const record of records) {
     let reason = record.status === 'recycled' ? 'recycled' : !record.completedAt || !record.entries ? 'unfinished' : alive(record.ownerPid) ? 'owner-running' :
       protectedPaths.has(record.output) ? 'referenced' : keep.has(record.id) ? 'retained' : ''
+    if (!reason && !await select(record)) reason = 'not-selected'
     if (!reason) {
       try {
         if (identity(await fs.lstat(record.output, { bigint: true })) !== record.identity || JSON.stringify(await manifest(record.output)) !== JSON.stringify(record.entries)) reason = 'changed-or-unknown-content'
@@ -119,10 +120,10 @@ async function recycleArtifact(record) {
   await execute(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'recycle-temp-artifact.ps1'), '-Record', record], { windowsHide: true, timeout: 120000 })
 }
-async function retireArtifacts(root, { assertHeld, recycle = recycleArtifact } = {}) {
+async function retireArtifacts(root, { assertHeld, recycle = recycleArtifact, select = () => true, onRecycled } = {}) {
   if (typeof assertHeld !== 'function') throw Error('回收临时产物必须持有交付保护。')
   const results = []
-  for (const item of await planRetirement(root)) {
+  for (const item of await planRetirement(root, { select })) {
     if (!item.eligible) continue
     assertHeld()
     // Re-read references and the sealed manifest immediately before each operation.
@@ -132,12 +133,14 @@ async function retireArtifacts(root, { assertHeld, recycle = recycleArtifact } =
       if (identity(await fs.lstat(record.output, { bigint: true })) !== record.identity || JSON.stringify(await manifest(record.output)) !== JSON.stringify(record.entries)) continue
     } catch { continue }
     assertHeld()
+    if (!await select(record)) continue
     try {
       await recycle(recordPath(root, item.id))
     } catch (error) { results.push({ ...item, recycled: false, error: error.message }); continue }
     const result = { ...item, recycled: true }, { entries, ...compact } = record
     try { await writeState(recordPath(root, item.id), { ...compact, status: 'recycled', recycledAt: new Date().toISOString(), bytes: item.bytes }, KIND) }
     catch (error) { result.recordError = error.message }
+    onRecycled?.(record)
     results.push(result)
   }
   return results

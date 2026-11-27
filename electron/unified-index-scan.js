@@ -4,17 +4,15 @@ const { indexWriter, stamp, inside } = require('./unified-index-store')
 const { inspectStoragePath, readWindowsSiblingStates, stateDecision } = require('./file-storage-state')
 const { storageContext } = require('./cloud-storage')
 
-async function buildIndex(root, filename, { io = fs, probe = inspectStoragePath, signal, onProgress = () => {}, writerFactory = indexWriter, concurrency = 8, excludedRoots = [], native = true, profiling = false, preparedNative, elevated = false } = {}) {
+async function buildIndex(root, filename, { io = fs, probe = inspectStoragePath, signal, onProgress = () => {}, writerFactory = indexWriter, concurrency = 8, excludedRoots = [], native = true, profiling = false, preparedNative, elevated = false, mft = false } = {}) {
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) throw Error('扫描并发设置无效。')
   root = path.resolve(root)
   const protectedRoot = storageContext(root)
   if (protectedRoot) throw Error(protectedRoot.result)
   const initial = await io.lstat(root, { bigint: true })
   if (!initial.isDirectory() || initial.isSymbolicLink()) throw Error('扫描范围必须是实际磁盘或目录。')
-  // The experimental raw-volume reader does not yet preserve every file property.
-  // Keep it out of production scans until its coverage and permission boundaries are verified.
   if (native && probe === inspectStoragePath && (io === fs || io.nativeIndexPassthrough === true)) {
-    const result = await require('./native-index-scan').scanNativeIndex(root, filename, { initial, signal, onProgress, writerFactory, excludedRoots, io, concurrency, profiling, preparedNative })
+    const result = await require('./native-index-scan').scanNativeIndex(root, filename, { initial, signal, onProgress, writerFactory, excludedRoots, io, concurrency, profiling, preparedNative, mft: mft === true })
     if (result) return result
   }
   const decision = await probe(root)

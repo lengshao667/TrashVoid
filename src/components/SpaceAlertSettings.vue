@@ -13,6 +13,9 @@ const drive = ref('C:')
 const drives = ref([])
 const loading = ref(true)
 const saving = ref(false)
+const startupAvailable = ref(false)
+const startupEnabled = ref(false)
+const startupSaving = ref(false)
 const api = window.trashVoidAPI
 
 async function loadDrives() {
@@ -35,7 +38,20 @@ async function load() {
     enabled.value = value.settings?.enabled !== false
     thresholdGb.value = Number(value.settings?.thresholdGb) || 20
     drive.value = String(value.settings?.drive || value.drive || 'C:').toUpperCase()
+    const startup = await api.startupSettings?.().catch(() => null)
+    startupAvailable.value = startup?.available === true
+    startupEnabled.value = startup?.enabled === true
   } finally { loading.value = false }
+}
+
+async function saveStartup(value) {
+  startupSaving.value = true
+  try {
+    const result = await api.setStartup(value)
+    startupEnabled.value = result.enabled === true
+    if (startupEnabled.value !== value) ElMessage.error('Windows 没有应用这次开机启动设置。')
+  } catch (error) { ElMessage.error(error.message || '开机启动设置没有保存。') }
+  finally { startupSaving.value = false }
 }
 
 async function testAlert() {
@@ -83,10 +99,16 @@ onMounted(load)
       <span>GB 时提醒</span>
       <ElButton size="small" :disabled="loading" @click="testAlert">测试提醒</ElButton>
     </div>
+    <div v-if="startupAvailable" class="alert-head startup-row">
+      <strong>登录 Windows 时打开 TrashVoid</strong>
+      <ElSwitch :model-value="startupEnabled" :disabled="startupSaving" aria-label="登录 Windows 时打开 TrashVoid" @change="saveStartup" />
+    </div>
+    <p v-if="startupAvailable" class="alert-hint">开启后，登录时自动打开软件并检查磁盘空间。关闭窗口后仍会在托盘检查，从托盘菜单退出才会停止提醒。</p>
   </section>
 </template>
 
 <style scoped>
+.startup-row{margin-top:16px}
 .space-alert-settings{padding:14px 0;border-block:1px solid var(--line);font-size:13px;margin:12px 0}
 .alert-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .alert-hint{font-size:12px;line-height:1.65;color:var(--muted);margin:6px 0 10px}

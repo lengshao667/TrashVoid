@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { mascotCleaning } from '../utils/mascot-activity.mjs'
 import HomeMascot from './HomeMascot.vue'
 
@@ -8,7 +8,7 @@ import HomeMascot from './HomeMascot.vue'
 // user last picked instead of resetting on every launch.
 const MODES = [
   { key: 'idle', state: 'idle', label: '待机' },
-  { key: 'inspect', state: 'idle', label: '放大查看' },
+  { key: 'inspect', state: 'scanning', label: '放大查看' },
   { key: 'sweep', state: 'cleaning', label: '吸取垃圾' }
 ]
 const STORAGE_KEY = 'trashvoid-mascot-mode-v1'
@@ -22,13 +22,11 @@ const state = computed(() => (mascotCleaning.value ? 'cleaning' : mode.value.sta
 function startMeals() {
   stopMeals()
   meals.value = 3
-  let tick = 0
   mealTimer = setInterval(() => {
-    // HomeMascot animates one meal per swallowCount increase; keep feeding it a
-    // steady trickle so the sweep loop reads as continuous work.
-    tick += 1
-    meals.value = 3 + (tick % 4)
-  }, 1400)
+    // HomeMascot animates one meal per swallowCount increase; keep incrementing
+    // monotonically so every cleaning wave spawns flying debris without skipping.
+    meals.value += 3
+  }, 1350)
 }
 function stopMeals() {
   if (mealTimer) clearInterval(mealTimer)
@@ -36,7 +34,7 @@ function stopMeals() {
   meals.value = 0
 }
 function sync() {
-  if (mode.value.key === 'sweep') startMeals()
+  if (state.value === 'cleaning') startMeals()
   else stopMeals()
 }
 function cycle() {
@@ -44,6 +42,11 @@ function cycle() {
   try { localStorage.setItem(STORAGE_KEY, mode.value.key) } catch {}
   sync()
 }
+
+watch(state, (next, prev) => {
+  if (next === prev) return
+  sync()
+})
 
 onMounted(() => {
   try {
@@ -60,9 +63,8 @@ onBeforeUnmount(stopMeals)
   <button class="mascot-dock" type="button" :aria-label="`吉祥物：${mode.label}（点一下换动作）`" :title="`点一下换动作 · 当前：${mode.label}`" @click="cycle">
     <span class="mascot-dock-stage" :data-mode="mode.key">
       <HomeMascot :size="112" :state="state" :swallow-count="meals" variant="pearl" />
-      <svg v-if="mode.key === 'inspect'" class="mascot-lens" viewBox="0 0 40 40" aria-hidden="true">
-        <circle cx="17" cy="17" r="9" fill="rgba(120,200,255,.18)" stroke="currentColor" stroke-width="2.2" />
-        <line x1="24" y1="24" x2="33" y2="33" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" />
+      <svg v-if="state === 'scanning'" class="mascot-lens" viewBox="0 0 40 40" aria-hidden="true">
+        <path d="M12 10 L13.5 5 L15 10 L20 11.5 L15 13 L13.5 18 L12 13 L7 11.5 Z" fill="#002fa7" opacity=".75" />
       </svg>
     </span>
   </button>
@@ -81,23 +83,22 @@ onBeforeUnmount(stopMeals)
 }
 .mascot-dock:hover { opacity: .92; }
 .mascot-dock:focus-visible { outline: none; }
-.mascot-dock-stage { position: relative; display: block; width: 124px; height: 92px; }
+.mascot-dock-stage { position: relative; display: grid; place-items: center; width: 132px; height: 108px; overflow: visible; }
 .mascot-dock-stage :deep(.mascot) { transform: none; transform-origin: 50% 60%; }
-.mascot-dock-stage :deep(img) { mix-blend-mode: multiply; }
 .mascot-lens {
   position: absolute;
-  left: 4px;
-  top: 2px;
-  width: 34px;
-  height: 34px;
+  left: 2px;
+  top: 0;
+  width: 38px;
+  height: 38px;
   color: #cfe6f5;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35));
-  animation: mascot-lens-sweep 3.6s ease-in-out infinite;
+  animation: mascot-lens-sweep 2.4s ease-in-out infinite;
 }
 @keyframes mascot-lens-sweep {
-  0%, 100% { transform: translate(0, 0) rotate(-8deg); }
-  35% { transform: translate(30px, 6px) rotate(6deg); }
-  70% { transform: translate(14px, 16px) rotate(-3deg); }
+  0%, 100% { transform: translate(0, 0) rotate(-14deg) scale(.92); }
+  35% { transform: translate(44px, 8px) rotate(16deg) scale(1.12); }
+  70% { transform: translate(18px, 26px) rotate(-10deg) scale(1.02); }
 }
 @media (prefers-reduced-motion: reduce) {
   .mascot-lens { animation: none; }

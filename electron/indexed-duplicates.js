@@ -8,14 +8,16 @@ const { explainAdvancedFile } = require('./advanced-tools')
 const { fileActionPolicy } = require('./file-action-policy')
 const { Worker } = require('node:worker_threads')
 const SAMPLE_MIN_BYTES = 256 * 1024
-// Keep large full-file reads sequential to avoid interleaved seeks on hard disks.
-const HASH_CONCURRENCY = 4, PARALLEL_HASH_MAX_BYTES = 8 * 1024 * 1024
+// Small 8 KiB head+tail samples scale well on SSDs; keep full-file reads bounded
+// and large (>8 MiB) reads sequential to avoid interleaved seeks on hard disks.
+const SAMPLE_CONCURRENCY = 12, HASH_CONCURRENCY = 4, PARALLEL_HASH_MAX_BYTES = 8 * 1024 * 1024
 // 内容核对是唯一真正吃 I/O 的阶段：按体积从大到小核对，超过预算就停并如实标 partial，
 // 而不是让人对着进度条等几分钟（大文件重复占的空间最多，先核对它们收益最高）。
 const MAX_FULL_HASH_BYTES = 48 * 1024 * 1024 * 1024
 
 async function hashBatch(rows, source, inspect, exclusions, signal, explain = true) {
-  const files = rows.map(row => ({ row, file: explain ? source.file(row) : source.rawFile(row) }))
+  const raw = source.rawFiles(rows)
+  const files = rows.map((row, index) => ({ row, file: explain ? { ...raw[index], ...explainAdvancedFile(raw[index].path) } : raw[index] }))
   return Promise.all(files.map(async item => {
     if (item.file.links > 1) return { ...item, shared: true }
     try { return { ...item, result: await inspect(item.file, exclusions, { signal }) } }
@@ -156,9 +158,9 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
       partial ||= snapshot.state.partial
       for (const excluded of snapshot.state.excludedRoots || []) excludedRoots.add(excluded)
     }
-    ;({ checked } = await prepareDuplicateRecords(filename, 'collect', signal, 0, scopes))
+    const prepared = await prepareDuplicateRecords(filename, 'collect-prepare', signal, 0, scopes)
+    checked = prepared.checked
     db = openAnalysis(filename, { readOnly: false }); source = sources(db, filename)
-    const prepared = await prepareDuplicateRecords(filename, 'prepare', signal)
     const setHash = db.prepare('UPDATE refs SET grouping=?,payload=?,type=? WHERE id=?'), remove = db.prepare('DELETE FROM refs WHERE id=?')
     const verification = { candidates: prepared.candidates, sampledFiles: 0, sampleReadBytes: 0, prefilteredFiles: 0, fullHashFiles: 0, fullReadBytes: 0 }
     let cursor = 0, prechecked = 0, hashes = 0
@@ -167,9 +169,9 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
       const rows = db.prepare('SELECT * FROM refs WHERE id>? AND bytes>=? ORDER BY id LIMIT 200').all(cursor, SAMPLE_MIN_BYTES)
       if (!rows.length) break
       db.exec('BEGIN')
-      for (let offset = 0; offset < rows.length; offset += HASH_CONCURRENCY) {
+      for (let offset = 0; offset < rows.length; offset += SAMPLE_CONCURRENCY) {
         check()
-        const batch = await hashBatch(rows.slice(offset, offset + HASH_CONCURRENCY), source, sampleFileSnapshot, context.exclusions, signal, false)
+        const batch = await hashBatch(rows.slice(offset, offset + SAMPLE_CONCURRENCY), source, sampleFileSnapshot, context.exclusions, signal, false)
         check()
         for (const { row, result, error, shared } of batch) {
           check(); cursor = row.id
@@ -226,7 +228,7 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
       partial: Boolean(partial || unreadable || hashFailures || budgetReached), excludedRoots: [...excludedRoots], hashFailures, unreadable, sharedFilesSkipped, budgetReached,
       verification,
       scopeLabel: index.scopeManaged ? roots.join('、') : '所选磁盘完整文件清单', resultLimited: false,
-      sourceNote: '使用统一完整清单，先快速排除不同内容，再按体积从大到小核对仍可能相同的文件。只展示全文核对一致的副本，所有结果均可翻页查看。移入回收站后仍占空间。' + (budgetReached ? ' 本次核对了最大的约 48 GB 候选，更小的重复文件这次没有核对；需要全部结果请再扫描一次。' : ''),
+      sourceNote: '已全文核对一致；移入回收站后仍占空间。' + (budgetReached ? ' 本次仅核对了最大的约 48 GB 候选，更小的重复文件请再扫描一次。' : ''),
       loadPage: offset => groupPage(filename, offset), loadCopies: (id, offset) => copyPage(filename, id, offset), loadReportCopies: (id, offset) => reportCopyPage(filename, id, offset), openReportCopies: () => openReportCopies(filename),
       execute: (id, keepPath, trashItem, options) => executeIndexedGroup(filename, id, keepPath, trashItem, options),
       dispose: () => index.removeAnalysis(filename) }
@@ -236,33 +238,41 @@ async function findIndexedDuplicates(roots, { signal, context = { apps: [], excl
   } finally { for (const release of releases) release() }
 }
 
-async function executeIndexedGroup(filename, id, keepPath, trashItem, { apps, exclusions = [], signal, retireAfterSuccess = false } = {}) {
+async function executeIndexedGroup(filename, id, keepPath, trashItem, { apps, exclusions = [], signal, retireAfterSuccess = false, deletePaths = null } = {}) {
+  const selectedTargets = Array.isArray(deletePaths) ? new Set(deletePaths.filter(value => typeof value === 'string' && value.length > 0)) : null
+  if (selectedTargets && (!selectedTargets.size || selectedTargets.has(keepPath))) throw Error('请选择除保留文件以外的副本。')
   const db = openAnalysis(filename, { readOnly: false }), source = sources(db, filename), hash = hashFor(id)
   const context = await require('./file-action-context').canonicalActionContext({ apps, exclusions })
   if (Array.isArray(context.exclusions)) context.exclusions = prepareIgnoredExclusions(context.exclusions)
-  let keeper, count = 0, bytes = 0, failed = 0, checked = 0
+  const isTarget = copyPath => selectedTargets ? selectedTargets.has(copyPath) : copyPath !== keepPath
+  let keeper, count = 0, bytes = 0, failed = 0, checked = 0, targetCount = 0
   let recordFailure = false
   const results = []
   try {
     db.exec('PRAGMA temp_store=FILE; CREATE TEMP TABLE identities(k TEXT PRIMARY KEY); CREATE TEMP TABLE moved(id INTEGER PRIMARY KEY);')
     const identity = db.prepare('INSERT INTO identities VALUES(?)')
     const members = () => db.prepare('SELECT * FROM refs WHERE grouping=? ORDER BY id').iterate(hash)
-    // Preserve the existing safety invariant: every member is hashed before any move.
+    // Preserve the existing safety invariant: keeper and every targeted member are hashed before any move.
     for (const row of members()) {
       if (signal?.aborted) throw Error('副本处理已停止。')
       const copy = source.file(row)
-      if (copy.path !== keepPath && !fileActionPolicy(copy, context).canDelete) throw Error('这组包含受保护的副本，未处理任何文件。')
-      const fresh = await hashFileSnapshot(copy, context.exclusions, { signal })
-      if (fresh.hash !== hash || fresh.links > 1) throw Error('副本内容或路径已变化，未处理任何文件。')
-      identity.run(fresh.fileIdentity.ino !== '0' ? fresh.fileIdentity.dev + ':' + fresh.fileIdentity.ino : copy.path.toLowerCase())
+      const targeted = isTarget(copy.path)
+      if (targeted && !fileActionPolicy(copy, context).canDelete) throw Error('这组包含受保护的副本，未处理任何文件。')
+      if (!selectedTargets || copy.path === keepPath || targeted) {
+        const fresh = await hashFileSnapshot(copy, context.exclusions, { signal })
+        if (fresh.hash !== hash || fresh.links > 1) throw Error('副本内容或路径已变化，未处理任何文件。')
+        identity.run(fresh.fileIdentity.ino !== '0' ? fresh.fileIdentity.dev + ':' + fresh.fileIdentity.ino : copy.path.toLowerCase())
+      }
       if (copy.path === keepPath) keeper = copy
+      if (targeted) targetCount++
       checked++
     }
-    if (!keeper || checked < 2) throw Error('保留文件不属于这组副本。')
+    if (!keeper || checked < 2 || targetCount < 1 || targetCount >= checked) throw Error('保留文件不属于这组副本。')
+    if (selectedTargets && targetCount !== selectedTargets.size) throw Error('所选副本已变化，未处理任何文件。')
     try {
       for (const row of members()) {
         const copy = source.file(row)
-        if (copy.path === keepPath) continue
+        if (!isTarget(copy.path)) continue
         try {
           if (signal?.aborted) throw Error('副本处理已停止。')
           const keepState = await validateFileSnapshot(keeper, context.exclusions), fresh = await validateFileSnapshot(copy, context.exclusions)
@@ -279,7 +289,7 @@ async function executeIndexedGroup(filename, id, keepPath, trashItem, { apps, ex
     } catch (error) { if (!count) throw error; recordFailure = true }
     // The desktop caller invalidates and disposes this entire result after a move.
     if (retireAfterSuccess && count && !recordFailure) {
-      if (failed) failed = Math.max(failed, checked - count - 1)
+      if (failed) failed = Math.max(failed, targetCount - count)
       return { count, bytes, failed, results, remainingCount: checked - count, resultsLimited: count > 50, totalResults: count + failed }
     }
     let remainingCount
@@ -290,7 +300,7 @@ async function executeIndexedGroup(filename, id, keepPath, trashItem, { apps, ex
       } catch { recordFailure = true }
     }
     if (recordFailure) {
-      failed = Math.max(failed, checked - count - 1)
+      failed = Math.max(failed, targetCount - count)
       return { count, bytes, failed, results, remainingCount: checked - count, resultsLimited: count > 50, totalResults: count + failed,
         status: 'partial', needsRescan: true, warning: '文件处理数量已按实际结果显示，但清理记录未能更新。请重新查找重复文件。' }
     }

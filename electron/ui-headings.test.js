@@ -24,7 +24,6 @@ test('heading simplification keeps actionable errors, privacy tutorials and dele
   assert.match(space, /停止统计/u)
   assert.match(await source('views/AdvancedView.vue'), /永久删除后不能从回收站恢复/u)
   assert.match(await source('views/LeftoversView.vue'), /存档、聊天记录和个人设置默认保留/u)
-  assert.match(await source('components/AiSettings.vue'), /GLM_RECOMMENDATION\.baseUrl|没有 API/u)
 })
 
 test('residue rows offer only location and recognition, and the selection bar does the deleting', async () => {

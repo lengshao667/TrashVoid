@@ -7,7 +7,7 @@ const { createServer } = require('vite')
 const { fileMenu, fileAction , aiRecognition } = require('./fixtures/file-menu.cjs')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const { createFileInspector } = require('../electron/file-inspector')
-const { createAiService } = require('../electron/ai-explainer')
+const { createAiService } = require('./fixtures/legacy-ai-service.cjs')
 const { versionPe } = require('./fixtures/program-version.cjs')
 
 async function run() {
@@ -53,13 +53,12 @@ async function run() {
       await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(item.path)
       await page.getByRole('button', { name: '看用途', exact: true }).click()
       await page.locator('.inspector-result').getByText(item.name, { exact: true }).waitFor()
-      assert.match(await page.locator('.inspector-purpose').innerText(), index === 0 ? /界面测试游戏.*启动程序/ : /界面测试游戏.*设置文件/)
-      assert.ok(await (await fileMenu(page, page.locator('.inspector-actions'))).getByRole('button', { name: '删除（移入回收站）', exact: true }).isDisabled())
+      assert.deepEqual(await page.locator('.inspector-actions').getByRole('button').allTextContents(), ['位置'])
       await page.keyboard.press('Escape')
-      assert.equal(await page.locator('.inspector-purpose').count(), 1)
+      assert.equal(await page.locator('.assistant-inline').count(), 1)
       for (const viewport of [{ width: 1180, height: 800 }, { width: 960, height: 600 }]) {
         await page.setViewportSize(viewport)
-        const clipped = await page.locator('.inspector-purpose').evaluate(el => el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2)
+        const clipped = await page.locator('.assistant-inline').evaluate(el => el.scrollWidth > el.clientWidth + 2 || el.scrollHeight > el.clientHeight + 2)
         assert.equal(clipped, false); checks++
       }
     }
@@ -70,7 +69,7 @@ async function run() {
       window.trashVoidAPI.aiSettings = async () => ({ enabled: true, autoExplain: false, provider: 'compatible', model: 'fixture' })
       window.trashVoidAPI.searchLocal = async () => ({ items, checked: items.length, unreadable: 0, partial: false })
       window.trashVoidAPI.aiPreview = async target => structuredClone(previews[items.findIndex(item => item.path === target)])
-      window.trashVoidAPI.aiAnalyze = async () => { window.manualAnalyzeCalls++; throw Error('No live model call') }
+      window.trashVoidAPI.assistantRecognize = async () => { window.manualAnalyzeCalls++; throw Error('No live model call') }
     }, { items, previews })
     await page.setViewportSize({ width: 1180, height: 800 })
     await revealWorkspaceTools(page)
@@ -79,11 +78,10 @@ async function run() {
     await page.locator('.search-page').getByRole('button', { name: '搜索', exact: true }).click()
     const workbench = await aiRecognition(page, page.locator('.search-result').first(), '识别')
     await workbench.getByText('No live model call', { exact: true }).waitFor()
-    assert.match(await workbench.innerText(), /不发送文件名.*正文.*目录清单/)
     assert.equal(previews[0].productIdentity.name, '界面测试游戏')
     assert.equal(previews[0].productIdentity.componentProducer, 'NW.js authors')
     assert.doesNotMatch(await workbench.innerText(), /SECRET-ACCOUNT-UI/)
-    await workbench.getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('dialog', { name: '文件识别', exact: true }).getByRole('button', { name: '知道了', exact: true }).click()
     assert.equal(await page.evaluate(() => window.manualAnalyzeCalls), 1)
     checks++
     console.log(JSON.stringify({ passed: true, noExternalModelCall: true, checks,

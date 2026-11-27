@@ -68,7 +68,7 @@ function powerScript() {
   return "$ErrorActionPreference='Stop'; $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 40); Set-ScheduledTask -TaskName '" + TASK_NAME + "' -Settings $s | Out-Null"
 }
 function runPowerShell(command, exec) {
-  const systemRoot = process.env.SystemRoot || 'C:\Windows'
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
   return exec(path.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], {
     windowsHide: true, timeout: 20000,
     env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32/WindowsPowerShell/v1.0/Modules') }

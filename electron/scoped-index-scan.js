@@ -39,6 +39,38 @@ async function buildScopedIndex(root, filename, { scopes, io = fs, probe = inspe
   check()
   const initial = await io.lstat(root, { bigint: true })
   if (!initial.isDirectory() || initial.isSymbolicLink()) throw Error('扫描范围必须位于实际目录中。')
+  // Fast zero-prompt NTFS $MFT path for whole-drive scans when the one-time scheduled task
+  // is installed. Any failure (other than user cancellation) cleanly falls back to walk.
+  if (process.platform === 'win32' && options.elevated === true && options.native !== false && io === fs && probe === inspectStoragePath &&
+      writerFactory === indexWriter && scopes.length === 1 && key(scopes[0]) === key(root) && /^[a-z]:\\$/i.test(root)) {
+    const elevatedMft = require('./elevated-mft-scan')
+    if (await elevatedMft.helperRegistered()) {
+      const storage = await probe(root)
+      if (storage.allowed) {
+        try {
+          const fastState = await elevatedMft.requestTaskScan({
+            root, filename, excludedRoots, storageRoots: require('./cloud-storage').storageRoots(), signal,
+            onProgress: value => onProgress({ ...value, root, scopes, excludedRoots, completedScopes: 0, totalScopes: 1, currentScope: root, phase: '正在快速读取磁盘文件表' })
+          })
+          check()
+          if (stamp(await io.lstat(root, { bigint: true })) !== stamp(initial)) throw Error('扫描范围的身份已变化，原结果保持不变。')
+          const scopedState = {
+            ...fastState, root, rootIdentity: stamp(initial), scopes, excludedRoots, completedScopes: 1,
+            partial: (fastState.unreadable || 0) > 0 || excludedRoots.length > 0,
+            enumerationComplete: true, scopeComplete: (fastState.unreadable || 0) === 0 && excludedRoots.length === 0,
+            scopeRootsUnreadable: false, scanMethod: 'windows-mft-fast-scan', permissionDecision: 'deferred'
+          }
+          const db = require('./unified-index-store').openIndex(filename, { readOnly: false })
+          try { db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('state', JSON.stringify(scopedState)) }
+          finally { db.close() }
+          return scopedState
+        } catch (error) {
+          if (error?.code === 'ABORT_ERR' || signal?.aborted) throw error
+          await fs.unlink(filename).catch(() => {})
+        }
+      }
+    }
+  }
   const writer = writerFactory(filename), parents = new Map()
   const canPrepare = options.native !== false && io === fs && probe === inspectStoragePath && scopes.length > 0
   const prepare = () => require('./native-index-scan').prepareNativeIndex({ signal }).catch(() => null)

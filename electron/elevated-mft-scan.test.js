@@ -4,7 +4,8 @@ const net = require('node:net')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { requestElevatedScan, closeElevationSession, elevationConsent } = require('./elevated-mft-scan')
+const { randomUUID } = require('node:crypto')
+const { requestElevatedScan, requestTaskScan, runScannerProcess, validateSnapshotTarget, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, closeElevationSession, elevationConsent } = require('./elevated-mft-scan')
 
 // A stand-in for the elevated helper: same protocol, no UAC, so the parent-side
 // session reuse, cancellation and refusal handling can be tested deterministically.
@@ -71,4 +72,128 @@ test('A refused prompt is remembered for the rest of the session', async t => {
   await assert.rejects(requestElevatedScan({ root: 'C:\\', filename, launch, timeoutMs: 5000 }), /已拒绝管理员权限/)
   assert.equal(launches, 1)
   assert.equal(elevationConsent(), 'denied')
+})
+
+test('Elevated helper rejects arbitrary file targets and only allows fresh snapshots in owned directories', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-mft-guard-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const snapshotName = `snapshot-${randomUUID()}.sqlite`
+  await assert.rejects(validateSnapshotTarget(path.join(folder, 'evil.dll')), /标准快照文件/)
+  await assert.rejects(validateSnapshotTarget(path.join(folder, snapshotName)))
+  await fs.writeFile(path.join(folder, 'owner.json'), JSON.stringify({ kind: 'wrong-owner' }))
+  await assert.rejects(validateSnapshotTarget(path.join(folder, snapshotName)), /归属无法确认/)
+  await fs.writeFile(path.join(folder, 'owner.json'), JSON.stringify({ kind: 'TV-unified-index-directory-v1' }))
+  const validPath = path.join(folder, snapshotName)
+  assert.equal(await validateSnapshotTarget(validPath), path.resolve(validPath))
+  await fs.writeFile(validPath, 'existing')
+  await assert.rejects(validateSnapshotTarget(validPath), /拒绝覆盖/)
+})
+
+test('Zero-prompt task scan authenticates, consumes single-use job file, and forwards exclusions', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-mft-task-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  await fs.writeFile(path.join(folder, 'owner.json'), JSON.stringify({ kind: 'TV-unified-index-directory-v1' }))
+  const filename = path.join(folder, `snapshot-${randomUUID()}.sqlite`)
+  const jobFile = path.join(folder, 'fast-scan-job.json')
+  let captured = null
+  const state = await requestTaskScan({
+    root: 'C:\\',
+    filename,
+    jobFile,
+    excludedRoots: ['C:\\Temp\\tv-records'],
+    storageRoots: [{ path: 'c:\\users\\demo\\onedrive', kind: 'cloud' }],
+    checkRegistered: async () => true,
+    startTask: async () => {
+      await runScannerProcess([JOB_ARGUMENT, jobFile], {
+        build: async (root, target, options) => {
+          captured = { root, target, mft: options.mft, excludedRoots: options.excludedRoots }
+          options.onProgress?.({ files: 42, directories: 7, pendingDirectories: 0 })
+          return { kind: 'TV-unified-snapshot-v1', root, files: 42, directories: 7, unreadable: 0 }
+        }
+      })
+    }
+  })
+  assert.equal(state.files, 42)
+  assert.equal(captured.mft, true)
+  assert.deepEqual(captured.excludedRoots, [path.resolve('C:\\Temp\\tv-records')])
+  await assert.rejects(fs.lstat(jobFile), { code: 'ENOENT' })
+})
+
+test('A failed task launch cleans up connectTimer without leaving an unhandled rejection', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-mft-fail-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const filename = path.join(folder, `snapshot-${randomUUID()}.sqlite`)
+  const jobFile = path.join(folder, 'fast-scan-job.json')
+  const unhandled = []
+  const onUnhandled = reason => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => process.off('unhandledRejection', onUnhandled))
+
+  await assert.rejects(requestTaskScan({
+    root: 'C:\\',
+    filename,
+    jobFile,
+    connectTimeoutMs: 40,
+    checkRegistered: async () => true,
+    startTask: async () => { throw Object.assign(Error('快速扫描任务没有启动。'), { code: 'ELEVATION_UNAVAILABLE' }) }
+  }), /快速扫描任务没有启动/)
+
+  await assert.rejects(fs.lstat(jobFile), { code: 'ENOENT' })
+  await new Promise(resolve => setTimeout(resolve, 120))
+  assert.deepEqual(unhandled, [])
+})
+
+test('Aborting while waiting for the task helper stops immediately without waiting for timeout', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-mft-abort-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const filename = path.join(folder, `snapshot-${randomUUID()}.sqlite`)
+  const jobFile = path.join(folder, 'fast-scan-job.json')
+  const controller = new AbortController()
+  const started = Date.now()
+
+  await assert.rejects(requestTaskScan({
+    root: 'C:\\',
+    filename,
+    jobFile,
+    signal: controller.signal,
+    connectTimeoutMs: 5000,
+    checkRegistered: async () => true,
+    startTask: async () => { setTimeout(() => controller.abort(), 30) }
+  }), { code: 'ABORT_ERR' })
+
+  assert.ok(Date.now() - started < 1500, 'abort must not wait for connectTimeoutMs')
+  await assert.rejects(fs.lstat(jobFile), { code: 'ENOENT' })
+})
+
+test('Default runScannerProcess reads packaged Electron argv where the flag is at index 1', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-mft-packaged-argv-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  const appDataDir = path.join(folder, 'trashvoid-app')
+  await fs.mkdir(appDataDir, { recursive: true })
+  await fs.writeFile(path.join(folder, 'owner.json'), JSON.stringify({ kind: 'TV-unified-index-directory-v1' }))
+  const filename = path.join(folder, `snapshot-${randomUUID()}.sqlite`)
+  const jobFile = path.join(appDataDir, 'fast-scan-job.json')
+  const previousArgv = process.argv
+  const previousAppData = process.env.APPDATA
+  t.after(() => {
+    process.argv = previousArgv
+    if (previousAppData === undefined) delete process.env.APPDATA
+    else process.env.APPDATA = previousAppData
+  })
+  process.env.APPDATA = folder
+  process.argv = ['D:\\Download\\TrashVoid\\TrashVoid.exe', JOB_DEFAULT_ARGUMENT]
+
+  const state = await requestTaskScan({
+    root: 'C:\\',
+    filename,
+    jobFile,
+    checkRegistered: async () => true,
+    startTask: async () => {
+      await runScannerProcess(undefined, {
+        build: async root => ({ kind: 'TV-unified-snapshot-v1', root, files: 19, directories: 3, unreadable: 0 })
+      })
+    }
+  })
+  assert.equal(state.files, 19)
+  await assert.rejects(fs.lstat(jobFile), { code: 'ENOENT' })
 })

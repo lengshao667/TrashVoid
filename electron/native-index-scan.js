@@ -4,7 +4,7 @@ const os = require('node:os')
 const { createHash } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { inside, key, stamp, indexWriter } = require('./unified-index-store')
-const { storageContext } = require('./cloud-storage')
+const { storageContext, storageRoots } = require('./cloud-storage')
 const { inspectStoragePath, stateDecision } = require('./file-storage-state')
 const { createFrameDecoder } = require('./native-index-protocol')
 
@@ -325,6 +325,7 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
     }
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2048) })
+    let lastYield = Date.now()
     child.stdout.on('data', chunk => {
       if (profiling) measured.outputBytes += chunk.length
       child.stdout.pause()
@@ -337,7 +338,7 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
           const handlingAt = profiling ? performance.now() : 0
           await message(value, handlingAt)
           if (profiling) measured.messageHandlingMs += performance.now() - handlingAt
-          await new Promise(done => setImmediate(done))
+          if (Date.now() - lastYield >= 16) { lastYield = Date.now(); await new Promise(done => setImmediate(done)) }
         }
       }).catch(error => finish(error)).finally(() => { if (!settled) child.stdout.resume() })
     })
@@ -352,7 +353,13 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
     })
     startupTimer = setTimeout(() => requestStop(Error('原生扫描初始化超时。')), 15000)
     cancelTimer = setInterval(() => { if (signal?.aborted) requestStop(Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })) }, 50)
-    child.stdin.write((ready ? '' : sourcePayload(source, assembly)) + JSON.stringify({ root, concurrency: Math.min(8, concurrency), profiling, mode: mft ? 'mft' : 'walk' }) + '\n')
+    const requestPayload = { root, concurrency: Math.min(8, concurrency), profiling, mode: mft ? 'mft' : 'walk' }
+    if (mft) {
+      if (excludedRoots.length) requestPayload.excludedRoots = excludedRoots.map(value => path.resolve(value))
+      const protectedStorage = storageRoots().map(row => row.path)
+      if (protectedStorage.length) requestPayload.storageRoots = protectedStorage
+    }
+    child.stdin.write((ready ? '' : sourcePayload(source, assembly)) + JSON.stringify(requestPayload) + '\n')
   })
 }
 module.exports = { scanNativeIndex, nativeStat, supportedHost, prepareNativeIndex }

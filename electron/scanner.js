@@ -7,8 +7,8 @@ const { explainFile, buildPlainSummary } = require('./file-explainer')
 const { listUserSoftware } = require('./software-catalog')
 const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
 const { fileIdentity, statTimeMs, isIgnored, prepareIgnoredExclusions } = require('./file-operation-guard')
-const { localReviewReason } = require('./cleanup-semantic-guard')
-const { assertLocalStoragePath } = require('./file-storage-state')
+const { localReviewReason, isUserTempRule, tempCleanupRisk, isProtectedTempBinary } = require('./cleanup-semantic-guard')
+const { assertLocalStoragePath, inspectStoragePaths } = require('./file-storage-state')
 
 const DRIVE_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 const MAX_ENTRIES_PER_ROOT = 50000
@@ -248,22 +248,28 @@ async function measureCandidates(candidates, signal, onProgress, indexedFs = nul
   return results.filter(Boolean)
 }
 
+const CLEANUP_CANDIDATE_CONCURRENCY = 6
+const CLEANUP_DIR_BATCH = 64
+const CLEANUP_FILE_BATCH = 32
+
 async function collectCleanupEntries(measurements, risks, signal, onProgress, options = {}) {
-  const entries = []
-  const truncations = []
-  const statistics = []
   const io = options.fs || fsp
   const exclusions = prepareIgnoredExclusions(options.exclusions || [])
   const maxEntries = options.maxEntries === Infinity ? Infinity : Math.min(MAX_CLEANUP_RESULT_ENTRIES, options.maxEntries || MAX_CLEANUP_RESULT_ENTRIES)
   const deadline = Number.isFinite(options.deadline) ? options.deadline : Infinity
   const candidates = measurements.filter((measurement) => measurement.cleanupCandidate && measurement.risk !== 'forbidden')
+  const perCandidate = new Array(candidates.length)
+  let sharedCollected = 0
+  let completedCandidates = 0
+  let cursor = 0
 
-  for (let index = 0; index < candidates.length; index += 1) {
+  async function scanCandidate(index) {
     const measurement = candidates[index]
     const singleFile = measurement.cleanupOperation === 'delete-file'
     const rootIgnored = isIgnored(measurement.root, exclusions)
     const queue = rootIgnored ? [] : [singleFile ? path.dirname(measurement.root) : measurement.root]
-    const entryStartIndex = entries.length
+    const localEntries = []
+    const localTruncations = []
     let queueIndex = 0
     let collectedForRoot = 0
     let scannedFiles = 0, matchedFiles = 0, omittedFiles = 0, unreadableCount = 0, busyCount = 0, tooNewFiles = 0, excludedByPattern = 0
@@ -274,150 +280,193 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
       if (Date.now() - lastProgressAt < 150) return
       lastProgressAt = Date.now()
       reportProgress(onProgress, {
-        progress: 72 + Math.round(index / Math.max(1, candidates.length) * 25),
+        progress: 72 + Math.round(completedCandidates / Math.max(1, candidates.length) * 25),
         phase: '正在整理：' + measurement.name + '，已检查 ' + scannedFiles + ' 个文件',
-        cleanupItems: entries.length, scannedFiles
+        cleanupItems: sharedCollected, scannedFiles
       })
     }
 
     while (queueIndex < queue.length) {
       if (signal?.aborted) throw new Error('Scan cancelled')
       if (Date.now() >= deadline) { timedOut = true; break }
-      const directory = queue[queueIndex]
-      queueIndex += 1
-      let children
-      try {
-        await assertLocalStoragePath(directory)
-        children = singleFile
-          ? [{ name: path.basename(measurement.root), isDirectory: () => false, isFile: () => true }]
-          : await io.readdir(directory, { withFileTypes: true })
-      } catch (error) {
-        if (signal?.aborted) throw new Error('Scan cancelled')
-        // A file another program holds open is not a read failure: it is simply skipped,
-        // and calling the whole folder "partially read" made one busy file look alarming.
-        if (error.code === 'EBUSY') busyCount += 1
-        else if (error.code !== 'ENOENT') unreadableCount += 1
-        continue
-      }
+      const batchEnd = Math.min(queue.length, queueIndex + CLEANUP_DIR_BATCH)
+      const dirBatch = queue.slice(queueIndex, batchEnd)
+      queueIndex = batchEnd
+      const storageDecisions = await inspectStoragePaths(dirBatch)
+      if (signal?.aborted) throw new Error('Scan cancelled')
 
-      for (const child of children) {
-        if (signal?.aborted) throw new Error('Scan cancelled')
-        if (Date.now() >= deadline) { timedOut = true; break }
-        const childPath = path.join(directory, child.name)
-        if (child.isDirectory()) {
-          if (isIgnored(childPath, exclusions)) { ignoredLocations++; continue }
-          queue.push(childPath)
+      const readableDirs = []
+      for (let dIndex = 0; dIndex < dirBatch.length; dIndex += 1) {
+        const decision = storageDecisions[dIndex]
+        if (!decision?.allowed) {
+          if (decision?.code === 'EBUSY') busyCount += 1
+          else if (decision?.code !== 'ENOENT') unreadableCount += 1
           continue
         }
-        if (!child.isFile()) continue
-        scannedFiles += 1
-        notify()
-        if (isIgnored(childPath, exclusions)) { ignoredFiles++; preservedFiles++; continue }
-        if (!ruleAllowsFile(measurement, child.name, path.relative(measurement.root, childPath))) { excludedByPattern += 1; continue }
+        readableDirs.push(dirBatch[dIndex])
+      }
+      if (!readableDirs.length) continue
 
+      const dirReads = await Promise.all(readableDirs.map(async (directory) => {
+        if (singleFile) {
+          return { directory, children: [{ name: path.basename(measurement.root), isDirectory: () => false, isFile: () => true }] }
+        }
         try {
-          const stat = await io.lstat(childPath, { bigint: true })
-          if (!stat.isFile() || stat.isSymbolicLink()) continue
-          const bytes = Number(stat.size), mtimeMs = statTimeMs(stat)
-          if (measurement.ruleMinAgeHours > 0) {
-            const ageMs = Date.now() - mtimeMs
-            if (ageMs < measurement.ruleMinAgeHours * 60 * 60 * 1000) { tooNewFiles += 1; continue }
-          }
-          matchedFiles += 1
-          matchedBytes += bytes
-          if (entries.length >= maxEntries) {
-            omittedFiles += 1
+          return { directory, children: await io.readdir(directory, { withFileTypes: true }) }
+        } catch (error) {
+          return { directory, error }
+        }
+      }))
+      if (signal?.aborted) throw new Error('Scan cancelled')
+
+      for (const readResult of dirReads) {
+        if (signal?.aborted) throw new Error('Scan cancelled')
+        if (Date.now() >= deadline) { timedOut = true; break }
+        if (readResult.error) {
+          if (readResult.error.code === 'EBUSY') busyCount += 1
+          else if (readResult.error.code !== 'ENOENT') unreadableCount += 1
+          continue
+        }
+        const { directory, children } = readResult
+        const fileCandidates = []
+        for (const child of children) {
+          const childPath = path.join(directory, child.name)
+          if (child.isDirectory()) {
+            if (isIgnored(childPath, exclusions)) { ignoredLocations++; continue }
+            queue.push(childPath)
             continue
           }
-          const explanation = explainFile({
-            name: child.name,
-            path: childPath,
-            type: measurement.type,
-            parentWhat: measurement.what,
-            parentResult: measurement.result
-          })
-          const baseRisk = determineBaseRisk(measurement, childPath, risks)
-          const risk = adjustRiskForExplanation(baseRisk, explanation)
-          if (!['safe', 'caution'].includes(risk) || localReviewReason({ path: childPath, explanationKind: explanation.kind })) preservedFiles++
-          else eligibleFiles++
-          const relativePath = path.relative(measurement.root, childPath)
-          entries.push({
-            id: `${measurement.id}:${relativePath}`,
-            category: 'cleanup',
-            name: child.name,
-            root: childPath,
-            type: measurement.type,
-            itemKind: 'file',
-            bytes, mtimeMs, fileIdentity: fileIdentity(stat),
-            sizeGb: toGb(bytes),
-            fileCount: 1,
-            folderCount: 0,
-            partial: false,
-            what: explanation.what,
-            result: explanation.result,
-            plainSummary: buildPlainSummary(explanation, risk),
-            explanationKind: explanation.kind,
-            explanationSource: explanation.source,
-            explanationConfidence: explanation.confidence,
-            explanationEvidence: explanation.evidence,
-            ruleId: measurement.ruleId,
-            ruleRoot: measurement.ruleId ? measurement.root : undefined,
-            ruleRevision: measurement.ruleRevision,
-            ruleReviewedAt: measurement.ruleReviewedAt,
-            ruleDeclaredRisk: measurement.ruleDeclaredRisk,
-            ruleCompatibilityStatus: measurement.ruleCompatibilityStatus,
-            ruleDetectedVersion: measurement.ruleDetectedVersion,
-            ruleLabel: measurement.ruleLabel,
-            ruleSource: measurement.ruleSource,
-            ruleSourceUrl: measurement.ruleSourceUrl,
-            ruleLicense: measurement.ruleLicense,
-            ruleTestedPlatform: measurement.ruleTestedPlatform,
-            ruleTestedProduct: measurement.ruleTestedProduct,
-            ruleVersionRange: measurement.ruleVersionRange,
-            ruleTestMethod: measurement.ruleTestMethod,
-            ruleMinAgeHours: measurement.ruleMinAgeHours,
-            ruleCategory: measurement.ruleCategory,
-            cleanupOperation: measurement.cleanupOperation,
-            ruleFileLayout: measurement.ruleFileLayout,
-            ruleRecursive: measurement.ruleRecursive,
-            profilePattern: measurement.profilePattern,
-            includePatterns: measurement.includePatterns,
-            excludePatterns: measurement.excludePatterns,
-            requiresSoftwareClosed: measurement.requiresSoftwareClosed,
-            softwareRunning: measurement.softwareRunning,
-            processNames: measurement.processNames,
-            requiresServicesStopped: measurement.requiresServicesStopped,
-            servicesRunning: measurement.servicesRunning,
-            serviceNames: measurement.serviceNames,
-            risk
-          })
-          collectedForRoot += 1
-        } catch (error) {
+          if (!child.isFile()) continue
+          scannedFiles += 1
+          if (isIgnored(childPath, exclusions)) { ignoredFiles++; preservedFiles++; continue }
+          if (!ruleAllowsFile(measurement, child.name, path.relative(measurement.root, childPath))) { excludedByPattern += 1; continue }
+          fileCandidates.push({ child, childPath })
+        }
+        notify()
+
+        const fileBatchSize = options.fs ? 1 : CLEANUP_FILE_BATCH
+        for (let fOffset = 0; fOffset < fileCandidates.length; fOffset += fileBatchSize) {
           if (signal?.aborted) throw new Error('Scan cancelled')
-          // A disappearing file is not a reason to abandon its siblings, and an
-          // in-use file is skipped by name instead of degrading the whole folder.
-          if (error.code === 'EBUSY') busyCount += 1
-          else if (error.code !== 'ENOENT') unreadableCount += 1
+          if (Date.now() >= deadline) { timedOut = true; break }
+          const chunk = fileCandidates.slice(fOffset, fOffset + fileBatchSize)
+          const nowMs = Date.now()
+          const inspected = await Promise.all(chunk.map(async ({ child, childPath }) => {
+            if (signal?.aborted) return { skip: true }
+            try {
+              const stat = await io.lstat(childPath, { bigint: true })
+              if (!stat.isFile() || stat.isSymbolicLink()) return { skip: true }
+              const bytes = Number(stat.size), mtimeMs = statTimeMs(stat)
+              if (!isUserTempRule(measurement) && measurement.ruleMinAgeHours > 0) {
+                if (nowMs - mtimeMs < measurement.ruleMinAgeHours * 60 * 60 * 1000) return { tooNew: true }
+              }
+              const explanation = explainFile({
+                name: child.name,
+                path: childPath,
+                type: measurement.type,
+                parentWhat: measurement.what,
+                parentResult: measurement.result
+              })
+              const baseRisk = determineBaseRisk(measurement, childPath, risks)
+              const reviewItem = { ruleId: measurement.ruleId, ruleMinAgeHours: measurement.ruleMinAgeHours,
+                path: childPath, explanationKind: explanation.kind, risk: adjustRiskForExplanation(baseRisk, explanation), mtimeMs }
+              let risk = tempCleanupRisk(reviewItem, nowMs)
+              if (isUserTempRule(reviewItem) && risk !== 'forbidden' && await isProtectedTempBinary(reviewItem)) risk = 'forbidden'
+              return { child, childPath, stat, bytes, mtimeMs, explanation, reviewItem, risk }
+            } catch (error) {
+              return { error }
+            }
+          }))
+          if (signal?.aborted) throw new Error('Scan cancelled')
+
+          for (const item of inspected) {
+            if (item.skip) continue
+            if (item.tooNew) { tooNewFiles += 1; continue }
+            if (item.error) {
+              if (item.error.code === 'EBUSY') busyCount += 1
+              else if (item.error.code !== 'ENOENT') unreadableCount += 1
+              continue
+            }
+            matchedFiles += 1
+            matchedBytes += item.bytes
+            if (sharedCollected >= maxEntries) {
+              omittedFiles += 1
+              continue
+            }
+            if (!['safe', 'caution'].includes(item.risk) || localReviewReason({ ...item.reviewItem, risk: item.risk })) preservedFiles++
+            else eligibleFiles++
+            const relativePath = path.relative(measurement.root, item.childPath)
+            localEntries.push({
+              id: `${measurement.id}:${relativePath}`,
+              category: 'cleanup',
+              name: item.child.name,
+              root: item.childPath,
+              type: measurement.type,
+              itemKind: 'file',
+              bytes: item.bytes, mtimeMs: item.mtimeMs, fileIdentity: fileIdentity(item.stat),
+              sizeGb: toGb(item.bytes),
+              fileCount: 1,
+              folderCount: 0,
+              partial: false,
+              what: item.explanation.what,
+              result: item.explanation.result,
+              plainSummary: buildPlainSummary(item.explanation, item.risk),
+              explanationKind: item.explanation.kind,
+              explanationSource: item.explanation.source,
+              explanationConfidence: item.explanation.confidence,
+              explanationEvidence: item.explanation.evidence,
+              ruleId: measurement.ruleId,
+              ruleRoot: measurement.ruleId ? measurement.root : undefined,
+              ruleRevision: measurement.ruleRevision,
+              ruleReviewedAt: measurement.ruleReviewedAt,
+              ruleDeclaredRisk: measurement.ruleDeclaredRisk,
+              ruleCompatibilityStatus: measurement.ruleCompatibilityStatus,
+              ruleDetectedVersion: measurement.ruleDetectedVersion,
+              ruleLabel: measurement.ruleLabel,
+              ruleSource: measurement.ruleSource,
+              ruleSourceUrl: measurement.ruleSourceUrl,
+              ruleLicense: measurement.ruleLicense,
+              ruleTestedPlatform: measurement.ruleTestedPlatform,
+              ruleTestedProduct: measurement.ruleTestedProduct,
+              ruleVersionRange: measurement.ruleVersionRange,
+              ruleTestMethod: measurement.ruleTestMethod,
+              ruleMinAgeHours: isUserTempRule(measurement) && item.risk === 'caution' ? 0 : measurement.ruleMinAgeHours,
+              ruleRecentReview: measurement.ruleRecentReview,
+              ruleCategory: measurement.ruleCategory,
+              cleanupOperation: measurement.cleanupOperation,
+              ruleFileLayout: measurement.ruleFileLayout,
+              ruleRecursive: measurement.ruleRecursive,
+              profilePattern: measurement.profilePattern,
+              includePatterns: measurement.includePatterns,
+              excludePatterns: measurement.excludePatterns,
+              requiresSoftwareClosed: measurement.requiresSoftwareClosed,
+              softwareRunning: measurement.softwareRunning,
+              processNames: measurement.processNames,
+              requiresServicesStopped: measurement.requiresServicesStopped,
+              servicesRunning: measurement.servicesRunning,
+              serviceNames: measurement.serviceNames,
+              risk: item.risk
+            })
+            sharedCollected += 1
+            collectedForRoot += 1
+          }
         }
       }
     }
 
     if (signal?.aborted) throw new Error('Scan cancelled')
     const stopReason = timedOut ? 'time-limit' : omittedFiles ? 'result-limit' : unreadableCount ? 'unreadable' : null
-    statistics.push({ ruleId: measurement.ruleId || null, ruleLabel: measurement.ruleLabel || measurement.name, root: measurement.root,
+    const statRow = { ruleId: measurement.ruleId || null, ruleLabel: measurement.ruleLabel || measurement.name, root: measurement.root,
       scannedFiles, matchedFiles, matchedBytes, listedFiles: collectedForRoot, omittedFiles, unreadableCount, busyCount,
       tooNewFiles, excludedByPattern, eligibleFiles, preservedFiles, ignoredFiles, ignoredLocations, softwareRunning: measurement.softwareRunning === true,
       servicesRunning: measurement.servicesRunning === true, ruleCompatibilityStatus: measurement.ruleCompatibilityStatus,
-      // The review dialog needs the same "what happens after deleting" wording the rule already
-      // carries, so a retained group can explain itself instead of only reporting a count.
       ruleResult: measurement.result || null, rulePlainSummary: measurement.plainSummary || null,
-      ruleRisk: measurement.ruleRisk || measurement.risk || null, ruleMinAgeHours: measurement.ruleMinAgeHours ?? null })
+      ruleRisk: measurement.ruleRisk || measurement.risk || null, ruleMinAgeHours: measurement.ruleMinAgeHours ?? null }
     if (stopReason) {
-      for (let entryIndex = entryStartIndex; entryIndex < entries.length; entryIndex += 1) {
-        entries[entryIndex].scanPartial = true
-        entries[entryIndex].scanPartialReason = stopReason
+      for (let entryIndex = 0; entryIndex < localEntries.length; entryIndex += 1) {
+        localEntries[entryIndex].scanPartial = true
+        localEntries[entryIndex].scanPartialReason = stopReason
       }
-      truncations.push({
+      localTruncations.push({
         id: measurement.id,
         ruleId: measurement.ruleId || null,
         ruleLabel: measurement.ruleLabel || measurement.name,
@@ -434,9 +483,7 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
     }
 
     if (busyCount > 0) {
-      // Reported separately so the page can say "N files in use, skipped" instead of
-      // marking a readable folder as partially read.
-      truncations.push({
+      localTruncations.push({
         id: measurement.id,
         ruleId: measurement.ruleId || null,
         ruleLabel: measurement.ruleLabel || measurement.name,
@@ -449,13 +496,35 @@ async function collectCleanupEntries(measurements, risks, signal, onProgress, op
       })
     }
 
+    completedCandidates += 1
     reportProgress(onProgress, {
-      progress: 72 + Math.round(((index + 1) / Math.max(1, candidates.length)) * 25),
+      progress: 72 + Math.round((completedCandidates / Math.max(1, candidates.length)) * 25),
       phase: `正在整理清理清单：${measurement.name}`,
-      cleanupItems: entries.length
+      cleanupItems: sharedCollected
     })
+    perCandidate[index] = { entries: localEntries, truncations: localTruncations, statRow }
   }
 
+  async function worker() {
+    while (cursor < candidates.length) {
+      if (signal?.aborted) throw new Error('Scan cancelled')
+      const index = cursor++
+      await scanCandidate(index)
+    }
+  }
+
+  const concurrency = Math.min(CLEANUP_CANDIDATE_CONCURRENCY, Math.max(1, candidates.length))
+  await Promise.all(Array.from({ length: concurrency }, worker))
+
+  const entries = []
+  const truncations = []
+  const statistics = []
+  for (const part of perCandidate) {
+    if (!part) continue
+    entries.push(...part.entries)
+    truncations.push(...part.truncations)
+    statistics.push(part.statRow)
+  }
   return { entries, truncations, statistics }
 }
 
@@ -684,6 +753,7 @@ function makeCategory(key, name, tone, note, measurements) {
       ruleVersionRange: item.ruleVersionRange,
       ruleTestMethod: item.ruleTestMethod,
       ruleMinAgeHours: item.ruleMinAgeHours,
+      ruleRecentReview: item.ruleRecentReview,
       ruleCategory: item.ruleCategory,
       cleanupOperation: item.cleanupOperation,
       ruleFileLayout: item.ruleFileLayout,

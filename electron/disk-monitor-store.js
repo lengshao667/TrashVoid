@@ -224,13 +224,18 @@ function monitorReport(db, input = {}, now = Date.now(), { includeEvidence = fal
     filterFromAt: period === 0 ? null : rangeStart(period, now), filterToAt: now }
   const { latest, where, args } = choice
   const first = period === 0 ? latest : db.prepare('SELECT * FROM checks WHERE at>=? AND at<=? ORDER BY id LIMIT 1').get(choice.since, now) || latest
-  // Read recorded disk usage only; missing measurements remain gaps in the chart.
+  // The growth filter applies to file changes; the chart keeps the scope's check history.
   const history = db.prepare(`SELECT at,used_after AS usedBytes FROM
-    (SELECT id,at,used_after FROM checks WHERE at>=? AND at<=? ORDER BY at DESC,id DESC LIMIT 513)
-    ORDER BY at,id`).all(period === 0 ? first.from_at ?? first.at : choice.since, period === 0 ? latest.at : now)
+    (SELECT id,at,used_after FROM checks WHERE at<=? ORDER BY at DESC,id DESC LIMIT 513)
+    ORDER BY at,id`).all(now)
   const historyTruncated = history.length > 512
   if (historyTruncated) history.shift()
-  const metadata = { recorded: true, at: state.at, fromAt: first.from_at ?? (period > 0 ? first.at : null), baseline: latest.from_at == null,
+  const latestInRange = period === 0 ? latest : db.prepare('SELECT * FROM checks WHERE at>=? AND at<=? ORDER BY at DESC,id DESC LIMIT 1').get(choice.since, now)
+  const usageStart = first.used_before ?? (first.id !== latestInRange?.id ? first.used_after : null)
+  const usedDelta = Number.isFinite(usageStart) && Number.isFinite(latestInRange?.used_after)
+    ? latestInRange.used_after - usageStart : null
+  const usageFromAt = usedDelta === null ? null : first.used_before == null ? first.at : first.from_at
+  const metadata = { usedDelta, usageFromAt, recorded: true, at: state.at, fromAt: first.from_at ?? (period > 0 ? first.at : null), baseline: latest.from_at == null,
     history, historyTruncated,
     unreadable: latest.unreadable, limitedHistory: now < (state.limitedUntil || 0), period, minimumMb: threshold / MB, offset,
     filterFromAt: period === 0 ? first.from_at ?? first.at : choice.since, filterToAt: period === 0 ? latest.at : now }

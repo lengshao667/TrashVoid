@@ -206,3 +206,15 @@ export function cleaningConclusion(item = {}, aiAdvice = '') {
   }
   return conclusion.length <= 400 ? conclusion : coreAdvice(item) + '另有未完整展示的风险，暂不建议清理。'
 }
+
+export function shortLocalSentence(value, fallback = '') {
+  return String(value || fallback).trim().split(/(?<=[。！？])|[\r\n]/u)[0]
+}
+
+export function localRecognitionBasis(item = {}, category = null) {
+  if (category) return '按清理规则和扫描到的位置判断。'
+  if (item.kind === 'application') return '根据 Windows 登记的应用信息判断。'
+  if (item.signatureStatus === 'verified' && item.formatLabel) return `根据本机核实的${item.formatLabel}格式判断。`
+  if (item.path) return '根据名称和所在位置判断。'
+  return '目前只有本地识别线索。'
+}

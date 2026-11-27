@@ -72,17 +72,34 @@ function scopeRoots(scope, environment = process.env) {
 }
 
 async function findHistoricalLeftovers({ registered, tracked = [], exclusions = [], environment = process.env, filesystem = fs,
-  catalogue = software, now = Date.now, maxMs = 8000, maxDirectories = 3000, maxCandidates = 100, storageProbe = inspectStoragePath, roots: selectedRoots, signal } = {}) {
+  catalogue = software, now = Date.now, maxMs = 8000, maxDirectories = 3000, maxCandidates = 100, storageProbe = inspectStoragePath, roots: selectedRoots, signal, measureDirectory = null } = {}) {
   const check = () => { if (signal?.aborted) throw Object.assign(Error('旧目录检查已停止。'), { code: 'ABORT_ERR' }) }
   check()
   const shared = require('./unified-runtime').unifiedRuntime()
   if (shared && filesystem === fs) {
     const volume = shared.rootFor(selectedRoots?.[0] || environment.APPDATA || environment.LOCALAPPDATA)
     const indexed = await shared.filesystem(volume)
+    const walkingFs = indexedWalkingFilesystem(indexed)
     // Snapshots only hold the scanned roots, so ancestors and sibling folders
     // outside them fall back to the real filesystem instead of vanishing.
+    // For directories present in the snapshot, aggregate sizes directly in SQLite
+    // instead of re-walking every file and re-probing storage per entry.
+    const measureIndexed = async directory => {
+      if (!await noLinks(directory, { filesystem: walkingFs, storageProbe })) return { ok: false, partial: true }
+      try {
+        const result = await shared.read(volume, reader => {
+          const stat = reader.stat(directory)
+          if (!stat.isDirectory()) return null
+          return reader.measure(directory)
+        })
+        if (result) return { ok: true, bytes: result.bytes, partial: result.partial }
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+      }
+      return null
+    }
     try { return await findHistoricalLeftovers({ registered, tracked, environment, catalogue, now, exclusions,
-      maxMs: 15000, maxDirectories: 3000, maxCandidates: Infinity, filesystem: indexedWalkingFilesystem(indexed), storageProbe, roots: selectedRoots, signal }) }
+      maxMs: 15000, maxDirectories: 3000, maxCandidates: Infinity, filesystem: walkingFs, storageProbe, roots: selectedRoots, signal, measureDirectory: measureIndexed }) }
     finally { indexed.close() }
   }
   if (!Array.isArray(registered)) throw new Error('安装清单未完整读取，本次没有判定卸载残留。')
@@ -129,13 +146,22 @@ async function findHistoricalLeftovers({ registered, tracked = [], exclusions = 
         seen.add(normalize(directory))
         const remainingMs = maxMs - (now() - start)
         if (remainingMs <= 0) { partial = true; break }
-        const measured = await scanTree(directory, { filesystem, storageProbe, maxEntries: shared ? Infinity : 1500, maxMs: shared ? Infinity : Math.min(250, remainingMs), now, signal })
-        if (measured.missing || !measured.rootStamp) { partial ||= measured.partial; continue }
-        const bytes = measured.files.reduce((total, file) => total + file.bytes, 0)
-        if (!bytes && !measured.partial) continue
-        partial ||= measured.partial
+        let bytes = 0, itemPartial = false
+        const indexedMeasured = measureDirectory ? await measureDirectory(directory) : null
+        if (indexedMeasured) {
+          if (!indexedMeasured.ok) { partial ||= indexedMeasured.partial; continue }
+          bytes = indexedMeasured.bytes
+          itemPartial = indexedMeasured.partial
+        } else {
+          const measured = await scanTree(directory, { filesystem, storageProbe, maxEntries: shared ? Infinity : 1500, maxMs: shared ? Infinity : Math.min(250, remainingMs), now, signal })
+          if (measured.missing || !measured.rootStamp) { partial ||= measured.partial; continue }
+          bytes = measured.files.reduce((total, file) => total + file.bytes, 0)
+          itemPartial = measured.partial
+        }
+        if (!bytes && !itemPartial) continue
+        partial ||= itemPartial
         items.push({ id: 'historical-' + createHash('sha256').update(normalize(directory)).digest('hex').slice(0, 24),
-          name: path.basename(directory), owner, path: directory, bytes, partial: measured.partial, selectable: false,
+          name: path.basename(directory), owner, path: directory, bytes, partial: itemPartial, selectable: false,
           what: `${owner}可能留下的数据目录，其中也可能有账号、设置、存档或其他个人内容。`,
           reason: '当前安装清单没有对应应用，但这不能证明软件已卸载，也不能证明文件可以删除。',
           evidence: [recorded ? '目录名称与 TV 的卸载记录对应，但这里没有卸载前的文件记录' : `目录名称符合本地已知软件规则：${token}`, '未找到对应的安装记录；便携版或未登记的应用仍可能在使用它'],

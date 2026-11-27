@@ -72,5 +72,18 @@ function alertPlacement(workArea, size = { width: 420, height: 214 }, margin = 1
   }
 }
 
+function loginStartupSettings(app, { available, executable }, enabled) {
+  if (!available) {
+    if (arguments.length === 3) throw new Error('请在已安装的 Windows 版中设置开机启动。')
+    return { available: false, enabled: false }
+  }
+  const options = { path: executable, args: [] }
+  if (arguments.length === 3) {
+    if (typeof enabled !== 'boolean') throw new Error('开机启动设置无效。')
+    app.setLoginItemSettings({ ...options, openAtLogin: enabled })
+  }
+  return { available: true, enabled: app.getLoginItemSettings(options).openAtLogin === true }
+}
+
 module.exports = {
-  alertPlacement, loadAlertSettings, saveAlertSettings, spaceAlertStatus, normalizeDrive, DEFAULTS }
+  alertPlacement, loadAlertSettings, saveAlertSettings, spaceAlertStatus, normalizeDrive, loginStartupSettings, DEFAULTS }

@@ -16,15 +16,12 @@ async function fileAction(page, container, name) {
 }
 async function localRecognition(page, container, label = '识别') {
   await fileAction(page, container, label)
-  const dialog = page.getByRole('dialog', { name: '用途与处理影响', exact: true })
-  await dialog.locator('.local-purpose').waitFor()
+  const dialog = page.getByRole('dialog', { name: '文件识别', exact: true })
+  await dialog.locator('.local-heading').waitFor()
   return dialog
 }
 async function aiRecognition(page, container, label = '识别') {
   const local = await localRecognition(page, container, label)
-  await local.getByRole('button', { name: 'AI 进一步识别', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: /^AI 识别/ })
-  await dialog.locator('.ai-workbench').waitFor()
-  return dialog
+  return local.getByRole('region', { name: 'AI 助手识别', exact: true })
 }
 module.exports = { fileMenu, fileAction, localRecognition, aiRecognition }

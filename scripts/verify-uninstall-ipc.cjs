@@ -1,3 +1,4 @@
+const { clickWorkspaceTool } = require('./fixtures/workspace-nav.cjs')
 const { revealWorkspaceTools } = require('./fixtures/workspace-nav.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
@@ -72,7 +73,7 @@ async function run() {
     await dialog.getByRole('button', { name: '重新检查入口', exact: true }).click()
     await dialog.getByRole('button', { name: '开始卸载', exact: true }).waitFor()
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
-    await page.locator('.workspace-subnav').getByRole('button', { name: '空间', exact: true }).click()
+    await clickWorkspaceTool(page, '空间')
     await page.getByRole('button', { name: '大文件', exact: true }).click()
     await page.getByRole('button', { name: '开始扫描', exact: true }).click()
     const largeRow = page.locator('.large-file-entry').filter({ hasText: '个人影片.mp4' })

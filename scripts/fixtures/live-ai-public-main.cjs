@@ -3,7 +3,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
-const { createAiService, requestJson } = require('../../electron/ai-explainer')
+const { createAiService, requestJson } = require('./legacy-ai-service.cjs')
 const { searchWeb } = require('../../electron/web-search')
 
 const root = process.env.TV_PUBLIC_AI_TEST_ROOT

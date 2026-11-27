@@ -5,9 +5,11 @@ import { mascotCleaning } from '../utils/mascot-activity.mjs'
 import { scanPercent } from '../utils/scan-percent.mjs'
 import { locatePath } from '../utils/file-actions.mjs'
 import { groupCleanupExclusions } from '../utils/cleanup-exclusion-groups.mjs'
-import { skippedCleanupMessage } from '../utils/cleanup-skipped.mjs'
+import { groupDailyRows, isDailyCleanupRule } from '../utils/daily-cleanup-groups.mjs'
+import FileActionMenu from '../components/FileActionMenu.vue'
 import LocalExplainButton from '../components/LocalExplainButton.vue'
 import FeatureGraphic from '../components/FeatureGraphic.vue'
+import CleanupSuccessCard from '../components/CleanupSuccessCard.vue'
 
 const props = defineProps({
   drives: { type: Array, required: true },
@@ -40,8 +42,188 @@ const errorMessage = ref('')
 const activeScanId = ref(null)
 const cancelling = ref(false)
 const cleaning = ref(false)
+const cancellingCleanup = ref(false)
+const canCancelCleanup = Boolean(window.trashVoidAPI?.cancelDailyCleanup)
 const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
+watch(cleaning, active => { if (!active) cancellingCleanup.value = false })
+
+async function cancelCleanup() {
+  if (!cleaning.value || cancellingCleanup.value) return
+  cancellingCleanup.value = true
+  try {
+    if (!await window.trashVoidAPI?.cancelDailyCleanup()) cancellingCleanup.value = false
+  } catch (error) {
+    cancellingCleanup.value = false
+    if (cleaning.value) ElMessage.error(error?.message || '未能请求取消，请重试。')
+  }
+}
 const cleanupOutcome = ref(null)
+const celebrateOpen = ref(false)
+const celebrateStats = ref({ bytes: 0, count: 0, totalFreedBytes: 0, deleteMode: 'recycle' })
+const TOTAL_FREED_KEY = 'trashvoid-total-freed-bytes-v1'
+const CELEBRATE_HOLD_MS = 12000
+let celebrateTimer = null
+let celebrateHovered = false
+function clearCelebrateTimer() {
+  if (celebrateTimer) { clearTimeout(celebrateTimer); celebrateTimer = null }
+}
+function scheduleCelebrateDismiss() {
+  clearCelebrateTimer()
+  if (!celebrateOpen.value || celebrateHovered) return
+  celebrateTimer = setTimeout(() => { celebrateOpen.value = false; celebrateTimer = null }, CELEBRATE_HOLD_MS)
+}
+function closeCelebrate() {
+  clearCelebrateTimer()
+  celebrateHovered = false
+  celebrateOpen.value = false
+}
+function pauseCelebrate() {
+  celebrateHovered = true
+  clearCelebrateTimer()
+}
+function resumeCelebrate() {
+  celebrateHovered = false
+  scheduleCelebrateDismiss()
+}
+watch(cleaning, active => { if (active) closeCelebrate() })
+watch(cleanupOutcome, outcome => {
+  // Keep the celebration card visible even if a background audit refresh clears
+  // cleanupOutcome right after cleanup finishes; close only via user click,
+  // hover-aware timeout, or the start of a new cleanup.
+  if (!outcome || outcome.cancelled || outcome.single || !(outcome.count > 0) || !(outcome.bytes > 0)) return
+  let previousTotal = 0
+  try { previousTotal = Math.max(0, Number(localStorage.getItem(TOTAL_FREED_KEY)) || 0) } catch {}
+  const nextTotal = previousTotal + Number(outcome.bytes || 0)
+  try { localStorage.setItem(TOTAL_FREED_KEY, String(nextTotal)) } catch {}
+  celebrateStats.value = {
+    bytes: Number(outcome.bytes) || 0,
+    count: Number(outcome.count) || 0,
+    totalFreedBytes: nextTotal,
+    deleteMode: outcome.deleteMode === 'direct' ? 'direct' : 'recycle'
+  }
+  celebrateOpen.value = true
+  scheduleCelebrateDismiss()
+})
+
+// ---- AI cache discovery dialog ------------------------------------------
+const AI_PROVIDER_LABELS = {
+  codex: 'Codex',
+  doubao: '豆包',
+  workbuddy: 'WorkBuddy',
+  dsh: 'DeepSeek Harness (DSH)',
+  claude: 'Claude Code',
+  custom: '自定义助手'
+}
+const aiDiscoveryAvailable = Boolean(window.trashVoidAPI?.discoverAiCaches)
+const aiDiscoverOpen = ref(false)
+const aiDiscoverBusy = ref(false)
+const aiDiscoverSaving = ref(false)
+const aiDiscoverError = ref('')
+const aiDiscoverResult = ref(null)
+const aiSelectedIds = ref(new Set())
+const customAiRules = ref([])
+let aiDiscoverRequestId = ''
+
+function currentAiProvider() {
+  let id = 'codex'
+  let customPort
+  try {
+    id = localStorage.getItem('trashvoid-assistant-provider') || 'codex'
+    const rawPort = Number(localStorage.getItem('trashvoid-custom-assistant-port'))
+    if (Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535) customPort = rawPort
+  } catch {}
+  return { id, name: AI_PROVIDER_LABELS[id] || id, customPort }
+}
+const aiProviderName = ref(currentAiProvider().name)
+
+async function loadSavedCustomRules() {
+  if (!window.trashVoidAPI?.listCustomCleanupRules) return
+  try {
+    const list = await window.trashVoidAPI.listCustomCleanupRules()
+    customAiRules.value = Array.isArray(list) ? list : []
+  } catch {}
+}
+
+async function openAiDiscovery() {
+  aiProviderName.value = currentAiProvider().name
+  aiDiscoverError.value = ''
+  aiDiscoverOpen.value = true
+  await loadSavedCustomRules()
+}
+
+async function startAiCacheDiscovery() {
+  const api = window.trashVoidAPI
+  if (!api?.discoverAiCaches || aiDiscoverBusy.value) return
+  const provider = currentAiProvider()
+  aiProviderName.value = provider.name
+  aiDiscoverBusy.value = true
+  aiDiscoverError.value = ''
+  aiDiscoverResult.value = null
+  aiSelectedIds.value = new Set()
+  const reqId = aiDiscoverRequestId = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-0000-4000-8000-000000000000`)
+  try {
+    const result = await api.discoverAiCaches(reqId, provider.id, provider.id === 'custom' ? provider.customPort : undefined)
+    if (reqId !== aiDiscoverRequestId) return
+    aiDiscoverResult.value = result
+    aiSelectedIds.value = new Set((result?.approved || []).map(item => item.ruleId))
+  } catch (error) {
+    if (reqId === aiDiscoverRequestId) aiDiscoverError.value = error?.message || 'AI 发现缓存未能完成，请检查 AI 助手连接后重试。'
+  } finally {
+    if (reqId === aiDiscoverRequestId) aiDiscoverBusy.value = false
+  }
+}
+
+function cancelAiDiscovery() {
+  if (!aiDiscoverBusy.value) return
+  const reqId = aiDiscoverRequestId
+  aiDiscoverRequestId = ''
+  aiDiscoverBusy.value = false
+  window.trashVoidAPI?.cancelAiCacheDiscovery?.(reqId)
+}
+
+function toggleAiPick(ruleId) {
+  const next = new Set(aiSelectedIds.value)
+  if (next.has(ruleId)) next.delete(ruleId)
+  else next.add(ruleId)
+  aiSelectedIds.value = next
+}
+
+async function savePickedAiCaches() {
+  const api = window.trashVoidAPI
+  const ids = [...aiSelectedIds.value]
+  if (!api?.saveCustomCleanupRules || !ids.length || aiDiscoverSaving.value) return
+  aiDiscoverSaving.value = true
+  aiDiscoverError.value = ''
+  try {
+    const saved = await api.saveCustomCleanupRules(ids)
+    customAiRules.value = Array.isArray(saved?.rules) ? saved.rules : customAiRules.value
+    aiDiscoverResult.value = null
+    aiSelectedIds.value = new Set()
+    aiDiscoverOpen.value = false
+    ElMessage.success(`已加入 ${saved?.addedCount || ids.length} 项缓存到「可选」，正在同步清单…`)
+    await refreshAudit()
+  } catch (error) {
+    aiDiscoverError.value = error?.message || '未能保存缓存规则，请重试。'
+  } finally {
+    aiDiscoverSaving.value = false
+  }
+}
+
+async function removeSavedAiRule(ruleId) {
+  const api = window.trashVoidAPI
+  if (!api?.removeCustomCleanupRule || aiDiscoverSaving.value) return
+  aiDiscoverSaving.value = true
+  try {
+    const next = await api.removeCustomCleanupRule(ruleId)
+    customAiRules.value = Array.isArray(next) ? next : customAiRules.value.filter(r => r.id !== ruleId)
+    ElMessage.success('已从日常清理中移除该自定义缓存规则')
+    await refreshAudit()
+  } catch (error) {
+    ElMessage.error(error?.message || '未能移除规则，请重试。')
+  } finally {
+    aiDiscoverSaving.value = false
+  }
+}
 const audit = ref(null)
 const auditBusy = ref(false)
 let previewTimer = null
@@ -76,13 +258,12 @@ const scanPercentNow = computed(() => Math.round(progress.value))
 // wins over the audit preview because it carries per-item ids; the audit is
 // what the page shows on a cold start, before anything was scanned.
 const indexedGroups = computed(() => (props.indexedCleanup?.summary?.groups || [])
-  .filter(group => Number(group.bytes) > 0 || Number(group.count) > 0))
+  .filter(group => (Number(group.bytes) > 0 || Number(group.count) > 0) && isDailyCleanupRule(group)))
 
 const source = computed(() => {
-  if (audit.value && (!currentScanReady.value || Date.parse(audit.value.scannedAt) >= Number(props.scanAt || 0))) return 'audit'
-  if (currentScanReady.value && props.indexedCleanup?.token && indexedGroups.value.length) return 'indexed'
-  if (currentScanReady.value && (props.groups || []).length) return 'scan'
-  if (audit.value) return 'audit'
+  const saved = audit.value?.stale ? null : audit.value
+  if (currentScanReady.value) return props.indexedCleanup?.token ? 'indexed' : 'scan'
+  if (saved) return 'audit'
   return null
 })
 
@@ -101,6 +282,8 @@ const scanRows = computed(() => {
       const row = {
         key: `${group.key}:${item.id ?? item.path ?? item.name}`,
         id: item.id,
+        ruleId: item.ruleId || '',
+        category: item.ruleCategory || item.category || '',
         name: item.name,
         path: item.path,
         bytes: bytesOf(item),
@@ -108,8 +291,9 @@ const scanRows = computed(() => {
         kind: group.key === 'forbidden' ? 'keep' : (group.key === 'safe' ? 'safe' : 'caution'),
         reason: item.plainSummary || item.summary || item.result || item.what || fallback
       }
-      if (group.key === 'safe') primary.push(row)
-      else if (group.key === 'forbidden') keep.push({ ...row, reason: item.plainSummary || item.result || KEEP_REASON })
+      if (group.key === 'forbidden') keep.push({ ...row, reason: item.plainSummary || item.result || KEEP_REASON })
+      else if (!isDailyCleanupRule(row)) continue
+      else if (group.key === 'safe') primary.push(row)
       else optional.push(row)
     }
   }
@@ -122,19 +306,24 @@ const auditRows = computed(() => {
   for (const group of audit.value?.groups || []) {
     const target = group.key === 'safe' ? primary : optional
     for (const item of group.items || []) {
-      target.push({
+      const row = {
         key: `audit:${item.id ?? item.path ?? item.name}`,
         id: item.id,
+        ruleId: item.ruleId || '',
+        appName: item.appName || '',
+        category: item.category || '',
         name: item.name,
         path: item.path,
         bytes: bytesOf(item),
         count: 1,
         kind: group.key === 'safe' ? 'safe' : 'caution',
         fileCount: item.fileCount,
-        reason: (item.summary || item.result || item.what || (group.key === 'safe' ? RULE_CACHE_REASON : '需你确认：确认不再需要再清理。'))
+        reason: (item.what || item.summary || item.result || (group.key === 'safe' ? RULE_CACHE_REASON : '需你确认：确认不再需要再清理。'))
           + (item.busy ? ` 其中 ${Number(item.busy).toLocaleString('zh-CN')} 个正在被使用，已跳过。` : '')
           + (item.partial ? ' 部分内容未能读取，仅列出已确认的文件。' : '')
-      })
+      }
+      if (!isDailyCleanupRule(row)) continue
+      target.push(row)
     }
   }
   return { primary, optional }
@@ -150,6 +339,9 @@ const primaryRows = computed(() => {
     return kept(indexedGroups.value.filter(group => group.risk === 'safe').map(group => ({
       key: group.key,
       groupKey: group.key,
+      ruleId: group.ruleId || '',
+      appName: group.appName || '',
+      category: group.category || '',
       name: group.label,
       path: group.root || '',
       bytes: Number(group.bytes) || 0,
@@ -159,7 +351,7 @@ const primaryRows = computed(() => {
     })))
   }
   if (source.value === 'scan') return kept(scanRows.value.primary)
-  return kept(auditRows.value.primary)
+  return source.value === 'audit' ? kept(auditRows.value.primary) : []
 })
 
 const optionalRows = computed(() => {
@@ -167,6 +359,9 @@ const optionalRows = computed(() => {
     return kept(indexedGroups.value.filter(group => group.risk === 'caution').map(group => ({
       key: group.key,
       groupKey: group.key,
+      ruleId: group.ruleId || '',
+      appName: group.appName || '',
+      category: group.category || '',
       name: group.label,
       path: group.root || '',
       bytes: Number(group.bytes) || 0,
@@ -176,7 +371,7 @@ const optionalRows = computed(() => {
     })))
   }
   if (source.value === 'scan') return kept(scanRows.value.optional)
-  return kept(auditRows.value.optional)
+  return source.value === 'audit' ? kept(auditRows.value.optional) : []
 })
 
 const keepRows = computed(() => (source.value === 'scan' ? kept(scanRows.value.keep) : []))
@@ -184,23 +379,62 @@ const keepRows = computed(() => (source.value === 'scan' ? kept(scanRows.value.k
 const excluded = ref(new Set())
 const picked = ref(new Set())
 const expanded = ref({ primary: false, optional: false, keep: false })
+const openBundles = ref(new Set())
 const itemsOpen = ref({ primary: false, optional: false, keep: false })
 const detailItems = ref({})
-const reasonOpen = ref(new Set())
 const itemDeleting = ref(false)
 
 watch(source, (next, previous) => {
   excluded.value = new Set()
   picked.value = new Set()
   expanded.value = { primary: false, optional: false, keep: false }
+  openBundles.value = new Set()
   itemsOpen.value = { primary: false, optional: false, keep: false }
   detailItems.value = {}
-  reasonOpen.value = new Set()
   removedKeys.value = new Set()
   // A finished cleanup clears the scan data in the parent, so the source turns
   // empty right after a run: keep the result note for that transition.
   if (next && next !== previous) cleanupOutcome.value = null
 })
+
+function isBundleOpen(key) { return openBundles.value.has(key) }
+function toggleBundleOpen(key) {
+  const next = new Set(openBundles.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  openBundles.value = next
+}
+
+function bundleState(bundle, checkFn) {
+  const checked = bundle.items.filter(checkFn).length
+  return {
+    all: checked > 0 && checked === bundle.items.length,
+    some: checked > 0 && checked < bundle.items.length,
+    checked
+  }
+}
+
+function togglePrimaryBundle(bundle) {
+  if (busy.value) return
+  const allChecked = bundle.items.every(primaryChecked)
+  const next = new Set(excluded.value)
+  for (const row of bundle.items) {
+    if (allChecked) next.add(row.key)
+    else next.delete(row.key)
+  }
+  excluded.value = next
+}
+
+function toggleOptionalBundle(bundle) {
+  if (busy.value) return
+  const allChecked = bundle.items.every(optionalChecked)
+  const next = new Set(picked.value)
+  for (const row of bundle.items) {
+    if (allChecked) next.delete(row.key)
+    else next.add(row.key)
+  }
+  picked.value = next
+}
 
 function primaryChecked(row) { return !excluded.value.has(row.key) }
 function optionalChecked(row) { return picked.value.has(row.key) }
@@ -222,6 +456,16 @@ function toggleOptional(row) {
 const selectedPrimary = computed(() => primaryRows.value.filter(primaryChecked))
 const selectedOptional = computed(() => optionalRows.value.filter(optionalChecked))
 const selectedRows = computed(() => [...selectedPrimary.value, ...selectedOptional.value])
+const selectableRowCount = computed(() => primaryRows.value.length + optionalRows.value.length)
+const allSelected = computed(() => selectableRowCount.value > 0 && selectedRows.value.length === selectableRowCount.value)
+
+function toggleAllCleanupRows() {
+  if (busy.value || !selectableRowCount.value) return
+  const clear = allSelected.value
+  excluded.value = new Set(clear ? primaryRows.value.map(row => row.key) : [])
+  picked.value = new Set(clear ? [] : optionalRows.value.map(row => row.key))
+}
+
 const selectedCount = computed(() => selectedRows.value.reduce((sum, row) => sum + (Number(row.count) || 1), 0))
 // A row is a rule, not a file; the confirmation shows files so the time estimate
 // has to be built from the file counts behind those rows.
@@ -232,8 +476,10 @@ function shownRows(rows, key) {
   return expanded.value[key] ? rows : rows.slice(0, LIMITS[key])
 }
 
-const shownPrimary = computed(() => shownRows(primaryRows.value, 'primary'))
-const shownOptional = computed(() => shownRows(optionalRows.value, 'optional'))
+const primaryBundles = computed(() => groupDailyRows(primaryRows.value, 'safe'))
+const optionalBundles = computed(() => groupDailyRows(optionalRows.value, 'caution'))
+const shownPrimary = computed(() => shownRows(primaryBundles.value, 'primary'))
+const shownOptional = computed(() => shownRows(optionalBundles.value, 'optional'))
 const shownKeep = computed(() => shownRows(keepRows.value, 'keep'))
 const hiddenCount = (rows, key) => Math.max(0, rows.length - LIMITS[key])
 
@@ -249,17 +495,6 @@ function rowsOf(key) {
 
 function sectionBytes(key) {
   return rowsOf(key).reduce((sum, row) => sum + (Number(row.bytes) || 0), 0)
-}
-
-// The reason column keeps short text on one line and lets mid-length text use
-// a second line. Anything longer is clamped and can be opened per row.
-const REASON_LIMIT = 46
-function reasonLong(row) { return String(row.reason || '').length > REASON_LIMIT }
-function toggleReason(row) {
-  const next = new Set(reasonOpen.value)
-  if (next.has(row.key)) next.delete(row.key)
-  else next.add(row.key)
-  reasonOpen.value = next
 }
 
 // Inline expansion shows one group's concrete files in place. The indexed plan
@@ -331,18 +566,22 @@ async function deleteOne(item) {
   errorMessage.value = ''
   try {
     if (origin !== source.value || (origin === 'audit' && auditToken !== audit.value?.token)) throw Error('审查清单已更新，请查看最新内容后再确认。')
+    let result
     if (source.value === 'indexed') {
-      await api.cleanupIndexedItem(props.indexedCleanup.token, item.path)
+      result = await api.cleanupIndexedItem(props.indexedCleanup.token, item.path)
     } else if (source.value === 'scan') {
-      await api.cleanup(props.scanToken, [item.id], item.kind === 'caution')
+      result = await api.cleanup(props.scanToken, [item.id], item.kind === 'caution')
     } else if (source.value === 'audit') {
       await runAuditCleanup([item.id], 'recycle')
       return
     } else {
       return
     }
-    removedKeys.value = new Set([...removedKeys.value, item.key])
-    cleanupOutcome.value = { bytes: Number(item.bytes) || 0, count: 1, failed: 0, results: [], deleteMode: 'recycle', single: true }
+    if (result?.count > 0) removedKeys.value = new Set([...removedKeys.value, item.key])
+    cleanupOutcome.value = {
+      bytes: Number(result?.bytes) || 0, count: Number(result?.count) || 0, failed: Number(result?.failed) || 0,
+      skipped: result?.skipped || [], results: result?.results || [], deleteMode: 'recycle', single: true
+    }
   } catch (error) {
     errorMessage.value = error?.message || '这一项没有删除成功。'
   } finally {
@@ -373,7 +612,7 @@ function formatStamp(value) {
 
 const scannedAt = computed(() => {
   if (source.value === 'scan' || source.value === 'indexed') return props.scanAt || 0
-  const stamp = audit.value?.scannedAt
+  const stamp = source.value === 'audit' ? audit.value?.scannedAt : null
   return stamp ? Date.parse(stamp) : 0
 })
 
@@ -400,6 +639,8 @@ const primaryLabel = computed(() => {
 })
 
 const refreshLabel = computed(() => auditBusy.value ? '正在审查…' : scanning.value ? '正在扫描…' : '重新审查')
+const refreshAnimating = computed(() => auditBusy.value || scanning.value)
+const primaryAnimating = computed(() => cleaning.value || refreshAnimating.value)
 
 // Windows-only files (system components, elevated caches) can be skipped by
 // TrashVoid itself. Only offer the system settings entry after such a run.
@@ -409,34 +650,19 @@ const statusNote = computed(() => {
   if (errorMessage.value) return { tone: 'error', text: errorMessage.value }
   if (cleanupOutcome.value) {
     const mode = cleanupOutcome.value.deleteMode === 'direct' ? 'direct' : 'recycle'
-    const failed = cleanupOutcome.value.failed || 0
-    const reasons = (cleanupOutcome.value.errors || []).filter(Boolean).map(reason => {
-      const line = String(reason).replace(/\s+/g, ' ').trim()
-      return line.length > 160 ? line.slice(0, 160) + '…' : line
-    })
-    const why = failed > 0 && reasons.length ? ` 有 ${failed} 项没处理：${reasons.join('；')}。` : ''
-    const skipText = skippedCleanupMessage(cleanupOutcome.value.skipped)
-    const skipSuffix = skipText ? ` ${skipText}` : ''
-    if (cleanupOutcome.value.count > 0) {
-      const skipped = failed > 0 && !why ? `，另有 ${failed} 项已安全跳过` : ''
-      const size = formatBytes(cleanupOutcome.value.bytes)
-      return {
-        tone: 'done',
-        text: mode === 'direct'
-          ? `已永久删除 ${size}（${cleanupOutcome.value.count} 项）${skipped}。${why}${skipSuffix}`
-          : `已放入回收站 ${size}（${cleanupOutcome.value.count} 项）${skipped}。${why}${skipSuffix}`
-      }
-    }
-    return {
-      tone: 'note',
-      text: (failed > 0
-        ? (why ? `${why.trim()} 原文件均已保留。` : `${failed} 项正在使用或未通过安全复核，原文件均已保留。`)
-        : (mode === 'direct' ? '这次没有删除任何文件。' : '这次没有移动任何文件。')) + skipSuffix
-    }
+    const skipped = (cleanupOutcome.value.failed || 0) + (cleanupOutcome.value.skipped || []).length
+    const prefix = cleanupOutcome.value.cancelled ? '已停止清理。' : ''
+    const count = cleanupOutcome.value.count || 0
+    const result = count
+      ? `${mode === 'direct' ? '已永久删除' : '已放入回收站'} ${formatBytes(cleanupOutcome.value.bytes)}（${count.toLocaleString()} 项）。`
+      : ''
+    const pending = skipped ? `这次清理跳过了 ${skipped.toLocaleString()} 个文件，这些文件仍占用空间。` : ''
+    const text = prefix + result + pending
+    return { tone: count ? 'done' : 'note', text: text || '这次没有处理文件。' }
   }
   if (props.ruleError) return { tone: 'error', text: '安全规则需要重新加载，未经规则确认的内容不会出现在可清理内容里。' }
   if (props.stale) return { tone: 'note', text: '磁盘内容已经变化，下面是可以重新审查的内容。' }
-  if (source.value === 'audit' && audit.value?.stale) return { tone: 'note', text: '文件已经变化，清单更新后即可清理，也可以点「重新审查」立即更新。' }
+  if (!currentScanReady.value && audit.value?.stale) return { tone: 'note', text: '文件已经变化，请点「重新审查」更新清单。' }
   if (source.value === 'audit' && audit.value?.partial) return { tone: 'note', text: '部分内容尚未检查完成，当前只列出已确认的文件。' }
   if (props.partial && currentScanReady.value) return { tone: 'note', text: '部分受保护文件夹没能统计完成，这次只处理已确认的内容。' }
   return null
@@ -457,9 +683,7 @@ function estimateText(mode) {
 
 function openConfirm() {
   if (busy.value || !selectedRows.value.length) return
-  // Cautious items are recycle-only, so switching away from direct keeps the
-  // sheet honest when the selection changes between two runs.
-  if (cautionSelected.value) deleteMode.value = 'recycle'
+  deleteMode.value = 'recycle'
   errorMessage.value = ''
   confirmOpen.value = true
 }
@@ -470,7 +694,7 @@ async function runConfirmedCleanup() {
   if (busy.value) return
   const picks = selectedRows.value
   if (!picks.length) { confirmOpen.value = false; return }
-  const mode = cautionSelected.value ? 'recycle' : deleteMode.value
+  const mode = deleteMode.value
   confirmOpen.value = false
   const allowCaution = picks.some(row => row.kind === 'caution')
   if (source.value === 'indexed' && props.indexedCleanup?.token) {
@@ -496,10 +720,11 @@ async function runAuditCleanup(ids, deleteModeValue = 'recycle') {
   errorMessage.value = ''
   try {
     const result = await api.auditCleanup(targetIds, deleteModeValue, audit.value?.token)
-    audit.value = await api.lastQuickAudit?.(props.drive) || null
+    invalidateDisplayedAudit()
     const skipped = Array.isArray(result?.skipped) ? result.skipped : []
     if (result?.count || skipped.length) {
       cleanupOutcome.value = {
+        cancelled: result?.status === 'cancelled',
         count: result?.count || 0,
         bytes: result?.bytes || 0,
         failed: result?.failed || 0,
@@ -511,6 +736,7 @@ async function runAuditCleanup(ids, deleteModeValue = 'recycle') {
       emit('quick-cleanup-done', cleanupOutcome.value)
     } else {
       cleanupOutcome.value = {
+        cancelled: result?.status === 'cancelled',
         count: 0,
         bytes: 0,
         failed: result?.failed || 0,
@@ -532,9 +758,10 @@ async function loadAudit(refresh = false) {
   if (!api?.runQuickAudit || auditBusy.value) return
   auditBusy.value = true
   const drive = props.drive
+  const revision = auditRevision
   try {
     const result = refresh ? await api.runQuickAudit(drive) : (await api.lastQuickAudit?.(drive) || await api.runQuickAudit(drive))
-    if (!auditUnmounted && drive === props.drive) audit.value = result
+    if (!auditUnmounted && drive === props.drive && revision === auditRevision) audit.value = result
   } catch (error) {
     if (!auditUnmounted && drive === props.drive) errorMessage.value = error?.message || '这次审查没有完成，请稍后再试。'
   } finally {
@@ -542,15 +769,24 @@ async function loadAudit(refresh = false) {
     if (!auditUnmounted && drive !== props.drive) loadAudit(false)
   }
 }
+let auditRevision = 0
+function invalidateDisplayedAudit() {
+  auditRevision++
+  if (audit.value) audit.value = { ...audit.value, stale: true }
+}
 function refreshSavedAudit() { if (!busy.value && !confirmOpen.value) loadAudit(false) }
 
-// The page has no scan button any more, so "重新审查" refreshes the audit. On a
-// runtime without the audit API (browser preview, fixtures) the verified scan
-// stays the fallback and still feeds the parent through scan-done.
+// A desktop manual refresh needs the scoped scan and its per-file index.
+// The budgeted audit remains the startup and background preview.
 async function refreshAudit() {
   if (busy.value) return
   errorMessage.value = ''
   cleanupOutcome.value = null
+  if (isElectronRuntime && window.trashVoidAPI?.scanDrive) {
+    invalidateDisplayedAudit()
+    startScan()
+    return
+  }
   if (window.trashVoidAPI?.runQuickAudit) { await loadAudit(true); return }
   startScan()
 }
@@ -722,8 +958,9 @@ async function startQuickCleanup(itemIds, allowCaution = false, deleteModeValue 
       return
     }
 
-    cleanupProgress.value = { completed: itemIds.length, total: itemIds.length, name: '' }
+    if (result.status !== 'cancelled') cleanupProgress.value = { completed: itemIds.length, total: itemIds.length, name: '' }
     cleanupOutcome.value = {
+      cancelled: result.status === 'cancelled',
       bytes: Number(result.bytes) || 0,
       count: Number(result.count) || 0,
       failed: Number(result.failed) || 0,
@@ -733,6 +970,7 @@ async function startQuickCleanup(itemIds, allowCaution = false, deleteModeValue 
       restoreCount: Number(result.restoreCount) || 0,
       deleteMode: result.deleteMode === 'direct' ? 'direct' : deleteModeValue
     }
+    invalidateDisplayedAudit()
     emit('quick-cleanup-done', cleanupOutcome.value)
   } catch {
     errorMessage.value = deleteModeValue === 'direct'
@@ -769,8 +1007,9 @@ async function startIndexedCleanup(rows, allowCaution = false, deleteModeValue =
       emit('scan-invalid')
       return
     }
-    cleanupProgress.value = { completed: total, total, name: '' }
+    if (result.status !== 'cancelled') cleanupProgress.value = { completed: total, total, name: '' }
     cleanupOutcome.value = {
+      cancelled: result.status === 'cancelled',
       bytes: Number(result.bytes) || 0,
       count: Number(result.count) || 0,
       failed: Number(result.failed) || 0,
@@ -780,6 +1019,7 @@ async function startIndexedCleanup(rows, allowCaution = false, deleteModeValue =
       restoreCount: Number(result.restoreCount) || 0,
       deleteMode: result.deleteMode === 'direct' ? 'direct' : deleteModeValue
     }
+    invalidateDisplayedAudit()
     emit('quick-cleanup-done', cleanupOutcome.value)
   } catch (failure) {
     errorMessage.value = failure?.message || '清理没有完成，请稍后重试。'
@@ -871,6 +1111,7 @@ onMounted(() => {
     audit.value = result
   })
   stopFileChanges = window.trashVoidAPI?.onFilesChanged?.(() => {
+    invalidateDisplayedAudit()
     if (scanning.value || scanReadyTimer) { cancelScan(); errorMessage.value = '文件已经变化，请重新审查。' }
   })
   loadAudit(false)
@@ -896,6 +1137,8 @@ onBeforeUnmount(() => {
   stopScanProgress?.()
   stopIndexProgress?.()
   unlistenCleanupProgress()
+  clearCelebrateTimer()
+  cancelAiDiscovery()
   mascotCleaning.value = false
 })
 
@@ -925,50 +1168,134 @@ watch(() => props.drive, () => {
     </p>
 
     <div class="daily-workbench">
-    <FeatureGraphic class="daily-visual" mode="clean" :value="formatBytes(selectedBytes)" :detail="`${selectedCount} 项已选 · 先确认，再清理`" :busy="busy" />
+    <FeatureGraphic class="daily-visual" mode="clean" :cleaning="cleaning" :value="formatBytes(selectedBytes)" :detail="`${selectedCount} 个文件已选 · 先确认，再清理`" :busy="busy" />
     <div class="daily-list-pane">
       <header class="daily-list-toolbar"><h2>清理清单</h2>
-        <button v-if="!primaryRows.length" class="refresh-action" type="button" :disabled="busy" @click="refreshAudit">{{ refreshLabel }}</button>
-        <button v-else class="refresh-action" type="button" :disabled="busy" @click="refreshAudit">{{ refreshLabel }}</button>
+        <div class="daily-toolbar-actions">
+          <button class="quiet-action" type="button" :disabled="busy || !selectableRowCount" @click="toggleAllCleanupRows">
+            {{ allSelected ? '取消全选' : '全选' }}
+          </button>
+          <button v-if="aiDiscoveryAvailable" class="quiet-action ai-discover-action" type="button" :disabled="busy" @click="openAiDiscovery">AI 发现缓存</button>
+          <button v-if="ignoreAvailable" class="quiet-action ignore-action" type="button" :disabled="busy" @click="manageIgnored">管理忽略项</button>
+          <button class="refresh-action" type="button" :disabled="busy" :aria-label="refreshLabel" @click="refreshAudit">
+            {{ refreshAnimating ? refreshLabel.replace(/…$/, '') : refreshLabel }}<span v-if="refreshAnimating" class="daily-button-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        </div>
       </header>
-    <section class="daily-groups" :class="{ dense: primaryRows.length + optionalRows.length + keepRows.length > 5 }" tabindex="0" aria-label="可滚动清理清单">
-      <section v-if="primaryRows.length" class="daily-group" aria-labelledby="daily-primary-title">
+    <section class="daily-groups" :class="{ dense: primaryBundles.length + optionalBundles.length + keepRows.length > 5 }" tabindex="0" aria-label="可滚动清理清单">
+      <section v-if="primaryBundles.length" class="daily-group" aria-labelledby="daily-primary-title">
         <header class="daily-group-head">
           <h2 id="daily-primary-title">首要清理</h2>
-          <span class="daily-group-meta">{{ primaryRows.length }} 类 · {{ formatBytes(sectionBytes('primary')) }}</span>
+          <span class="daily-group-meta">{{ primaryBundles.length }} 类 · {{ formatBytes(sectionBytes('primary')) }}</span>
         </header>
         <div class="daily-rows">
-          <label v-for="row in shownPrimary" :key="row.key" class="daily-row" :class="{ picked: primaryChecked(row) }">
-            <input class="daily-check" type="checkbox" :checked="primaryChecked(row)" :disabled="busy" @change="togglePrimary(row)" />
-            <span class="daily-name" :title="row.path || row.name">{{ row.name }}</span>
-            <span class="daily-size">{{ formatBytes(row.bytes) }}</span>
-            <span class="daily-reason-cell"><button class="daily-reason-toggle" type="button" :aria-expanded="reasonOpen.has(row.key)" @click.prevent.stop="toggleReason(row)">{{ row.kind === 'caution' ? '需确认 · 用途与建议' : row.kind === 'keep' ? '建议保留 · 用途与建议' : '用途与建议' }}</button><span v-if="reasonOpen.has(row.key)" class="daily-reason open">{{ row.reason }}</span></span>
-            <button v-if="row.path" class="daily-locate" type="button" :disabled="busy" @click.prevent.stop="locatePath(row.path)">位置</button>
-            <button v-if="row.path" class="daily-locate" type="button" :disabled="busy" @click.prevent.stop="ignoreRow(row)">忽略</button>
-          </label>
+          <template v-for="entry in shownPrimary" :key="entry.key">
+            <div v-if="!entry.isBundle" class="daily-row" :class="{ picked: primaryChecked(entry.item) }">
+              <input :id="'daily-' + entry.item.key" class="daily-check" type="checkbox" :checked="primaryChecked(entry.item)" :disabled="busy" @change="togglePrimary(entry.item)" />
+              <label class="daily-name" :for="'daily-' + entry.item.key" :title="entry.item.path || entry.item.name">{{ entry.item.name }}</label>
+              <span class="daily-size">{{ formatBytes(entry.item.bytes) }}</span>
+              <FileActionMenu v-if="entry.item.path" :context="entry.item.name">
+                <button type="button" :disabled="busy" @click="locatePath(entry.item.path)">位置</button>
+                <LocalExplainButton :path="entry.item.path" :category="source === 'scan' ? null : entry.item" label="识别" :disabled="busy" />
+                <button type="button" :disabled="busy" @click="ignoreRow(entry.item)">忽略</button>
+              </FileActionMenu>
+            </div>
+            <div v-else class="daily-bundle" :class="{ open: isBundleOpen(entry.key) }">
+              <div class="daily-row daily-bundle-row" :class="{ picked: bundleState(entry, primaryChecked).all || bundleState(entry, primaryChecked).some }">
+                <input
+                  :id="'daily-bundle-' + entry.key"
+                  class="daily-check"
+                  type="checkbox"
+                  :checked="bundleState(entry, primaryChecked).all"
+                  :indeterminate.prop="bundleState(entry, primaryChecked).some"
+                  :disabled="busy"
+                  :aria-label="entry.label"
+                  @change="togglePrimaryBundle(entry)"
+                />
+                <button type="button" class="daily-bundle-title" :aria-expanded="isBundleOpen(entry.key)" @click="toggleBundleOpen(entry.key)">
+                  <span class="daily-name" :title="entry.label">{{ entry.label }}</span>
+                  <span class="daily-bundle-count">{{ entry.items.length }} 项</span>
+                </button>
+                <span class="daily-size">{{ formatBytes(entry.bytes) }}</span>
+                <button type="button" class="daily-bundle-toggle" :aria-expanded="isBundleOpen(entry.key)" @click="toggleBundleOpen(entry.key)">
+                  {{ isBundleOpen(entry.key) ? '收起' : '明细' }}
+                </button>
+              </div>
+              <div v-if="isBundleOpen(entry.key)" class="daily-bundle-children">
+                <div v-for="row in entry.items" :key="row.key" class="daily-row daily-bundle-child" :class="{ picked: primaryChecked(row) }">
+                  <input :id="'daily-' + row.key" class="daily-check" type="checkbox" :checked="primaryChecked(row)" :disabled="busy" @change="togglePrimary(row)" />
+                  <label class="daily-name" :for="'daily-' + row.key" :title="row.path || row.name">{{ row.name }}</label>
+                  <span class="daily-size">{{ formatBytes(row.bytes) }}</span>
+                  <FileActionMenu v-if="row.path" :context="row.name">
+                    <button type="button" :disabled="busy" @click="locatePath(row.path)">位置</button>
+                    <LocalExplainButton :path="row.path" :category="source === 'scan' ? null : row" label="识别" :disabled="busy" />
+                    <button type="button" :disabled="busy" @click="ignoreRow(row)">忽略</button>
+                  </FileActionMenu>
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
-                <button v-if="hiddenCount(primaryRows, 'primary')" class="daily-more" type="button" @click="toggleExpanded('primary')">
-          {{ expanded.primary ? '收起' : `还有 ${hiddenCount(primaryRows, 'primary')} 类` }}
+        <button v-if="hiddenCount(primaryBundles, 'primary')" class="daily-more" type="button" @click="toggleExpanded('primary')">
+          {{ expanded.primary ? '收起' : `还有 ${hiddenCount(primaryBundles, 'primary')} 类` }}
         </button>
       </section>
 
-      <section v-if="optionalRows.length" class="daily-group" aria-labelledby="daily-optional-title">
+      <section v-if="optionalBundles.length" class="daily-group" aria-labelledby="daily-optional-title">
         <header class="daily-group-head">
           <h2 id="daily-optional-title">可选</h2>
-          <span class="daily-group-meta">{{ optionalRows.length }} 类 · {{ formatBytes(sectionBytes('optional')) }}</span>
+          <span class="daily-group-meta">{{ optionalBundles.length }} 类 · {{ formatBytes(sectionBytes('optional')) }}</span>
         </header>
         <div class="daily-rows">
-          <label v-for="row in shownOptional" :key="row.key" class="daily-row" :class="{ picked: optionalChecked(row) }">
-            <input class="daily-check" type="checkbox" :checked="optionalChecked(row)" :disabled="busy" @change="toggleOptional(row)" />
-            <span class="daily-name" :title="row.path || row.name">{{ row.name }}</span>
-            <span class="daily-size">{{ formatBytes(row.bytes) }}</span>
-            <span class="daily-reason-cell"><button class="daily-reason-toggle" type="button" :aria-expanded="reasonOpen.has(row.key)" @click.prevent.stop="toggleReason(row)">{{ row.kind === 'caution' ? '需确认 · 用途与建议' : row.kind === 'keep' ? '建议保留 · 用途与建议' : '用途与建议' }}</button><span v-if="reasonOpen.has(row.key)" class="daily-reason open">{{ row.reason }}</span></span>
-            <button v-if="row.path" class="daily-locate" type="button" :disabled="busy" @click.prevent.stop="locatePath(row.path)">位置</button>
-            <button v-if="row.path" class="daily-locate" type="button" :disabled="busy" @click.prevent.stop="ignoreRow(row)">忽略</button>
-          </label>
+          <template v-for="entry in shownOptional" :key="entry.key">
+            <div v-if="!entry.isBundle" class="daily-row" :class="{ picked: optionalChecked(entry.item) }">
+              <input :id="'daily-' + entry.item.key" class="daily-check" type="checkbox" :checked="optionalChecked(entry.item)" :disabled="busy" @change="toggleOptional(entry.item)" />
+              <label class="daily-name" :for="'daily-' + entry.item.key" :title="entry.item.path || entry.item.name">{{ entry.item.name }}</label>
+              <span class="daily-size">{{ formatBytes(entry.item.bytes) }}</span>
+              <FileActionMenu v-if="entry.item.path" :context="entry.item.name">
+                <button type="button" :disabled="busy" @click="locatePath(entry.item.path)">位置</button>
+                <LocalExplainButton :path="entry.item.path" :category="source === 'scan' ? null : entry.item" label="识别" :disabled="busy" />
+                <button type="button" :disabled="busy" @click="ignoreRow(entry.item)">忽略</button>
+              </FileActionMenu>
+            </div>
+            <div v-else class="daily-bundle" :class="{ open: isBundleOpen(entry.key) }">
+              <div class="daily-row daily-bundle-row" :class="{ picked: bundleState(entry, optionalChecked).all || bundleState(entry, optionalChecked).some }">
+                <input
+                  :id="'daily-bundle-' + entry.key"
+                  class="daily-check"
+                  type="checkbox"
+                  :checked="bundleState(entry, optionalChecked).all"
+                  :indeterminate.prop="bundleState(entry, optionalChecked).some"
+                  :disabled="busy"
+                  :aria-label="entry.label"
+                  @change="toggleOptionalBundle(entry)"
+                />
+                <button type="button" class="daily-bundle-title" :aria-expanded="isBundleOpen(entry.key)" @click="toggleBundleOpen(entry.key)">
+                  <span class="daily-name" :title="entry.label">{{ entry.label }}</span>
+                  <span class="daily-bundle-count">{{ entry.items.length }} 项</span>
+                </button>
+                <span class="daily-size">{{ formatBytes(entry.bytes) }}</span>
+                <button type="button" class="daily-bundle-toggle" :aria-expanded="isBundleOpen(entry.key)" @click="toggleBundleOpen(entry.key)">
+                  {{ isBundleOpen(entry.key) ? '收起' : '明细' }}
+                </button>
+              </div>
+              <div v-if="isBundleOpen(entry.key)" class="daily-bundle-children">
+                <div v-for="row in entry.items" :key="row.key" class="daily-row daily-bundle-child" :class="{ picked: optionalChecked(row) }">
+                  <input :id="'daily-' + row.key" class="daily-check" type="checkbox" :checked="optionalChecked(row)" :disabled="busy" @change="toggleOptional(row)" />
+                  <label class="daily-name" :for="'daily-' + row.key" :title="row.path || row.name">{{ row.name }}</label>
+                  <span class="daily-size">{{ formatBytes(row.bytes) }}</span>
+                  <FileActionMenu v-if="row.path" :context="row.name">
+                    <button type="button" :disabled="busy" @click="locatePath(row.path)">位置</button>
+                    <LocalExplainButton :path="row.path" :category="source === 'scan' ? null : row" label="识别" :disabled="busy" />
+                    <button type="button" :disabled="busy" @click="ignoreRow(row)">忽略</button>
+                  </FileActionMenu>
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
-                <button v-if="hiddenCount(optionalRows, 'optional')" class="daily-more" type="button" @click="toggleExpanded('optional')">
-          {{ expanded.optional ? '收起' : `还有 ${hiddenCount(optionalRows, 'optional')} 类` }}
+        <button v-if="hiddenCount(optionalBundles, 'optional')" class="daily-more" type="button" @click="toggleExpanded('optional')">
+          {{ expanded.optional ? '收起' : `还有 ${hiddenCount(optionalBundles, 'optional')} 类` }}
         </button>
       </section>
 
@@ -982,9 +1309,11 @@ watch(() => props.drive, () => {
             <span class="daily-keep" aria-hidden="true"></span>
             <span class="daily-name" :title="row.path || row.name">{{ row.name }}</span>
             <span class="daily-size">{{ formatBytes(row.bytes) }}</span>
-            <span class="daily-reason-cell"><button class="daily-reason-toggle" type="button" :aria-expanded="reasonOpen.has(row.key)" @click.prevent.stop="toggleReason(row)">{{ row.kind === 'caution' ? '需确认 · 用途与建议' : row.kind === 'keep' ? '建议保留 · 用途与建议' : '用途与建议' }}</button><span v-if="reasonOpen.has(row.key)" class="daily-reason open">{{ row.reason }}</span></span>
-            <button v-if="row.path" class="daily-locate" type="button" :disabled="busy" @click.prevent.stop="locatePath(row.path)">位置</button>
-            <button v-if="row.path" class="daily-locate" type="button" :disabled="busy" @click.prevent.stop="ignoreRow(row)">忽略</button>
+            <FileActionMenu v-if="row.path" :context="row.name">
+              <button type="button" :disabled="busy" @click="locatePath(row.path)">位置</button>
+              <LocalExplainButton :path="row.path" label="识别" :disabled="busy" />
+              <button type="button" :disabled="busy" @click="ignoreRow(row)">忽略</button>
+            </FileActionMenu>
           </div>
         </div>
                 <button v-if="hiddenCount(keepRows, 'keep')" class="daily-more" type="button" @click="toggleExpanded('keep')">
@@ -997,37 +1326,39 @@ watch(() => props.drive, () => {
 
     </div>
     </div>
-    <p v-if="statusNote" class="daily-note" :class="statusNote.tone">
-      {{ statusNote.text }}
-    </p>
-    <p v-if="systemCleanupAvailable" class="daily-note system-cleanup-note">
-      系统组件占用的文件只能由 Windows 自己清理。
-      <button class="windows-cleanup-action" type="button" @click="openStorageSettings">用 Windows 自带的清理处理</button>
-    </p>
+    <div class="daily-bottom">
+      <p v-if="statusNote" class="daily-note" :class="statusNote.tone">
+        {{ statusNote.text }}
+      </p>
+      <p v-if="systemCleanupAvailable" class="daily-note system-cleanup-note">
+        权限不足的文件可用 Windows 清理。
+        <button class="windows-cleanup-action" type="button" @click="openStorageSettings">用 Windows 自带的清理处理</button>
+      </p>
 
-    <footer class="daily-bar">
-      <p v-if="cleaning" class="daily-selection daily-progress-text">
-        正在清理 <b>{{ cleanupProgress.completed }}</b> / <b>{{ cleanupProgress.total || selectedCount }}</b> 个文件
-        <span v-if="cleanupProgress.name" class="daily-progress-name">{{ cleanupProgress.name }}</span>
-      </p>
-      <p v-else class="daily-selection">
-        已选 <b>{{ selectedCount }}</b> 项 · 共 <b>{{ formatBytes(selectedBytes) }}</b>
-      </p>
-      <span v-if="cleaning" class="daily-progress-track" role="progressbar" :aria-valuenow="cleanupPercent" aria-valuemin="0" aria-valuemax="100">
-        <i :style="{ width: cleanupPercent + '%' }"></i>
-      </span>
-      <div class="daily-bar-actions">
-        <button v-if="ignoreAvailable" class="quiet-action ignore-action" type="button" :disabled="busy" @click="manageIgnored">
-          管理忽略项
-        </button>
-        <button data-guide="scan" class="primary-clean" type="button" :disabled="busy || !selectedCount || (source === 'audit' && audit?.stale)" @click="confirmCleanup">
-          {{ primaryLabel }}
-        </button>
-      </div>
-    </footer>
+      <footer class="daily-bar">
+        <p v-if="cleaning" class="daily-selection daily-progress-text">
+          <span class="daily-progress-count">{{ cancellingCleanup ? '正在停止' : '正在清理' }} <b>{{ cleanupProgress.completed }}</b> / <b>{{ cleanupProgress.total || selectedCount }}</b> 个文件</span>
+          <span class="daily-progress-name" :title="cleanupProgress.name">{{ cleanupProgress.name }}</span>
+        </p>
+        <p v-else class="daily-selection">
+          已选 <b>{{ selectedCount }}</b> 个文件 · 共 <b>{{ formatBytes(selectedBytes) }}</b>
+        </p>
+        <span v-if="cleaning" class="daily-progress-track" role="progressbar" :aria-valuenow="cleanupPercent" aria-valuemin="0" aria-valuemax="100">
+          <i :style="{ width: cleanupPercent + '%' }"></i>
+        </span>
+        <div class="daily-bar-actions">
+          <button v-if="cleaning && canCancelCleanup" class="quiet-action" type="button" :disabled="cancellingCleanup" @click="cancelCleanup">
+            {{ cancellingCleanup ? '正在停止…' : '取消清理' }}
+          </button>
+          <button data-guide="scan" class="primary-clean" type="button" :disabled="busy || !selectedCount || (source === 'audit' && audit?.stale)" :aria-label="primaryLabel" @click="confirmCleanup">
+            {{ primaryAnimating ? primaryLabel.replace(/…$/, '') : primaryLabel }}<span v-if="primaryAnimating" class="daily-button-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        </div>
+      </footer>
+    </div>
 
     <el-dialog v-model="confirmOpen" title="确认清理" width="min(460px, 92vw)" append-to-body>
-      <p class="confirm-lead">将清理 {{ selectedCount }} 项，文件大小共 {{ formatBytes(selectedBytes) }}。</p>
+      <p class="confirm-lead">将清理 {{ selectedCount }} 个文件，文件大小共 {{ formatBytes(selectedBytes) }}。</p>
       <label class="mode-option" :class="{ active: deleteMode === 'recycle' }">
         <input v-model="deleteMode" type="radio" value="recycle" :disabled="cleaning" />
         <span class="mode-copy">
@@ -1035,18 +1366,18 @@ watch(() => props.drive, () => {
           <small>删错了还能从回收站还原。预计{{ estimateText('recycle') }}</small>
         </span>
       </label>
-      <label class="mode-option" :class="{ active: deleteMode === 'direct', disabled: cautionSelected }">
-        <input v-model="deleteMode" type="radio" value="direct" :disabled="cleaning || cautionSelected" />
+      <label class="mode-option" :class="{ active: deleteMode === 'direct' }">
+        <input v-model="deleteMode" type="radio" value="direct" :disabled="cleaning" />
         <span class="mode-copy">
           <b>直接删除</b>
           <small>不进回收站，删了找不回来。预计{{ estimateText('direct') }}</small>
         </span>
       </label>
-      <p v-if="cautionSelected" class="mode-warning">选中的项目里有需确认的内容，这些只能放进回收站。</p>
+      <p v-if="cautionSelected && deleteMode === 'direct'" class="mode-warning">已选中可选项。拿不准用途的文件，建议先放进回收站。</p>
       <template #footer>
         <el-button :disabled="cleaning" @click="confirmOpen = false">取消</el-button>
-        <el-button type="primary" :loading="cleaning" :class="{ 'permanent-clean': !cautionSelected && deleteMode === 'direct' }" @click="runConfirmedCleanup">
-          {{ !cautionSelected && deleteMode === 'direct' ? '永久删除' : '确认清理' }}
+        <el-button type="primary" :loading="cleaning" :class="{ 'permanent-clean': deleteMode === 'direct' }" @click="runConfirmedCleanup">
+          {{ deleteMode === 'direct' ? '永久删除' : '确认清理' }}
         </el-button>
       </template>
     </el-dialog>
@@ -1069,15 +1400,103 @@ watch(() => props.drive, () => {
         :pager-count="5" :total="displayedExclusions.length" small layout="total, prev, pager, next"
         aria-label="忽略清单分页" @current-change="exclusionPage = $event" />
     </el-dialog>
+
+    <el-dialog v-model="aiDiscoverOpen" title="AI 发现更多缓存" width="min(680px, 94vw)" append-to-body @closed="cancelAiDiscovery">
+      <p class="ai-discover-lead">
+        只扫描 AppData 下未被内置规则覆盖的标准缓存目录（≥ 15 MB），脱敏后交由当前 AI 助手（<b>{{ aiProviderName }}</b>）审核。所有新发现均经本地敏感路径硬门禁核验，且只归入「可选」、默认不勾选、移入回收站。
+      </p>
+      <div class="ai-discover-bar">
+        <el-button type="primary" size="small" :loading="aiDiscoverBusy" :disabled="aiDiscoverSaving" @click="startAiCacheDiscovery">
+          {{ aiDiscoverBusy ? '正在扫描并由 AI 审核…' : '扫描本机并让 AI 审核' }}
+        </el-button>
+        <el-button v-if="aiDiscoverBusy" size="small" @click="cancelAiDiscovery">取消</el-button>
+      </div>
+      <p v-if="aiDiscoverError" class="ai-discover-error" role="alert">{{ aiDiscoverError }}</p>
+      <div v-if="aiDiscoverResult" class="ai-discover-results">
+        <p v-if="!aiDiscoverResult.candidatesScanned" class="ai-discover-empty">
+          本机暂未发现其他需要补充的标准软件缓存目录（现有规则已覆盖主要缓存）。
+        </p>
+        <template v-else-if="aiDiscoverResult.approved.length">
+          <p class="ai-discover-summary">
+            本地共筛选 {{ aiDiscoverResult.candidatesScanned }} 处候选目录，AI 与安全规则共同确认 <b>{{ aiDiscoverResult.approved.length }}</b> 项可加入「可选」：
+          </p>
+          <div class="ai-discover-list">
+            <label v-for="item in aiDiscoverResult.approved" :key="item.ruleId" class="ai-discover-item">
+              <input type="checkbox" :checked="aiSelectedIds.has(item.ruleId)" :disabled="aiDiscoverSaving" @change="toggleAiPick(item.ruleId)" />
+              <div class="ai-discover-item-body">
+                <div class="ai-discover-item-head">
+                  <strong>{{ item.label }}</strong>
+                  <span class="ai-discover-size">{{ formatBytes(item.bytes) }}</span>
+                  <span class="ai-discover-safe">已过本地安全门禁 · 归入可选</span>
+                </div>
+                <p class="ai-discover-desc">{{ item.what }} {{ item.result }}</p>
+                <span class="ai-discover-tpl">{{ item.template }}</span>
+              </div>
+            </label>
+          </div>
+          <div class="ai-discover-footer">
+            <el-button type="primary" size="small" :loading="aiDiscoverSaving" :disabled="!aiSelectedIds.size" @click="savePickedAiCaches">
+              加入日常清理（已选 {{ aiSelectedIds.size }} 项）
+            </el-button>
+          </div>
+        </template>
+        <p v-else class="ai-discover-empty">
+          本地筛选了 {{ aiDiscoverResult.candidatesScanned }} 处候选目录，经 AI 与安全规则审查后均不建议加入日常清理。
+        </p>
+      </div>
+      <div v-if="customAiRules.length" class="ai-saved-section">
+        <h3>已加入的 AI 缓存规则（{{ customAiRules.length }} 项）</h3>
+        <div v-for="rule in customAiRules" :key="rule.id" class="ai-saved-row">
+          <div class="ai-saved-main">
+            <strong>{{ rule.label }}</strong>
+            <span>{{ rule.template }}</span>
+          </div>
+          <el-button size="small" :disabled="aiDiscoverSaving" @click="removeSavedAiRule(rule.id)">移除</el-button>
+        </div>
+      </div>
+    </el-dialog>
+
+    <CleanupSuccessCard
+      :visible="celebrateOpen"
+      :bytes="celebrateStats.bytes"
+      :count="celebrateStats.count"
+      :total-freed-bytes="celebrateStats.totalFreedBytes"
+      :delete-mode="celebrateStats.deleteMode"
+      @close="closeCelebrate"
+      @pause="pauseCelebrate"
+      @resume="resumeCelebrate"
+    />
   </main>
 </template>
 
 <style scoped>
+.daily-button-dots { display: inline-flex; align-items: end; gap: 2px; height: .75em; margin-left: 3px; vertical-align: baseline; }
+.daily-button-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: daily-button-dot 1.15s ease-in-out infinite; }
+.daily-button-dots i:nth-child(2) { animation-delay: 140ms; }
+.daily-button-dots i:nth-child(3) { animation-delay: 280ms; }
+@keyframes daily-button-dot {
+  0%, 52%, 100% { transform: translateY(0); }
+  24% { transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: reduce) { .daily-button-dots i { animation: none; } }
+.daily-list-toolbar { flex-wrap: wrap; }
+.daily-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .daily-storage-note { margin: 0 0 12px; font-size: 12px; color: var(--muted); }
 .dashboard-page {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
   background: var(--bg);
   container-type: inline-size;
   padding-bottom: 0;
+}
+
+.dashboard-heading,
+.daily-summary,
+.daily-storage-note,
+.daily-progress,
+.daily-status {
+  flex-shrink: 0;
 }
 
 .dashboard-heading {
@@ -1245,7 +1664,7 @@ watch(() => props.drive, () => {
 
 .daily-row {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1.25fr) 84px minmax(0, 1.55fr) auto auto;
+  grid-template-columns: 16px minmax(0, 1.25fr) 84px 64px;
   gap: 10px;
   align-items: center;
   padding: var(--row-pad) 2px;
@@ -1290,6 +1709,69 @@ watch(() => props.drive, () => {
   color: var(--muted);
 }
 
+.daily-bundle-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.daily-bundle-count {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--fill-quiet, #f2f4f7);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.daily-bundle-toggle {
+  justify-self: end;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fill-quiet, #f2f4f7);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.daily-bundle-toggle:hover {
+  background: var(--fill, #e6eaf0);
+  color: var(--accent);
+}
+
+.daily-bundle-children {
+  margin: 0 0 8px 24px;
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: #f8f9fb;
+}
+
+.daily-bundle-child.daily-row {
+  padding-block: 10px !important;
+  border-bottom-color: rgba(0, 0, 0, .05);
+}
+
+.daily-bundle-child.daily-row:last-child {
+  border-bottom: 0;
+}
+
+.daily-bundle-child .daily-name {
+  font-size: 12.5px;
+}
+
 .daily-size {
   padding-top: 1px;
   color: var(--muted);
@@ -1301,30 +1783,6 @@ watch(() => props.drive, () => {
 
 /* Flexible reason column: one line when short, two when it needs them, and a
    per-row switch when the text is longer than that. */
-.daily-reason {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-
-.daily-reason.open {
-  display: block;
-  -webkit-line-clamp: unset;
-}
-
-.daily-reason-toggle {
-  color: var(--accent);
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
 .daily-details-more {
   margin: 4px 0 0;
 }
@@ -1415,29 +1873,6 @@ watch(() => props.drive, () => {
   white-space: nowrap;
 }
 
-.daily-locate {
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: #fff;
-  color: var(--accent);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.daily-locate:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.daily-locate:disabled {
-  border-color: var(--line);
-  color: var(--muted);
-  cursor: default;
-}
-
 .daily-detail-actions button {
   padding: 2px 4px;
   border: 0;
@@ -1459,12 +1894,12 @@ watch(() => props.drive, () => {
 
 .daily-more {
   margin: var(--row-pad) 0 0;
-  padding: 0;
+  padding: 4px 2px;
   border: 0;
   background: none;
   color: #3978f6;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1485,6 +1920,7 @@ watch(() => props.drive, () => {
 .daily-note.done { color: #2f7a4d; }
 
 .system-cleanup-note {
+  padding-top: 4px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -1512,14 +1948,21 @@ watch(() => props.drive, () => {
 
 .daily-progress-text {
   display: flex;
+  flex: 1 1 0;
+  min-width: 0;
   align-items: baseline;
   gap: 8px;
-  flex-wrap: wrap;
+}
+
+.daily-progress-count {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .daily-progress-name {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
-  max-width: 46ch;
   color: var(--muted);
   font-size: 12px;
   text-overflow: ellipsis;
@@ -1559,9 +2002,39 @@ watch(() => props.drive, () => {
   font-size: 12px;
 }
 
-.daily-bar {
+.ai-discover-lead { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+.ai-discover-lead b { color: var(--text); }
+.ai-discover-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ai-discover-error { margin: 0 0 10px; color: var(--red); font-size: 12px; }
+.ai-discover-summary { margin: 0 0 8px; font-size: 12.5px; color: var(--text); }
+.ai-discover-empty { margin: 8px 0; padding: 12px; border-radius: 10px; background: var(--panel-2, #f5f5f7); color: var(--muted); font-size: 12.5px; }
+.ai-discover-list { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; padding-right: 4px; }
+.ai-discover-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; }
+.ai-discover-item input { margin: 3px 0 0; accent-color: var(--accent); flex-shrink: 0; }
+.ai-discover-item-body { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.ai-discover-item-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ai-discover-item-head strong { font-size: 13px; color: var(--text); }
+.ai-discover-size { font-size: 12px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+.ai-discover-safe { padding: 1px 7px; border-radius: 999px; background: #eaf7ee; color: #1f7a3f; font-size: 11px; }
+.ai-discover-desc { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.55; }
+.ai-discover-tpl { font-size: 11px; color: var(--tertiary, #86868b); word-break: break-all; }
+.ai-discover-footer { display: flex; justify-content: flex-end; margin-top: 12px; }
+.ai-saved-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ai-saved-section h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.ai-saved-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.ai-saved-main { min-width: 0; display: grid; gap: 2px; }
+.ai-saved-main strong { font-size: 12.5px; color: var(--text); }
+.ai-saved-main span { font-size: 11px; color: var(--muted); word-break: break-all; }
+
+.daily-bottom {
   position: sticky;
   bottom: 0;
+  z-index: 3;
+  flex: none;
+  background: var(--panel);
+}
+
+.daily-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1586,12 +2059,16 @@ watch(() => props.drive, () => {
 
 .daily-bar-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 10px;
 }
 
+.daily-bar-actions button { white-space: nowrap; }
+.daily-bar-actions .quiet-action { min-width: 94px; }
+
 .primary-clean {
-  min-width: 128px;
+  width: 148px;
   min-height: 40px;
   padding: 0 22px;
   border: 0;
@@ -1610,7 +2087,8 @@ watch(() => props.drive, () => {
 
 .primary-clean:disabled {
   cursor: default;
-  opacity: 0.75;
+  background: #dbe3ef;
+  color: #8693a8;
 }
 
 .confirm-lead {
@@ -1633,11 +2111,6 @@ watch(() => props.drive, () => {
 .mode-option.active {
   border-color: var(--accent);
   background: var(--accent-soft);
-}
-
-.mode-option.disabled {
-  cursor: default;
-  opacity: 0.6;
 }
 
 .mode-option input {
@@ -1706,12 +2179,7 @@ button:focus-visible {
 
 @container (max-width: 760px) {
   .daily-row {
-    grid-template-columns: 16px minmax(0, 1fr) 76px auto auto;
-  }
-
-  .daily-reason,
-  .daily-reason-toggle {
-    display: none;
+    grid-template-columns: 16px minmax(0, 1fr) 76px 64px;
   }
 
   .daily-bar {
@@ -1723,6 +2191,8 @@ button:focus-visible {
   .daily-bar-actions {
     justify-content: space-between;
   }
+  .daily-progress-text { flex: 0 0 auto; }
+  .daily-progress-track { flex: 0 0 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1731,15 +2201,15 @@ button:focus-visible {
 </style>
 
 <style scoped>
-.daily-workbench{display:grid;grid-template-columns:minmax(210px,.7fr) minmax(0,1.7fr);gap:36px;align-items:start;margin:16px 0 24px}.daily-visual{position:sticky;top:36px;min-height:380px}.daily-groups{min-width:0}.daily-row,.daily-row.keep{grid-template-columns:16px minmax(0,1fr) 85px auto auto;padding:14px 2px;row-gap:7px}.daily-reason-cell{grid-column:2/-1;grid-row:2;min-width:0}.daily-reason-cell .daily-reason{display:block;margin-top:8px;line-height:1.7;white-space:normal;overflow:visible;-webkit-line-clamp:unset}.daily-reason-toggle{display:inline-block;padding:0;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}.daily-reason-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.daily-reason-toggle:hover{color:var(--accent)}.daily-storage-note{max-width:65ch}.daily-summary{color:var(--muted)}
-@container(max-width:850px){.daily-workbench{grid-template-columns:1fr;gap:10px}.daily-visual{position:static;min-height:240px;margin-bottom:12px}.daily-visual :deep(.collect-art){height:150px;margin-bottom:4px}.daily-row,.daily-row.keep{grid-template-columns:16px minmax(0,1fr) 80px auto auto}.daily-reason-cell{display:block}}
+.daily-workbench{display:grid;grid-template-columns:minmax(210px,.7fr) minmax(0,1.7fr);gap:36px;align-items:start;margin:16px 0 24px}.daily-visual{position:sticky;top:36px;min-height:380px}.daily-groups{min-width:0}.daily-row,.daily-row.keep{grid-template-columns:16px minmax(0,1fr) 85px 64px;padding:14px 2px;row-gap:7px}.daily-storage-note{max-width:65ch}.daily-summary{color:var(--muted)}
+@container(max-width:850px){.daily-workbench{grid-template-columns:1fr;gap:10px}.daily-visual{position:static;min-height:240px;margin-bottom:12px}.daily-visual :deep(.collect-art){height:150px;margin-bottom:4px}.daily-row,.daily-row.keep{grid-template-columns:16px minmax(0,1fr) 80px 64px}}
 </style>
 
 <style scoped>
-.daily-workbench{flex:1;grid-template-columns:minmax(250px,.85fr) minmax(0,1.65fr);gap:44px;align-items:center;margin:12px 0 28px}.daily-visual{position:static;min-height:460px;margin:0}.daily-visual :deep(.collect-art){transform:scale(1.25);transform-origin:center;margin:22px 0 44px}.daily-visual :deep(.graphic-value){font-size:38px}.daily-list-pane{display:flex;flex-direction:column;min-width:0;max-height:calc(100dvh - 230px);transform:translateY(var(--list-offset,-24px))}.daily-list-pane:not(:has(.dense)){--list-offset:-52px}.daily-list-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex:0 0 auto;padding:0 10px 16px 0}.daily-list-toolbar h2{margin:0;font-size:15px;font-weight:600}.daily-groups{display:flex;flex-direction:column;justify-content:flex-start;gap:22px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 10px 10px 0}.daily-groups:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.daily-groups>.daily-group{flex-shrink:0}.daily-groups .daily-group-head{position:sticky;top:0;z-index:2;background:var(--panel);margin-top:0;padding-top:10px}.daily-groups.dense .daily-row{padding-block:16px}.daily-row,.daily-row.keep{padding-block:22px;row-gap:12px}.daily-group-head{padding-bottom:14px}.daily-bar{margin-top:auto;padding-block:18px}
-@container(max-width:850px){.daily-workbench{grid-template-columns:1fr;gap:14px;align-items:start}.daily-visual{min-height:300px}.daily-visual :deep(.collect-art){transform:scale(1);margin:4px 0 12px}.daily-visual :deep(.graphic-value){font-size:30px}.daily-list-pane{max-height:65dvh;transform:none}.daily-groups{gap:14px}.daily-row,.daily-row.keep{padding-block:16px}}
+.daily-workbench{flex:1 1 0;min-height:0;grid-template-columns:minmax(250px,.85fr) minmax(0,1.65fr);gap:44px;align-items:center;margin:8px 0 12px}.daily-visual{position:static;min-height:0;align-self:center;margin:0}.daily-visual :deep(.collect-art){transform:scale(1.18);transform-origin:center;margin:16px 0 34px}.daily-visual :deep(.graphic-value){font-size:38px}.daily-list-pane{display:flex;flex-direction:column;min-width:0;min-height:0;max-height:100%;transform:none}.daily-list-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex:0 0 auto;padding:0 10px 14px 0}.daily-list-toolbar h2{margin:0;font-size:15px;font-weight:600}.daily-groups{display:flex;flex:1 1 auto;flex-direction:column;justify-content:flex-start;gap:22px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 10px 24px 0}.daily-groups:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.daily-groups>.daily-group{flex-shrink:0}.daily-groups .daily-group-head{position:sticky;top:0;z-index:2;background:var(--panel);margin-top:0;padding-top:10px}.daily-groups.dense .daily-row{padding-block:16px}.daily-row,.daily-row.keep{padding-block:22px;row-gap:12px}.daily-group-head{padding-bottom:14px}.daily-bar{margin-top:auto;padding-block:18px}
+@container(max-width:850px){.daily-workbench{display:flex;flex-direction:column;gap:14px;align-items:stretch;overflow-y:auto;overscroll-behavior:contain}.daily-visual{flex:none;align-self:stretch;min-height:240px}.daily-visual :deep(.collect-art){transform:scale(1);margin:4px 0 12px}.daily-visual :deep(.graphic-value){font-size:30px}.daily-list-pane{height:auto;max-height:none;flex:none;transform:none}.daily-groups{flex:none;overflow:visible;gap:14px;padding-bottom:24px}.daily-row,.daily-row.keep{padding-block:16px}}
 </style>
 
 <style scoped>
-@media(min-width:1100px) and (max-height:740px){.daily-visual{min-height:300px}.daily-visual :deep(.collect-art){transform:none;height:160px;margin:0 0 18px}.daily-list-pane{transform:none;max-height:calc(100dvh - 220px)}}
+@media(max-height:740px){.daily-visual :deep(.collect-art){transform:none;height:150px;margin:0 0 14px}.daily-visual :deep(.graphic-value){font-size:32px}}
 </style>

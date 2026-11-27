@@ -134,7 +134,7 @@ const PURPOSE_RULES = [
   },
   {
     category: 'development', label: 'JavaScript 运行环境', confidence: 0.995,
-    pattern: /\bnode(?: js)?\b|nodejs|npm|yarn|pnpm/,
+    pattern: /^node$|\b(?:node js|nodejs|npm|yarn|pnpm)\b/,
     summary: (name) => `${name} 是用于运行 JavaScript 程序、安装依赖和构建前端项目的开发环境。`
   },
   {

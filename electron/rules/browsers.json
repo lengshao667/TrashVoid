@@ -3,165 +3,755 @@
   "rules": [
     {
       "id": "chrome.web-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Chrome 网页缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe", "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+          "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chrome 为网页图片、脚本和页面内容保存的临时缓存。",
       "result": "不会删除收藏夹、密码和登录资料，网页第一次重新打开时可能稍慢。",
       "plainSummary": "这是 Chrome 网页缓存，建议关闭 Chrome 后删除；不会删除收藏夹和密码。",
-      "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Google Chrome", "versionRange": "采用官方 User Data\\<Profile> 布局的 Windows 稳定版", "method": "正反路径样本、档案名白名单、Chrome 进程关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cookies", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\Cache\\data_0"] }
+      "source": {
+        "name": "Chromium：Windows User Data 与 Profile 布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Google Chrome",
+        "versionRange": "采用官方 User Data\\<Profile> 布局的 Windows 稳定版",
+        "method": "正反路径样本、档案名白名单、Chrome 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cookies",
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\Cache\\data_0"
+        ]
+      }
     },
     {
       "id": "chrome.code-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Chrome 脚本缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe", "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+          "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chrome 为网页脚本保存的可重新生成缓存。",
       "result": "不会删除账号和网页资料，首次打开部分网页时可能重新编译脚本。",
       "plainSummary": "这是 Chrome 脚本缓存，建议关闭 Chrome 后删除；账号和网页资料不会受影响。",
-      "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Google Chrome", "versionRange": "采用官方 User Data\\<Profile> 布局的 Windows 稳定版", "method": "正反路径样本、档案名白名单、Chrome 进程关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Profile 1\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Profile 1\\Login Data", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\Code Cache\\index"] }
+      "source": {
+        "name": "Chromium：Windows User Data 与 Profile 布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Google Chrome",
+        "versionRange": "采用官方 User Data\\<Profile> 布局的 Windows 稳定版",
+        "method": "正反路径样本、档案名白名单、Chrome 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Profile 1\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Profile 1\\Login Data",
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\Code Cache\\index"
+        ]
+      }
     },
     {
       "id": "edge.web-cache",
-      "revision": 4,
+      "revision": 5,
       "label": "Edge 网页缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["msedge.exe"],
+      "processNames": [
+        "msedge.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Edge 为网页图片、脚本和页面内容保存的临时缓存。",
       "result": "不会删除收藏夹、密码和登录资料，网页第一次重新打开时可能稍慢。",
       "plainSummary": "这是 Edge 网页缓存，建议关闭 Edge 后删除；不会删除收藏夹和密码。",
-      "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-10-15" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cookies", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Cache\\data_0"] }
+      "source": {
+        "name": "Chromium：Windows User Data 与 Profile 布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Edge",
+        "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局",
+        "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cookies",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Cache\\data_0"
+        ]
+      }
     },
     {
       "id": "edge.code-cache",
-      "revision": 4,
+      "revision": 5,
       "label": "Edge 脚本缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["msedge.exe"],
+      "processNames": [
+        "msedge.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Edge 为网页脚本保存的可重新生成缓存。",
       "result": "不会删除账号和网页资料，首次打开部分网页时可能重新编译脚本。",
       "plainSummary": "这是 Edge 脚本缓存，建议关闭 Edge 后删除；账号和网页资料不会受影响。",
-      "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-10-15" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Profile 1\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Profile 1\\Login Data", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Code Cache\\index"] }
+      "source": {
+        "name": "Chromium：Windows User Data 与 Profile 布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Edge",
+        "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局",
+        "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Profile 1\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Profile 1\\Login Data",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\Code Cache\\index"
+        ]
+      }
     },
     {
       "id": "firefox.web-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Firefox 网页缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\Mozilla Firefox\\firefox.exe", "%PROGRAMFILES(X86)%\\Mozilla Firefox\\firefox.exe", "%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe"], "minVersion": "115.0.0", "maxVersion": "150.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Mozilla Firefox\\firefox.exe",
+          "%PROGRAMFILES(X86)%\\Mozilla Firefox\\firefox.exe",
+          "%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe"
+        ],
+        "minVersion": "115.0.0",
+        "maxVersion": "299.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2",
+        "operation": "delete-children"
+      },
       "profilePattern": "^[^\\\\/]+$",
-      "processNames": ["firefox.exe"],
+      "processNames": [
+        "firefox.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Firefox 保存的网页临时缓存。",
       "result": "不会删除书签、密码和浏览记录，网页首次打开时可能重新下载缓存。",
       "plainSummary": "这是 Firefox 网页缓存，建议关闭 Firefox 后删除；不会删除书签、密码和浏览记录。",
-      "source": { "name": "Mozilla Support：清除 Firefox 缓存", "url": "https://support.mozilla.org/en-US/kb/how-clear-firefox-cache", "license": "TrashVoid rule; Mozilla documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Mozilla Firefox", "versionRange": "采用 Profiles\\<profile>\\cache2 布局的 Windows 版", "method": "正反路径样本、单层档案目录约束、Firefox 进程关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\cache2\\entries\\hash"], "negative": ["%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\storage\\default\\site"] }
+      "source": {
+        "name": "Mozilla Support：清除 Firefox 缓存",
+        "url": "https://support.mozilla.org/en-US/kb/how-clear-firefox-cache",
+        "license": "TrashVoid rule; Mozilla documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Mozilla Firefox",
+        "versionRange": "采用 Profiles\\<profile>\\cache2 布局的 Windows 版",
+        "method": "正反路径样本、单层档案目录约束、Firefox 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\cache2\\entries\\hash"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\storage\\default\\site"
+        ]
+      }
     },
     {
       "id": "firefox.startup-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Firefox 启动缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\Mozilla Firefox\\firefox.exe", "%PROGRAMFILES(X86)%\\Mozilla Firefox\\firefox.exe", "%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe"], "minVersion": "115.0.0", "maxVersion": "150.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\startupCache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Mozilla Firefox\\firefox.exe",
+          "%PROGRAMFILES(X86)%\\Mozilla Firefox\\firefox.exe",
+          "%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe"
+        ],
+        "minVersion": "115.0.0",
+        "maxVersion": "299.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\startupCache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^[^\\\\/]+$",
-      "processNames": ["firefox.exe"],
+      "processNames": [
+        "firefox.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Firefox 为缩短浏览器启动时间保存的临时脚本和界面缓存。",
       "result": "不会删除书签、密码、扩展和浏览记录；下次启动时 Firefox 会重新生成。",
       "plainSummary": "这是 Firefox 启动缓存，建议关闭 Firefox 后删除；书签、密码、扩展和浏览记录不会受影响。",
-      "source": { "name": "Mozilla Support：清除启动缓存不会改变 Profile 或附加组件", "url": "https://support.mozilla.org/en-US/kb/use-troubleshooting-information-page-fix-firefox", "license": "TrashVoid rule; Mozilla documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Mozilla Firefox", "versionRange": "115 至 150，使用官方 Windows Profile Local 布局", "method": "Mozilla ProfLDS 源码路径核对、正反路径样本、目标展开夹具、Firefox 版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\startupCache\\startupCache.8.little"], "negative": ["%APPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\places.sqlite"] }
+      "source": {
+        "name": "Mozilla Support：清除启动缓存不会改变 Profile 或附加组件",
+        "url": "https://support.mozilla.org/en-US/kb/use-troubleshooting-information-page-fix-firefox",
+        "license": "TrashVoid rule; Mozilla documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Mozilla Firefox",
+        "versionRange": "115 至 150，使用官方 Windows Profile Local 布局",
+        "method": "Mozilla ProfLDS 源码路径核对、正反路径样本、目标展开夹具、Firefox 版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\startupCache\\startupCache.8.little"
+        ],
+        "negative": [
+          "%APPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\places.sqlite"
+        ]
+      }
     },
     {
       "id": "firefox.shader-cache",
-      "revision": 1,
+      "revision": 2,
       "label": "Firefox 图形着色器缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\Mozilla Firefox\\firefox.exe", "%PROGRAMFILES(X86)%\\Mozilla Firefox\\firefox.exe", "%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe"], "minVersion": "115.0.0", "maxVersion": "150.999.999" },
-      "target": { "template": "%APPDATA%\\Mozilla\\Firefox\\Profiles\\*\\shader-cache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Mozilla Firefox\\firefox.exe",
+          "%PROGRAMFILES(X86)%\\Mozilla Firefox\\firefox.exe",
+          "%LOCALAPPDATA%\\Mozilla Firefox\\firefox.exe"
+        ],
+        "minVersion": "115.0.0",
+        "maxVersion": "299.999.999"
+      },
+      "target": {
+        "template": "%APPDATA%\\Mozilla\\Firefox\\Profiles\\*\\shader-cache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^[^\\\\/]+$",
-      "processNames": ["firefox.exe"],
+      "processNames": [
+        "firefox.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Firefox 为网页图形渲染保存的可重新生成着色器缓存。",
       "result": "不会删除书签、密码和网站数据；第一次重新打开相关网页时可能短暂重新编译。",
       "plainSummary": "这是 Firefox 图形着色器缓存，建议关闭 Firefox 后删除；书签、密码和网站数据不会受影响。",
-      "source": { "name": "Mozilla Firefox 源码：Profile 内 shader-cache 沙箱目录", "url": "https://searchfox.org/firefox-main/source/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp", "license": "TrashVoid rule; Mozilla Public License 2.0 source referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Mozilla Firefox", "versionRange": "115 至 150，使用官方 Windows Profile 布局", "method": "Mozilla 源码目录与失效逻辑核对、正反路径样本、目标展开夹具、Firefox 版本与进程门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%APPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\shader-cache\\8b757c8.cache"], "negative": ["%APPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\logins.json"] }
+      "source": {
+        "name": "Mozilla Firefox 源码：Profile 内 shader-cache 沙箱目录",
+        "url": "https://searchfox.org/firefox-main/source/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp",
+        "license": "TrashVoid rule; Mozilla Public License 2.0 source referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Mozilla Firefox",
+        "versionRange": "115 至 150，使用官方 Windows Profile 布局",
+        "method": "Mozilla 源码目录与失效逻辑核对、正反路径样本、目标展开夹具、Firefox 版本与进程门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\shader-cache\\8b757c8.cache"
+        ],
+        "negative": [
+          "%APPDATA%\\Mozilla\\Firefox\\Profiles\\abc.default-release\\logins.json"
+        ]
+      }
     },
     {
       "id": "chrome.gpu-cache",
-      "revision": 3,
+      "revision": 4,
       "label": "Chrome 图形缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe", "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe", "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"], "minVersion": "120.0.0", "maxVersion": "152.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+          "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["chrome.exe"],
+      "processNames": [
+        "chrome.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Chrome 为网页图形渲染保存的可重新生成缓存。",
       "result": "不会删除账号、收藏夹和密码，关闭 Chrome 后可以安全重新生成。",
       "plainSummary": "这是 Chrome 图形缓存，建议关闭 Chrome 后删除；账号和收藏夹不会受影响。",
-      "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Google Chrome", "versionRange": "采用官方 User Data\\<Profile> 布局的 Windows 稳定版", "method": "正反路径样本、档案名白名单、Chrome 进程关闭门禁", "status": "verified", "reviewedAt": "2026-09-03" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\History", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\GPUCache\\data_0"] }
+      "source": {
+        "name": "Chromium：Windows User Data 与 Profile 布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Google Chrome",
+        "versionRange": "采用官方 User Data\\<Profile> 布局的 Windows 稳定版",
+        "method": "正反路径样本、档案名白名单、Chrome 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\History",
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Guest Profile\\GPUCache\\data_0"
+        ]
+      }
     },
     {
       "id": "edge.gpu-cache",
-      "revision": 4,
+      "revision": 5,
       "label": "Edge 图形缓存",
       "category": "browser-cache",
       "risk": "safe",
-      "compatibility": { "kind": "file-version", "paths": ["%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe", "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe", "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"], "minVersion": "120.0.0", "maxVersion": "155.999.999.999" },
-      "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache", "operation": "delete-children" },
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache",
+        "operation": "delete-children"
+      },
       "profilePattern": "^(Default|Profile \\d+)$",
-      "processNames": ["msedge.exe"],
+      "processNames": [
+        "msedge.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Edge 为网页图形渲染保存的可重新生成缓存。",
       "result": "不会删除账号、收藏夹和密码，关闭 Edge 后可以安全重新生成。",
       "plainSummary": "这是 Edge 图形缓存，建议关闭 Edge 后删除；账号和收藏夹不会受影响。",
-      "source": { "name": "Chromium：Windows User Data 与 Profile 布局", "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Edge", "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局", "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描", "status": "verified", "reviewedAt": "2026-10-15" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\GPUCache\\data_0"], "negative": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\History", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\GPUCache\\data_0"] }
+      "source": {
+        "name": "Chromium：Windows User Data 与 Profile 布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Edge",
+        "versionRange": "152 与 155.0.4283.45，标准 User Data 缓存布局",
+        "method": "正反路径样本、档案名白名单、Edge 进程关闭门禁、真实目录只读扫描",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\History",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Guest Profile\\GPUCache\\data_0"
+        ]
+      }
+    },
+    {
+      "id": "edge.gr-shader-cache",
+      "revision": 1,
+      "label": "Edge 图形着色器缓存（GrShaderCache）",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GrShaderCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "msedge.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Edge 浏览器在用户数据根目录保存的 Skia 图形着色器缓存。",
+      "result": "不会删除收藏夹、密码、扩展和登录状态，下次打开浏览器时自动重建。",
+      "plainSummary": "这是 Edge 浏览器的图形着色器缓存，建议关闭 Edge 后清理，不影响收藏夹与密码。",
+      "source": {
+        "name": "Chromium：Windows User Data 与缓存目录布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Edge",
+        "versionRange": "User Data\\GrShaderCache 标准布局",
+        "method": "本机只读核对（约 11 MB）、正反路径样本、Edge 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GrShaderCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Bookmarks"
+        ]
+      }
+    },
+    {
+      "id": "edge.dawn-shader-cache",
+      "revision": 1,
+      "label": "Edge WebGPU 着色器缓存（GraphiteDawnCache）",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GraphiteDawnCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "msedge.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Edge 浏览器为 Graphite / Dawn 图形后端保存的可重建着色器缓存。",
+      "result": "不会删除收藏夹、密码和账号信息，关闭 Edge 后可安全清理。",
+      "plainSummary": "这是 Edge 浏览器的 Dawn 图形着色器缓存，建议关闭 Edge 后清理，不影响账号与收藏夹。",
+      "source": {
+        "name": "Chromium：Windows User Data 与缓存目录布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Edge",
+        "versionRange": "User Data\\GraphiteDawnCache 标准布局",
+        "method": "正反路径样本、Edge 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GraphiteDawnCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Local State"
+        ]
+      }
+    },
+    {
+      "id": "edge.component-crx-cache",
+      "revision": 1,
+      "label": "Edge 组件更新包缓存",
+      "category": "update-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES(X86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%PROGRAMFILES%\\Microsoft\\Edge\\Application\\msedge.exe",
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\Application\\msedge.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\component_crx_cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "msedge.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Edge 自动更新内置组件时本地保存的 CRX 扩展包缓存。",
+      "result": "不会影响收藏夹、密码或用户已安装的扩展；需要时 Edge 会重新获取组件更新。",
+      "plainSummary": "这是 Edge 至少一天前的内置组件更新包缓存；关闭 Edge 后确认可清理，不影响扩展与资料。",
+      "source": {
+        "name": "Chromium：Component Updater CRX 缓存目录",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/components/component_updater/README.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Edge",
+        "versionRange": "User Data\\component_crx_cache 布局",
+        "method": "本机只读核对（约 32 MB）、正反路径样本、24 小时保留期、Edge 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\component_crx_cache\\04d08a9ba4638a74"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Extensions\\ext\\manifest.json"
+        ]
+      }
+    },
+    {
+      "id": "chrome.gr-shader-cache",
+      "revision": 1,
+      "label": "Chrome 图形着色器缓存（GrShaderCache）",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+          "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GrShaderCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "chrome.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Chrome 浏览器在用户数据根目录保存的 Skia 图形着色器缓存。",
+      "result": "不会删除收藏夹、密码、扩展和登录状态，下次打开浏览器时自动重建。",
+      "plainSummary": "这是 Chrome 浏览器的图形着色器缓存，建议关闭 Chrome 后清理，不影响收藏夹与密码。",
+      "source": {
+        "name": "Chromium：Windows User Data 与缓存目录布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Google Chrome",
+        "versionRange": "User Data\\GrShaderCache 标准布局",
+        "method": "正反路径样本、Chrome 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GrShaderCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Bookmarks"
+        ]
+      }
+    },
+    {
+      "id": "chrome.dawn-shader-cache",
+      "revision": 1,
+      "label": "Chrome WebGPU 着色器缓存（GraphiteDawnCache）",
+      "category": "browser-cache",
+      "risk": "safe",
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+          "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GraphiteDawnCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "chrome.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Chrome 浏览器为 Graphite / Dawn 图形后端保存的可重建着色器缓存。",
+      "result": "不会删除收藏夹、密码和账号信息，关闭 Chrome 后可安全清理。",
+      "plainSummary": "这是 Chrome 浏览器的 Dawn 图形着色器缓存，建议关闭 Chrome 后清理，不影响账号与收藏夹。",
+      "source": {
+        "name": "Chromium：Windows User Data 与缓存目录布局",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/docs/user_data_dir.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Google Chrome",
+        "versionRange": "User Data\\GraphiteDawnCache 标准布局",
+        "method": "正反路径样本、Chrome 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GraphiteDawnCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Local State"
+        ]
+      }
+    },
+    {
+      "id": "chrome.component-crx-cache",
+      "revision": 1,
+      "label": "Chrome 组件更新包缓存",
+      "category": "update-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "compatibility": {
+        "kind": "file-version",
+        "paths": [
+          "%PROGRAMFILES%\\Google\\Chrome\\Application\\chrome.exe",
+          "%PROGRAMFILES(X86)%\\Google\\Chrome\\Application\\chrome.exe",
+          "%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        ],
+        "minVersion": "120.0.0",
+        "maxVersion": "299.999.999.999"
+      },
+      "target": {
+        "template": "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\component_crx_cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "chrome.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Chrome 自动更新内置组件时本地保存的 CRX 扩展包缓存。",
+      "result": "不会影响收藏夹、密码或用户已安装的扩展；需要时 Chrome 会重新获取组件更新。",
+      "plainSummary": "这是 Chrome 至少一天前的内置组件更新包缓存；关闭 Chrome 后确认可清理，不影响扩展与资料。",
+      "source": {
+        "name": "Chromium：Component Updater CRX 缓存目录",
+        "url": "https://chromium.googlesource.com/chromium/src/+/master/components/component_updater/README.md",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Google Chrome",
+        "versionRange": "User Data\\component_crx_cache 布局",
+        "method": "正反路径样本、24 小时保留期、Chrome 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\component_crx_cache\\04d08a9ba4638a74"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Extensions\\ext\\manifest.json"
+        ]
+      }
     }
   ]
 }

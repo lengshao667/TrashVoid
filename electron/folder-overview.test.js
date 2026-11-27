@@ -6,7 +6,7 @@ const path = require('node:path')
 const { explainFile } = require('./file-explainer')
 const { publicFeatures } = require('./ai-features')
 const { createFileInspector } = require('./file-inspector')
-const { createAiService } = require('./ai-explainer')
+const { createAiService } = require('../scripts/fixtures/legacy-ai-service.cjs')
 const { readFolderOverview } = require('./folder-overview')
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'trashvoid-folder-qa-'))

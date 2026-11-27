@@ -3,7 +3,24 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { loadAlertSettings, saveAlertSettings, spaceAlertStatus, normalizeDrive } = require('./space-alert')
+const { loadAlertSettings, saveAlertSettings, spaceAlertStatus, normalizeDrive, loginStartupSettings } = require('./space-alert')
+
+test('Login startup is opt-in and only registered for the installed executable', () => {
+  const executable = 'D:\\Download\\TrashVoid\\TrashVoid.exe'
+  let registered = false, writes = 0
+  const app = {
+    getLoginItemSettings(options) { assert.deepEqual(options, { path: executable, args: [] }); return { openAtLogin: registered } },
+    setLoginItemSettings(options) { assert.equal(options.path, executable); assert.deepEqual(options.args, []); registered = options.openAtLogin; writes++ }
+  }
+  const installed = { available: true, executable }
+  assert.deepEqual(loginStartupSettings(app, installed), { available: true, enabled: false })
+  assert.throws(() => loginStartupSettings(app, { ...installed, available: false }, true), /已安装/)
+  assert.throws(() => loginStartupSettings(app, installed, undefined), /无效/)
+  assert.equal(writes, 0)
+  assert.equal(loginStartupSettings(app, installed, true).enabled, true)
+  assert.equal(loginStartupSettings(app, installed, false).enabled, false)
+  assert.equal(writes, 2)
+})
 
 test('Space alerts default to on at 20 GB and survive a round trip', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-alert-'))

@@ -18,7 +18,8 @@ function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, 
   }
   async function find(drive, ownerId, { signal, refresh = false, roots } = {}) {
     for (const [token, plan] of plans) if (plan.ownerId === ownerId || plan.expires < now()) { Promise.resolve(plan.dispose?.()).catch(() => {}); plans.delete(token) }
-    const snapshot = refresh || roots ? null : getScanSnapshot(drive, ownerId)
+    const wholeDriveOnly = !roots || (roots.length === 1 && String(roots[0] || '').trim().toLowerCase() === String(drive || '').trim().toLowerCase() + '\\')
+    const snapshot = refresh || !wholeDriveOnly ? null : getScanSnapshot(drive, ownerId)
     const [result, [apps, exclusions]] = await Promise.all([snapshot || findLargeFiles(drive, { signal, roots, lazyRecognition: true }), currentContext()])
     let kept = false
     try {

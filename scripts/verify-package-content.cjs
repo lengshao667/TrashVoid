@@ -10,12 +10,12 @@ function assertControlledArchiveFiles(archive, expected) {
   const actual = []
   for (const entry of asar.listPackage(archive)) {
     const filename = entry.replace(/\\/g, '/').replace(/^\/+/, '')
-    if (!/^(?:electron|dist)\//u.test(filename)) continue
+    if (!/^(?:electron|dist|scripts)\//u.test(filename)) continue
     const stat = asar.statFile(archive, path.normalize(filename), false)
     assert.ok(!stat.link, 'Controlled program path is redirected: ' + filename)
     if (!stat.files) actual.push(filename)
   }
-  assert.deepEqual(actual.sort(), expected.filter(name => /^(?:electron|dist)\//u.test(name)).sort(), 'Package contains obsolete or missing program files')
+  assert.deepEqual(actual.sort(), expected.filter(name => /^(?:electron|dist|scripts)\//u.test(name)).sort(), 'Package contains obsolete or missing program files')
 }
 function verifyPackageContent(archive) {
   if (!archive || !path.isAbsolute(archive)) throw Error('Pass an absolute app.asar path')
@@ -27,7 +27,8 @@ function verifyPackageContent(archive) {
       else if (item.isFile() && !name.endsWith('.test.js')) files.push(name)
     }
   }
-  walk('electron'); walk('dist'); files.push('package.json')
+  walk('electron'); walk('dist'); files.push('package.json',
+    'scripts/temp-artifacts.cjs', 'scripts/delivery-state.cjs', 'scripts/recycle-temp-artifact.ps1')
   assertControlledArchiveFiles(archive, files)
   const stamp = JSON.parse(asar.extractFile(archive, path.normalize('dist/source-version.json')))
   assert.equal(stamp.sourceVersion, sourceVersion(root), 'Renderer was built from stale source; rebuild before packaging')

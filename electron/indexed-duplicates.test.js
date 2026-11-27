@@ -376,3 +376,39 @@ test('Indexed duplicate groups and copies are fully paged; the last changed copy
   assert.equal(executed.remainingCount, 1)
   assert.equal(await fs.readFile(keep, 'utf8'), 'x'.repeat(257))
 })
+
+test('Duplicate summary reports total occupancy and selective deletePaths removes only chosen copies', async t => {
+  const fixtureParent = path.resolve(__dirname, '../build')
+  const base = await fs.mkdtemp(path.join(fixtureParent, 'tv-duplicate-selective-')), root = path.join(base, 'data')
+  const appDir = path.join(root, 'installed-app')
+  await fs.mkdir(appDir, { recursive: true })
+  const body = 'selective duplicate payload'.repeat(20)
+  const files = [path.join(appDir, 'copy-0.tmp'), ...[1, 2, 3].map(i => path.join(root, `copy-${i}.tmp`))]
+  for (const target of files) await fs.writeFile(target, body)
+  const index = createUnifiedIndex({ directory: path.join(base, 'records'), scan: (target, filename) => buildIndex(target, filename, { probe: async () => ({ allowed: true }) }) })
+  configureUnifiedRuntime(index)
+  t.after(async () => { configureUnifiedRuntime(null); await index.dispose(); assert.equal(path.dirname(base), fixtureParent); await fs.rm(base, { recursive: true, force: true }) })
+  await index.ensure(root)
+  const context = { apps: [{ name: 'FixtureApp', location: appDir }], exclusions: [] }
+  const result = await findDuplicates('', { roots: [root], context })
+  assert.equal(result.total, 1)
+  assert.equal(result.totalCopies, 4)
+  assert.equal(result.totalBytes, body.length * 4)
+  assert.equal(result.reclaimableBytes, body.length * 3)
+  assert.equal(result.groups[0].protectedCount, 1)
+  assert.equal(result.groups[0].deletableCount, 3)
+  assert.equal(result.groups[0].protectedKeepPath, files[0])
+
+  // Selective deletion of 2 chosen deletable copies keeps keeper AND unselected copy untouched.
+  const moved = []
+  const selective = await result.execute(result.groups[0].id, files[0], async target => { moved.push(target) }, {
+    ...context,
+    deletePaths: [files[1], files[2]]
+  })
+  assert.equal(selective.count, 2)
+  assert.equal(selective.remainingCount, 2)
+  assert.deepEqual(moved.sort(), [files[1], files[2]].sort())
+
+  // Cannot include keeper or protected copy in deletePaths.
+  await assert.rejects(result.execute(result.groups[0].id, files[0], async () => {}, { ...context, deletePaths: [files[0]] }), /保留/)
+})

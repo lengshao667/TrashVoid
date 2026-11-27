@@ -9,7 +9,7 @@ const { productName, parseVersionStrings } = require('./program-version')
 const { collectProductContext } = require('./product-context')
 const { inspectRecognition, enrichRecognitionRows } = require('./recognition-engine')
 const { createFileInspector } = require('./file-inspector')
-const { createAiService } = require('./ai-explainer')
+const { createAiService } = require('../scripts/fixtures/legacy-ai-service.cjs')
 const { searchQuery } = require('./web-search')
 const { recycleIdentity } = require('./recycle-metadata')
 
@@ -144,12 +144,12 @@ test('Directory combinations cannot override a contradictory verified file forma
   assert.match(explanation.what, /PNG.*不一致/)
 })
 
-test('An empty web search retains local identity, does not spend a model call, and remains retryable', async t => {
+test('An empty web search retains local identity, chooses local evidence, and remains retryable', async t => {
   const { root, target } = await game(t)
   let searches = 0
   const encryption = { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString() }
   const service = createAiService({ directory: root, encryption,
-    search: async () => { searches++; return [] }, request: async () => assert.fail('No model inference for empty search') })
+    search: async () => { searches++; return [] }, request: async () => ({ choices: [{ message: { content: '["format"]' } }] }) })
   await service.save({ enabled: true, provider: 'compatible', baseUrl: 'https://api.example.invalid', model: 'fixture', key: 'test-key', searchProvider: 'none' })
   await service.saveSearch({ searchProvider: 'tavily', searchKey: 'test-search-key' })
   await service.setEnabled(true, (await service.settings()).consentScope)

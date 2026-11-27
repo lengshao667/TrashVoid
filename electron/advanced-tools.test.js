@@ -212,3 +212,26 @@ test('Recovery baseline keeps old invalid metadata names without parsing unrelat
   const matched = await findNewRecycleItems([oldTarget, newTarget], before, { deletedAfterMs: at - 1000 })
   assert.deepEqual(matched.map(item => item.originalPath), [newTarget])
 })
+
+test('Recycle Bin scanning measures nested directory payloads accurately without partial false positives', async t => {
+  const recycleRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'trashvoid-recycle-dir-'))
+  t.after(() => fsp.rm(recycleRoot, { recursive: true, force: true }))
+  const nowMs = Date.now()
+  const oldTime = nowMs - 45 * 24 * 60 * 60 * 1000
+
+  const dirPayload = path.join(recycleRoot, '$RDIR001')
+  await fsp.mkdir(path.join(dirPayload, 'nested'), { recursive: true })
+  await fsp.writeFile(path.join(dirPayload, 'a.bin'), Buffer.alloc(1200, 1))
+  await fsp.writeFile(path.join(dirPayload, 'nested', 'b.bin'), Buffer.alloc(800, 2))
+  await fsp.writeFile(path.join(recycleRoot, '$IDIR001'), makeRecycleMetadata(oldTime, 500, 'C:\\Temp\\dir'))
+  await fsp.writeFile(path.join(recycleRoot, '$IORPHAN1'), makeRecycleMetadata(oldTime, 9999, 'C:\\Temp\\gone1'))
+  await fsp.writeFile(path.join(recycleRoot, '$IORPHAN2'), makeRecycleMetadata(oldTime, 9999, 'C:\\Temp\\gone2'))
+
+  const snapshot = await scanRecycleBinRoots([recycleRoot], { retentionDays: 30, nowMs })
+  assert.equal(snapshot.count, 1)
+  assert.equal(snapshot.bytes, 2000)
+  assert.equal(snapshot.eligibleCount, 1)
+  assert.equal(snapshot.eligibleBytes, 2000)
+  assert.equal(snapshot.orphanMetadataCount, 2)
+  assert.equal(snapshot.scanPartial, false)
+})

@@ -2,6 +2,7 @@ const { createHash, randomUUID } = require('node:crypto')
 const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
 const { collectCleanupEntries } = require('./scanner')
 const { localReviewReason } = require('./cleanup-semantic-guard')
+const { isDailyCleanupCandidate } = require('./daily-cleanup-policy')
 
 const AUDIT_VERSION = 2
 const MIN_ITEM_BYTES = 2 * 1024 * 1024
@@ -39,6 +40,7 @@ function auditGroups(measured, labelCounts = null) {
     return { ...group, totalItems: rows.length, totalBytes: rows.reduce((sum, item) => sum + item.bytes, 0),
       items: rows.map(item => ({ id: item.id, name: displayName(item, group.key === 'caution', shared), path: item.root,
         bytes: item.bytes, fileCount: item.fileCount, partial: item.partial, ruleId: item.ruleId,
+        appName: item.ruleTestedProduct || '',
         category: item.ruleCategory, operation: item.cleanupOperation, what: item.what || '',
         result: item.result || '', summary: item.plainSummary || '' })) }
   })
@@ -83,6 +85,7 @@ function buildAuditResult(candidates, collected, { startedAt = Date.now(), ruleC
     row.bytes += entry.bytes; row.fileCount++
     entries.push({ auditId: id, id: `${id}:${digest(pathKey(entry.root))}`, path: entry.root,
       ruleId: candidate.ruleId, ruleRoot: candidate.root, risk, bytes: entry.bytes, mtimeMs: entry.mtimeMs,
+      ruleMinAgeHours: entry.ruleMinAgeHours,
       fileIdentity: entry.fileIdentity, explanationKind: entry.explanationKind })
   }
   const measured = [...rows.values()]
@@ -105,7 +108,7 @@ function buildAuditResult(candidates, collected, { startedAt = Date.now(), ruleC
 async function quickAudit({ signal, onProgress, environment = process.env, drive, exclusions = [] } = {}) {
   const startedAt = Date.now()
   const { candidates, audit } = await buildCleanupRuleCandidates({ drive, environment, signal })
-  const cacheCandidates = candidates.filter(candidate => candidate.type === 'cache')
+  const cacheCandidates = candidates.filter(candidate => candidate.type === 'cache' && isDailyCleanupCandidate(candidate))
   const collected = await collectCleanupEntries(cacheCandidates, {}, signal, onProgress,
     { exclusions, deadline: startedAt + AUDIT_BUDGET_MS })
   return buildAuditResult(cacheCandidates, collected, { startedAt, ruleCount: audit.ruleCount })

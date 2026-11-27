@@ -14,10 +14,26 @@ const RULE_FILES = [
   path.join(__dirname, 'rules', 'chromium-browsers.json'),
   path.join(__dirname, 'rules', 'opera.json'),
   path.join(__dirname, 'rules', 'graphics.json'),
-  path.join(__dirname, 'rules', 'software.json')
+  path.join(__dirname, 'rules', 'software.json'),
+  path.join(__dirname, 'rules', 'media.json'),
+  path.join(__dirname, 'rules', 'domestic-apps.json'),
+  path.join(__dirname, 'rules', 'dev-caches.json')
 ]
 let activeRuleDocuments = null
+let customCleanupRules = []
 const ALLOWED_SAFE_CATEGORIES = new Set(['system-cache', 'update-cache', 'browser-cache', 'app-cache'])
+const RECENT_REVIEW_TARGETS = new Map([
+  ['pip.http-cache', '%LOCALAPPDATA%\\PIP\\CACHE\\HTTP-V2'],
+  ['wechat.desktop-web-cache', '%APPDATA%\\TENCENT\\XWECHAT\\RADIUM\\CACHE'],
+  ['qq.desktop-web-cache', '%APPDATA%\\TENCENT\\QQ\\WEBKIT_CACHE'],
+  ['nvidia.dx-cache', '%LOCALAPPDATA%\\NVIDIA\\DXCACHE'],
+  ['nvidia.gl-cache', '%LOCALAPPDATA%\\NVIDIA\\GLCACHE'],
+  ['amd.dx-cache', '%LOCALAPPDATA%\\AMD\\DXCACHE'],
+  ['amd.dx9-cache', '%LOCALAPPDATA%\\AMD\\DX9CACHE'],
+  ['amd.dxc-cache', '%LOCALAPPDATA%\\AMD\\DXCCACHE'],
+  ['amd.vulkan-cache', '%LOCALAPPDATA%\\AMD\\VKCACHE'],
+  ['amd.opengl-cache', '%LOCALAPPDATA%\\AMD\\OGLCACHE']
+])
 const REQUIRED_RULE_FIELDS = [
   'id',
   'revision',
@@ -115,6 +131,10 @@ const REVIEWED_APP_CACHE_PREFIXES = new Set([
   '%APPDATA%\\TENCENT\\XWECHAT\\RADIUM\\CACHE',
   '%APPDATA%\\TENCENT\\QQ\\WEBKIT_CACHE'
 ])
+const REVIEWED_APP_LOG_PREFIXES = new Set([
+  '%APPDATA%\\TENCENT\\XWECHAT\\LOG',
+  '%APPDATA%\\TENCENT\\WXWORK\\LOG'
+])
 
 function isWholeAreaTarget(template) {
   if (typeof template !== 'string') return false
@@ -145,7 +165,15 @@ function validateRuleTargetScope(rule, normalizedTemplate) {
     && rule.risk === 'caution'
     && rule.target.operation === 'delete-children'
     && Number(rule.minAgeHours) >= 24
-  if (protectedPrefix && !reviewedAppCache) {
+  const reviewedAppLog = REVIEWED_APP_LOG_PREFIXES.has(normalizedTemplate)
+    && rule.category === 'diagnostic'
+    && rule.risk === 'caution'
+    && rule.target.operation === 'delete-matches'
+    && Number(rule.minAgeHours) >= 168
+    && Array.isArray(rule.target.includePatterns)
+    && rule.target.includePatterns.length > 0
+    && rule.target.includePatterns.every((pattern) => /^\*\.(?:log|xlog)$/i.test(pattern))
+  if (protectedPrefix && !reviewedAppCache && !reviewedAppLog) {
     throw new Error(`Cleanup rule targets a protected application data area: ${rule.id}`)
   }
 
@@ -162,7 +190,17 @@ function validateRuleTargetScope(rule, normalizedTemplate) {
   const wildcardIndex = segments.indexOf('*')
   if (wildcardIndex < 0) return
   const fixedParentSegments = segments.slice(1, wildcardIndex)
-  if (fixedParentSegments.length < 2
+  const suffix = segments.slice(wildcardIndex + 1).join('\\')
+  const reviewedIdeWildcard = fixedParentSegments.length === 1
+    && segments[0] === '%LOCALAPPDATA%'
+    && ['CACHES', 'LOG'].includes(suffix)
+    && rule.risk === 'caution'
+    && Number(rule.minAgeHours) >= 168
+    && ((fixedParentSegments[0] === 'JETBRAINS'
+        && rule.profilePattern === '^(IntelliJIdea|PyCharm|WebStorm|GoLand|CLion|Rider|DataGrip|PhpStorm|RubyMine)[0-9.]+$')
+      || (fixedParentSegments[0] === 'GOOGLE'
+        && rule.profilePattern === '^AndroidStudio[0-9.]+$'))
+  if ((fixedParentSegments.length < 2 && !reviewedIdeWildcard)
     || wildcardIndex === segments.length - 1
     || typeof rule.profilePattern !== 'string'
     || !rule.profilePattern.startsWith('^')
@@ -291,19 +329,31 @@ function validateRule(rule) {
   validateRuleTargetScope(rule, normalizedTemplate)
   if (rule.target.fileLayout != null) {
     const steam = STEAM_CACHE_LAYOUTS[rule.target.fileLayout]
-    const validScope = rule.target.fileLayout === 'pip-http-v2'
+    const npmLayout = rule.target.fileLayout === 'npm-cacache'
+    const validScope = npmLayout
+      ? normalizedTemplate === '%LOCALAPPDATA%\\NPM-CACHE\\_CACACHE' && rule.processNames?.includes('node.exe')
+      : rule.target.fileLayout === 'pip-http-v2'
       ? normalizedTemplate === '%LOCALAPPDATA%\\PIP\\CACHE\\HTTP-V2' && ['python.exe', 'pythonw.exe', 'pip.exe'].every(name => rule.processNames?.includes(name))
       : steam && normalizedTemplate === ('%LOCALAPPDATA%\\' + steam.relativeRoot).toUpperCase()
         && ['steam.exe', 'steamwebhelper.exe', 'gameoverlayui.exe'].every(name => rule.processNames?.includes(name))
     if (!validScope || rule.target.operation !== 'delete-children' || rule.risk !== 'caution' || rule.category !== 'app-cache'
-      || !Number.isInteger(rule.minAgeHours) || rule.minAgeHours < 168 || rule.requiresSoftwareClosed !== true) {
+      || (!npmLayout && (!Number.isInteger(rule.minAgeHours) || rule.minAgeHours < 168)) || rule.requiresSoftwareClosed !== true) {
       throw new Error(`Cache layout cleanup is restricted to reviewed cache directories: ${rule.id}`)
     }
   }
+  if (rule.allowRecentWithConfirmation !== undefined &&
+      (rule.allowRecentWithConfirmation !== true || rule.risk !== 'caution' ||
+       rule.target.operation !== 'delete-children' || RECENT_REVIEW_TARGETS.get(rule.id) !== normalizedTemplate)) {
+    throw new Error(`Recent-file review is restricted to reviewed cache directories: ${rule.id}`)
+  }
   // Only reviewed WER report folders may use two-level filename matching.
   // Other delete-matches rules remain restricted to direct children.
+  const reviewedWerArchiveRoots = new Set([
+    '%PROGRAMDATA%\\MICROSOFT\\WINDOWS\\WER\\REPORTARCHIVE',
+    '%LOCALAPPDATA%\\MICROSOFT\\WINDOWS\\WER\\REPORTARCHIVE'
+  ])
   if (rule.target.recursive != null && (rule.target.recursive !== true
-    || normalizedTemplate !== '%PROGRAMDATA%\\MICROSOFT\\WINDOWS\\WER\\REPORTARCHIVE'
+    || !reviewedWerArchiveRoots.has(normalizedTemplate)
     || rule.target.operation !== 'delete-matches' || rule.category !== 'diagnostic' || rule.risk !== 'caution'
     || !Number.isInteger(rule.minAgeHours) || rule.minAgeHours < 720
     || rule.profilePattern !== '^(AppCrash|AppHang|Critical|NonCritical|Kernel|BEX|BEX64|BlueScreen|CLR20r3)_[^\\\\/]+$'
@@ -320,7 +370,9 @@ function validateRule(rule) {
     '%TEMP%',
     '%LOCALAPPDATA%\\TEMP',
     '%WINDIR%\\SOFTWAREDISTRIBUTION\\DOWNLOAD',
-    '%LOCALAPPDATA%\\D3DSCACHE'
+    '%LOCALAPPDATA%\\D3DSCACHE',
+    '%LOCALAPPDATA%\\MICROSOFT\\WINDOWS\\INETCACHE',
+    '%WINDIR%\\SERVICEPROFILES\\NETWORKSERVICE\\APPDATA\\LOCAL\\MICROSOFT\\WINDOWS\\DELIVERYOPTIMIZATION\\CACHE'
   ])
   const scopedApplicationCache = ['browser-cache', 'app-cache'].includes(rule.category)
     && /^(%LOCALAPPDATA%|%APPDATA%)\\[^\\]+\\/i.test(normalizedTemplate)
@@ -434,10 +486,50 @@ function loadBundledCleanupRules(ruleFiles = RULE_FILES) {
   return loadCleanupRulesFromDocuments(documents, 'bundled rules')
 }
 
+function appendCustomRules(baseRules) {
+  if (!Array.isArray(customCleanupRules) || customCleanupRules.length === 0) return baseRules
+  const rules = [...baseRules]
+  const ids = new Set(rules.map((rule) => rule.id))
+  const templates = rules.map((rule) => normalize(rule.target.template))
+  for (const candidate of customCleanupRules) {
+    try {
+      const rule = validateRule(candidate)
+      if (ids.has(rule.id)) continue
+      const tpl = normalize(rule.target.template)
+      if (templates.some((existing) => existing === tpl || existing.startsWith(`${tpl}\\`) || tpl.startsWith(`${existing}\\`))) continue
+      ids.add(rule.id)
+      templates.push(tpl)
+      rules.push(rule)
+    } catch {}
+  }
+  return rules
+}
+
 function loadCleanupRules(ruleFiles) {
   if (Array.isArray(ruleFiles)) return loadBundledCleanupRules(ruleFiles)
-  if (activeRuleDocuments) return loadCleanupRulesFromDocuments(activeRuleDocuments, 'active signed package')
-  return loadBundledCleanupRules()
+  const base = activeRuleDocuments
+    ? loadCleanupRulesFromDocuments(activeRuleDocuments, 'active signed package')
+    : loadBundledCleanupRules()
+  return appendCustomRules(base)
+}
+
+function configureCustomCleanupRules(rules = []) {
+  if (!Array.isArray(rules) || rules.length === 0) {
+    customCleanupRules = []
+    return []
+  }
+  const accepted = []
+  for (const entry of rules) {
+    try {
+      accepted.push(validateRule(JSON.parse(JSON.stringify(entry))))
+    } catch {}
+  }
+  customCleanupRules = accepted
+  return accepted
+}
+
+function getCustomCleanupRules() {
+  return customCleanupRules.map((rule) => JSON.parse(JSON.stringify(rule)))
 }
 
 function configureCleanupRuleDocuments(documents) {
@@ -671,7 +763,8 @@ async function buildCleanupRuleCandidates({ drive, environment = process.env, de
         ruleTestedProduct: rule.tested.product,
         ruleVersionRange: rule.tested.versionRange,
         ruleTestMethod: rule.tested.method,
-        ruleMinAgeHours: rule.minAgeHours || 0,
+        ruleMinAgeHours: rule.allowRecentWithConfirmation ? 0 : rule.minAgeHours || 0,
+        ruleRecentReview: rule.allowRecentWithConfirmation === true,
         ruleCategory: rule.category,
         cleanupOperation: rule.target.operation,
         ruleFileLayout: rule.target.fileLayout,
@@ -757,6 +850,8 @@ module.exports = {
   loadBundledCleanupRules,
   loadCleanupRulesFromDocuments,
   configureCleanupRuleDocuments,
+  configureCustomCleanupRules,
+  getCustomCleanupRules,
   validateRule,
   expandRuleTargets,
   buildCleanupRuleCandidates,

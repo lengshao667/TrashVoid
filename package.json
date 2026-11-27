@@ -47,6 +47,9 @@
       "dist/**/*",
       "electron/**/*",
       "!electron/**/*.test.js",
+      "scripts/temp-artifacts.cjs",
+      "scripts/delivery-state.cjs",
+      "scripts/recycle-temp-artifact.ps1",
       "package.json"
     ],
     "win": {
@@ -68,7 +71,7 @@
       "installerIcon": "build/trashvoid.ico",
       "uninstallerIcon": "build/trashvoid.ico",
       "oneClick": false,
-      "perMachine": false,
+      "perMachine": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true

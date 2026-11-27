@@ -3,15 +3,18 @@ const { indexReader, key } = require('./unified-index-store')
 const { analysisWriter, openAnalysis } = require('./indexed-analysis-store')
 const { unifiedRuntime } = require('./unified-runtime')
 const { explainFile } = require('./file-explainer')
-const { localReviewReason } = require('./cleanup-semantic-guard')
+const { localReviewReason, isUserTempRule, tempCleanupRisk, isProtectedTempBinary } = require('./cleanup-semantic-guard')
 const { isIgnored, createIgnoredMatcher, minimalIgnoredDirectories } = require('./file-operation-guard')
 const { createExclusionMatcher } = require('./exclusion-manager')
+const { wholeCacheRule } = require('./cache-directory-recycle')
 
-function cleanupItem(rule, file, id) {
+function cleanupItem(rule, file, id, listedRisk) {
   const explanation = explainFile({ name: file.name, path: file.path, type: rule.type, parentWhat: rule.what, parentResult: rule.result })
   let risk = require('./scanner').adjustRiskForExplanation(rule.ruleRisk || rule.risk, explanation)
   if (risk === 'safe' && (rule.softwareRunning || rule.servicesRunning)) risk = 'caution'
+  risk = listedRisk || tempCleanupRisk({ ...rule, risk, path: file.path, explanationKind: explanation.kind, mtimeMs: file.mtimeMs })
   return { ...rule, id: String(id), name: file.name, path: file.path, root: file.path, ruleRoot: rule.root,
+    ruleMinAgeHours: isUserTempRule(rule) && risk === 'caution' ? 0 : rule.ruleMinAgeHours,
     itemKind: 'file', type: 'cache', risk, bytes: file.bytes, mtimeMs: file.mtimeMs, mtimeNs: file.mtimeNs, ctimeNs: file.ctimeNs, fileIdentity: file.fileIdentity,
     fileCount: 1, folderCount: 0, sizeGb: file.bytes / 1024 ** 3, what: undefined, result: undefined,
     plainSummary: undefined, explanationKind: explanation.kind, explanationSource: explanation.source }
@@ -52,11 +55,12 @@ async function buildIndexedCleanupCore(filename, measurements, snapshot, signal,
         stat.scannedFiles++
         if (excluded(file.path)) { stat.preservedFiles++; stat.ignoredFiles++; continue }
         if (!require('./scanner').ruleAllowsFile(rule, file.name, path.relative(rule.root, file.path))) { stat.excludedByPattern++; continue }
-        if (rule.ruleMinAgeHours && Date.now() - file.mtimeMs < rule.ruleMinAgeHours * 3600000) { stat.tooNewFiles++; continue }
+        if (!isUserTempRule(rule) && rule.ruleMinAgeHours && Date.now() - file.mtimeMs < rule.ruleMinAgeHours * 3600000) { stat.tooNewFiles++; continue }
         stat.matchedFiles++; stat.matchedBytes += file.bytes
         const id = Number(file.id)
         const item = cleanupItem(rule, file, id)
-        if (!['safe', 'caution'].includes(item.risk) || localReviewReason(item)) { stat.preservedFiles++; continue }
+        if (!['safe', 'caution'].includes(item.risk) || localReviewReason(item) ||
+            isUserTempRule(item) && await isProtectedTempBinary(item)) { stat.preservedFiles++; continue }
         writer.add(1, id, file.bytes, item.risk, index, index + ':' + item.risk)
         stat.eligibleFiles++; stat.listedFiles++
       }
@@ -134,7 +138,7 @@ function cleanupSummary(filename, trustedRules, selection = null) {
     // bare label would repeat.
     const raw = all.map(row => { const rule = trustedRules[Number(row.grouping.split(':')[0])]; return { row, rule, label: rule.ruleLabel || rule.name } })
     const repeated = raw.reduce((map, entry) => map.set(entry.label, (map.get(entry.label) || 0) + 1), new Map())
-    const groups = raw.map(({ row, rule, label }) => ({ key: row.grouping, risk: row.type, label: repeated.get(label) > 1 ? label + ' · ' + rootTail(rule.root) : label,
+    const groups = raw.map(({ row, rule, label }) => ({ key: row.grouping, root: rule.root, risk: row.type, ruleId: rule.ruleId || '', category: rule.ruleCategory || '', appName: rule.ruleTestedProduct || '', label: repeated.get(label) > 1 ? label + ' · ' + rootTail(rule.root) : label,
       count: row.count, bytes: row.bytes, selectedCount: chosen.get(row.grouping)?.count || 0, selectedBytes: chosen.get(row.grouping)?.bytes || 0 }))
     return { groups, total: groups.reduce((n, row) => n + row.selectedCount, 0), bytes: groups.reduce((n, row) => n + row.selectedBytes, 0), cautionCount: groups.filter(row => row.risk === 'caution').reduce((n, row) => n + row.selectedCount, 0) }
   } finally { db.close() }
@@ -153,8 +157,17 @@ function cleanupItems(refs, reader, rules) {
   return refs.map(ref => {
     const file = files.get(ref.file)
     if (!file) throw Error('清理清单中的文件已经变化，已停止后续处理。')
-    return cleanupItem(rules[Number(ref.payload)], file, ref.id)
+    const rule = rules[Number(ref.payload)]
+    return cleanupItem(rule, file, ref.id, isUserTempRule(rule) ? ref.type : undefined)
   })
+}
+function cleanupItemForPath(filename, rules, target) {
+  const db = openAnalysis(filename), reader = planSource(db, filename)
+  try {
+    const file = reader.file(target)
+    const ref = file && db.prepare('SELECT * FROM refs WHERE file=? LIMIT 1').get(file.id)
+    return ref ? cleanupItems([ref], reader, rules)[0] : null
+  } finally { reader.close(); db.close() }
 }
 function cleanupPage(filename, rules, group, offset = 0, selection = null, selectedOnly = true) {
   const db = openAnalysis(filename), reader = planSource(db, filename)
@@ -194,7 +207,7 @@ async function selectionPaths(filename, selection = null) {
 }
 
 async function executeCleanupPlan(filename, rules, selection, allowCaution, options = {}) {
-  const { clean, onProgress = () => {}, deleteMode = 'recycle' } = options
+  const { clean, onProgress = () => {}, deleteMode = 'recycle', recycleDirectories, recycleCacheGroups, shouldContinue = () => true } = options
   const direct = deleteMode === 'direct'
   const db = openAnalysis(filename, { readOnly: false }), reader = planSource(db, filename)
   let count = 0, bytes = 0, failed = 0, completed = 0, total = 0, saved = 0
@@ -206,12 +219,48 @@ async function executeCleanupPlan(filename, rules, selection, allowCaution, opti
     total = db.prepare(`SELECT count(*) AS n FROM refs r WHERE ${filter}`).get().n
     db.exec('CREATE TABLE IF NOT EXISTS results(id INTEGER PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM results;')
     const save = db.prepare('INSERT INTO results(payload) VALUES(?)')
+    const directories = !direct && recycleDirectories && allowCaution
+      ? await recycleDirectories(await selectionPaths(filename, selection))
+      : []
+    const recordDirectory = directory => {
+      count += directory.count; completed += directory.count; bytes += directory.bytes
+      onProgress({ completed, total, name: path.basename(directory.path), status: 'trashed', count: directory.count, bytes: directory.bytes })
+    }
+    directories.forEach(recordDirectory)
+
+    const cacheRuleIndexes = !direct && recycleCacheGroups
+      ? rules.flatMap((rule, index) => wholeCacheRule(rule) ? [String(index)] : []) : []
+    if (cacheRuleIndexes.length) {
+      const values = cacheRuleIndexes.map(() => '?').join(',')
+      const eligible = db.prepare(`SELECT r.payload FROM refs r WHERE r.payload IN (${values}) AND ${filter}
+        GROUP BY r.payload HAVING count(*) >= 32`).all(...cacheRuleIndexes)
+      const page = db.prepare(`SELECT r.* FROM refs r WHERE r.id>? AND r.payload=? AND ${filter} ORDER BY r.id LIMIT 256`)
+      for (const { payload } of eligible) {
+        const selected = []
+        let last = 0
+        while (shouldContinue()) {
+          const rows = page.all(last, payload)
+          if (!rows.length) break
+          selected.push(...cleanupItems(rows, reader, rules))
+          last = rows.at(-1).id
+          await new Promise(resolve => setImmediate(resolve))
+        }
+        if (!shouldContinue()) break
+        for (const directory of await recycleCacheGroups(selected)) {
+          directories.push(directory)
+          recordDirectory(directory)
+        }
+      }
+    }
+    const movedDirectoryPrefixes = directories.map(directory => path.resolve(directory.path).toLowerCase() + path.sep)
     let cursor = 0
     while (true) {
       const refs = db.prepare(`SELECT r.* FROM refs r WHERE r.id>? AND ${filter} ORDER BY r.id LIMIT ?`).all(cursor, 200)
       if (!refs.length) break
       cursor = refs.at(-1).id
       const items = cleanupItems(refs, reader, rules)
+        .filter(item => !movedDirectoryPrefixes.some(prefix => path.resolve(item.path).toLowerCase().startsWith(prefix)))
+      if (!items.length) continue
       const result = await clean(items, { allowCaution, onProgress: row => onProgress({ ...row, completed: completed + row.completed, total }) })
       // OS moves already happened. Never hide their real counts if result storage fails.
       count += result.count || 0; bytes += result.bytes || 0; failed += result.failed || 0; completed += result.results.length
@@ -237,7 +286,7 @@ async function executeCleanupPlan(filename, rules, selection, allowCaution, opti
     let stored
     try { stored = cleanupResultPage(filename, 0).items }
     catch { stored = firstResults; warning ||= '文件处理已经结束，但完整结果清单未能读取。显示的数量是实际已处理的数量。' + (direct ? '永久删除的文件不能恢复。' : '需要恢复时请到系统回收站查看。') }
-    return { count, bytes, failed: failed + Math.max(0, total - completed), results: warning ? [...stored, ...unsavedResults].slice(0, 50) : stored,
+    return { count, bytes, failed: failed + (cancelled ? 0 : Math.max(0, total - completed)), results: warning ? [...stored, ...unsavedResults].slice(0, 50) : stored,
       totalResults: warning ? Math.min(50, saved + unsavedResults.length) : saved, status: cancelled ? 'cancelled' : warning ? 'partial' : 'done', warning, skipped, persistenceFailed: Boolean(warning), unsavedResults }
   } finally { reader.close(); db.close() }
 }
@@ -248,4 +297,4 @@ function cleanupResultPage(filename, offset = 0) {
     return { total, items: db.prepare('SELECT payload FROM results ORDER BY id LIMIT 50 OFFSET ?').all(Math.max(0, offset)).map(row => JSON.parse(row.payload)) }
   } finally { db.close() }
 }
-module.exports = { buildIndexedCleanup, buildIndexedCleanupCore, rootTail, cleanupSummary, cleanupPage, selectionPaths, executeCleanupPlan, cleanupResultPage }
+module.exports = { buildIndexedCleanup, buildIndexedCleanupCore, rootTail, cleanupSummary, cleanupPage, cleanupItemForPath, selectionPaths, executeCleanupPlan, cleanupResultPage }

@@ -16,8 +16,11 @@ const MAX_FILES = 120000
 const MAX_HASH_FILES = 4000
 const MAX_FULL_SCAN_MS = 60000
 const RECYCLE_RETENTION_DAYS = new Set([7, 30, 60])
+const RECYCLE_METADATA_MAX_BYTES = 64 * 1024
 const { parseRecycleMetadataBuffer, readRecycleMetadata } = require('./recycle-metadata')
+const { safeMetadataPath } = require('./identity-metadata')
 const execFileAsync = (...args) => new Promise((resolve, reject) => execFile(...args, (error, stdout) => error ? reject(error) : resolve(stdout)))
+let cachedWindowsUserSid = null
 
 function parseRegistryNumber(value) {
   const text = String(value || '').trim().toLowerCase()
@@ -403,8 +406,47 @@ function isRecycleManifestValid(manifest, nowMs = Date.now()) {
   }
 }
 
+async function getCurrentUserSid() {
+  if (cachedWindowsUserSid) return cachedWindowsUserSid
+  if (process.platform !== 'win32') return null
+  try {
+    const whoamiPath = process.env.SystemRoot
+      ? path.join(process.env.SystemRoot, 'System32', 'whoami.exe')
+      : 'whoami.exe'
+    const output = await execFileAsync(whoamiPath, ['/user', '/fo', 'csv', '/nh'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000
+    })
+    const match = String(output || '').match(/\b(S-1-\d+(?:-\d+)+)\b/)
+    if (match?.[1]) {
+      cachedWindowsUserSid = match[1]
+      return cachedWindowsUserSid
+    }
+  } catch {
+    // Fall back to PowerShell lookup below.
+  }
+  return null
+}
+
 async function listCurrentUserRecycleRoots() {
   if (process.platform !== 'win32') return []
+  const sid = await getCurrentUserSid()
+  if (sid) {
+    // Probe drive letters directly in parallel (~5ms) instead of spawning PowerShell/CIM (~2s).
+    const letters = Array.from({ length: 24 }, (_, i) => String.fromCharCode(67 + i)) // C..Z
+    const verified = []
+    await Promise.all(letters.map(async letter => {
+      const candidate = path.win32.join(`${letter}:\\`, '$Recycle.Bin', sid)
+      try {
+        const stat = await fsp.lstat(candidate)
+        if (stat.isDirectory() && !stat.isSymbolicLink()) verified.push(path.resolve(candidate))
+      } catch {
+        // Drive absent or has no recycle bin directory for this user.
+      }
+    }))
+    if (verified.length > 0) return verified.sort((a, b) => a.localeCompare(b))
+  }
   const result = await runPowerShellJson(`
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $roots = @(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
@@ -417,14 +459,43 @@ async function listCurrentUserRecycleRoots() {
   return roots.map((root) => path.resolve(String(root)))
 }
 
+async function readFastRecycleMetadata(metadataPath) {
+  let handle
+  try {
+    handle = await fsp.open(metadataPath, 'r')
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.size < 24 || stat.size > RECYCLE_METADATA_MAX_BYTES) return null
+    const buffer = Buffer.allocUnsafe(stat.size)
+    const { bytesRead } = await handle.read(buffer, 0, stat.size, 0)
+    if (bytesRead !== stat.size) return null
+    return parseRecycleMetadataBuffer(buffer)
+  } catch {
+    return null
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
+async function runWithConcurrency(items, limit, worker) {
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++
+      await worker(items[index], index)
+    }
+  })
+  await Promise.all(workers)
+}
+
 async function measureRecyclePayload(payloadPath, state) {
   const firstStat = await fsp.lstat(payloadPath)
   if (!firstStat.isDirectory()) return { bytes: firstStat.size, partial: false }
 
   const queue = [payloadPath]
   let bytes = 0
+  let partial = false
   while (queue.length > 0) {
-    if (state.visited >= 50000 || Date.now() >= state.deadline) return { bytes, partial: true }
+    if (state.visited >= state.maxVisited || Date.now() >= state.deadline) return { bytes, partial: true }
     const directory = queue.pop()
     let entries
     try {
@@ -432,19 +503,25 @@ async function measureRecyclePayload(payloadPath, state) {
     } catch {
       return { bytes, partial: true }
     }
+    const filesToStat = []
     for (const entry of entries) {
       state.visited += 1
-      if (state.visited >= 50000 || Date.now() >= state.deadline) return { bytes, partial: true }
-      const entryPath = path.join(directory, entry.name)
+      if (state.visited >= state.maxVisited || Date.now() >= state.deadline) return { bytes, partial: true }
       if (entry.isSymbolicLink()) continue
+      const entryPath = path.join(directory, entry.name)
       if (entry.isDirectory()) queue.push(entryPath)
-      else if (entry.isFile()) {
+      else if (entry.isFile()) filesToStat.push(entryPath)
+    }
+    if (filesToStat.length > 0) {
+      await runWithConcurrency(filesToStat, 16, async entryPath => {
+        if (Date.now() >= state.deadline) { partial = true; return }
         try {
           bytes += (await fsp.stat(entryPath)).size
         } catch {
-          return { bytes, partial: true }
+          partial = true
         }
-      }
+      })
+      if (partial) return { bytes, partial: true }
     }
   }
   return { bytes, partial: false }
@@ -458,66 +535,116 @@ async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now
   let invalidMetadataCount = 0
   let scanPartial = false
   let processedMetadata = 0
-  const measureState = { visited: 0, deadline: Date.now() + 5000 }
+
+  const directoryTasks = []
 
   for (const recycleRoot of roots) {
+    const resolvedRoot = path.resolve(recycleRoot)
+    const rootSafe = await safeMetadataPath(resolvedRoot).catch(() => false)
+    if (!rootSafe) {
+      scanPartial = true
+      continue
+    }
+
     let entries
     try {
-      entries = await fsp.readdir(recycleRoot, { withFileTypes: true })
+      entries = await fsp.readdir(resolvedRoot, { withFileTypes: true })
     } catch {
       scanPartial = true
       continue
     }
 
+    // Index all $R* payloads from the single directory listing so orphan $I*
+    // entries are detected in O(1) memory with zero wasted lstat syscalls.
+    const payloadEntries = new Map()
+    const metadataEntries = []
     for (const entry of entries) {
-      if (!entry.isFile() || !/^\$I.+/i.test(entry.name)) continue
+      if (/^\$R.+/i.test(entry.name)) {
+        payloadEntries.set(entry.name.toLowerCase(), entry)
+      } else if (/^\$I.+/i.test(entry.name) && entry.isFile() && !entry.isSymbolicLink()) {
+        metadataEntries.push(entry)
+      }
+    }
+
+    const pairedEntries = []
+    for (const entry of metadataEntries) {
       processedMetadata += 1
       if (processedMetadata > 100000) {
         scanPartial = true
         break
       }
-
-      const metadataPath = path.join(recycleRoot, entry.name)
-      const payloadPath = path.join(recycleRoot, `$R${entry.name.slice(2)}`)
-      let payloadStat
-      try {
-        payloadStat = await fsp.lstat(payloadPath)
-      } catch {
+      const payloadKey = `$r${entry.name.slice(2).toLowerCase()}`
+      const payloadEntry = payloadEntries.get(payloadKey)
+      if (!payloadEntry) {
         orphanMetadataCount += 1
         continue
       }
+      pairedEntries.push({ entry, payloadEntry })
+    }
 
-      let metadata
-      try {
-        metadata = await readRecycleMetadata(metadataPath)
-      } catch {
-        metadata = null
-      }
+    await runWithConcurrency(pairedEntries, 32, async ({ entry, payloadEntry }) => {
+      const metadataPath = path.join(resolvedRoot, entry.name)
+      const payloadPath = path.join(resolvedRoot, payloadEntry.name)
+      const metadata = await readFastRecycleMetadata(metadataPath)
       if (!metadata) {
         invalidMetadataCount += 1
-        continue
+        return
       }
 
-      let measurement = { bytes: metadata.bytes, partial: false }
-      try {
-        measurement = await measureRecyclePayload(payloadPath, measureState)
-      } catch {
-        measurement.partial = true
+      const isSymlink = payloadEntry.isSymbolicLink()
+      if (payloadEntry.isDirectory() && !isSymlink) {
+        const record = {
+          id: crypto.createHash('sha256').update(`${recycleRoot}\0${entry.name}\0${metadata.deletedAtMs}`).digest('hex').slice(0, 24),
+          recycleRoot: resolvedRoot,
+          metadataPath,
+          payloadPath,
+          metadataName: entry.name,
+          bytes: metadata.bytes,
+          deletedAtMs: metadata.deletedAtMs,
+          topLevelSymbolicLink: false
+        }
+        items.push(record)
+        directoryTasks.push({ record, metadataBytes: metadata.bytes })
+        return
       }
-      scanPartial ||= measurement.partial
-      const bytes = Math.max(metadata.bytes, measurement.bytes)
+
+      let payloadSize = 0
+      try {
+        const payloadStat = await fsp.lstat(payloadPath)
+        if (!payloadStat.isSymbolicLink() && !payloadStat.isDirectory()) payloadSize = payloadStat.size
+      } catch {
+        orphanMetadataCount += 1
+        return
+      }
+
       items.push({
         id: crypto.createHash('sha256').update(`${recycleRoot}\0${entry.name}\0${metadata.deletedAtMs}`).digest('hex').slice(0, 24),
-        recycleRoot: path.resolve(recycleRoot),
+        recycleRoot: resolvedRoot,
         metadataPath,
         payloadPath,
         metadataName: entry.name,
-        bytes,
+        bytes: Math.max(metadata.bytes, payloadSize),
         deletedAtMs: metadata.deletedAtMs,
-        topLevelSymbolicLink: payloadStat.isSymbolicLink()
+        topLevelSymbolicLink: isSymlink
       })
-    }
+    })
+
     if (processedMetadata > 100000) break
+  }
+
+  // Phase 2: measure directory payloads with their own fresh time/file budget
+  // (instead of inheriting an expired deadline from metadata scanning).
+  if (directoryTasks.length > 0) {
+    const measureState = { visited: 0, maxVisited: 250000, deadline: Date.now() + 15000 }
+    await runWithConcurrency(directoryTasks, 6, async ({ record, metadataBytes }) => {
+      try {
+        const measurement = await measureRecyclePayload(record.payloadPath, measureState)
+        if (measurement.partial) scanPartial = true
+        record.bytes = Math.max(metadataBytes, measurement.bytes)
+      } catch {
+        scanPartial = true
+      }
+    })
   }
 
   const eligibleItems = items.filter((item) => item.deletedAtMs <= cutoffMs)
@@ -820,61 +947,6 @@ function parseCsvLine(line) {
   return values
 }
 
-async function listMemoryProcesses() {
-  if (process.platform !== 'win32') return { totalGb: 0, usedGb: 0, freeGb: 0, processes: [] }
-  let processes
-  try {
-    const result = await runPowerShellJson(`
-      $items = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
-        [PSCustomObject]@{
-          name = $_.Name
-          pid = $_.ProcessId
-          executablePath = $_.ExecutablePath
-          workingSetBytes = $_.WorkingSetSize
-        }
-      })
-      ConvertTo-Json -InputObject $items -Compress
-    `)
-    const rows = Array.isArray(result) ? result : (result ? [result] : [])
-    processes = rows.map((item) => ({
-      name: String(item.name || '未知进程'),
-      pid: Number(item.pid) || 0,
-      executablePath: String(item.executablePath || ''),
-      memoryMb: Number(((Number(item.workingSetBytes) || 0) / 1024 ** 2).toFixed(1))
-    }))
-  } catch {
-    const output = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 15000 })
-    processes = String(output)
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => parseCsvLine(line))
-      .filter((columns) => columns.length >= 5)
-      .map((columns) => {
-        const memoryKb = Number(String(columns[4]).replace(/[^0-9]/g, '')) || 0
-        return {
-          name: columns[0],
-          pid: Number(columns[1]) || 0,
-          executablePath: '',
-          memoryMb: Number((memoryKb / 1024).toFixed(1))
-        }
-      })
-  }
-  processes = processes
-    .map((process) => ({
-      ...process,
-      plainSummary: explainProcess(process.name, process.executablePath)
-    }))
-    .sort((a, b) => b.memoryMb - a.memoryMb)
-    .slice(0, 30)
-  const totalBytes = os.totalmem()
-  const freeBytes = os.freemem()
-  return {
-    totalGb: toGb(totalBytes),
-    usedGb: toGb(Math.max(0, totalBytes - freeBytes)),
-    freeGb: toGb(freeBytes),
-    processes
-  }
-}
 
 function explainProcess(name, executablePath) {
   const lowerName = String(name || '').toLowerCase()
@@ -1125,7 +1197,6 @@ module.exports = {
   restoreRecycleBinItems,
   normalizeRecycleRetentionDays,
   isRecycleManifestValid,
-  listMemoryProcesses,
   explainAdvancedFile,
   explainProcess,
   isStrongLeftoverMatch

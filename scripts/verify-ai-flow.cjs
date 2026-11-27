@@ -4,9 +4,8 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 const assert = require('node:assert/strict')
-const { fileMenu } = require('./fixtures/file-menu.cjs')
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'C:/Users/qsrgu/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
-const { createAiService } = require('../electron/ai-explainer')
+const { createAiService } = require('./fixtures/legacy-ai-service.cjs')
 const { publicFeatures } = require('../electron/file-context')
 const { explainFile } = require('../electron/file-explainer')
 
@@ -126,12 +125,6 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1180, height: 850 } })
     const pageErrors = []
     page.on('pageerror', e => pageErrors.push(e.message))
-    await page.exposeFunction('fixtureSettings', () => service.settings())
-    await page.exposeFunction('fixturePreview', target => service.preview(target))
-    await page.exposeFunction('fixtureAnalyze', target => service.analyze(target))
-    await page.exposeFunction('fixtureAutomatic', target => service.analyzeAutomatic(target))
-    await page.exposeFunction('fixtureToggle', (enabled, scope) => service.setEnabled(enabled, scope))
-    await page.exposeFunction('fixtureTest', () => service.analyze('', true))
     await page.exposeFunction('fixtureInspect', target => ({ id: target, name: '图形缓存测试样本', path: target, kind: 'file', bytes: 16, what: 'Chrome 图形渲染缓存', impact: '缓存可重建，处理资格由规则判断。', recommendation: '建议先核对', evidence: ['测试样本'],
       roleKind: behavior === 'guarantee' ? 'software-config' : ['uncertainty', 'conditional'].includes(behavior) ? 'media-file' : 'unknown', canDelete: ['uncertainty', 'conditional'].includes(behavior) }))
     await service.save({ ...config, enabled: false })
@@ -141,100 +134,52 @@ async function main() {
         listDrives: async () => [{ letter: 'C:', label: '测试磁盘' }], loadScanCache: async () => null,
         onScanProgress: () => () => {}, onCleanupProgress: () => () => {},
         inspectFile: target => window.fixtureInspect(target),
-        aiSettings: () => window.fixtureSettings(), aiPreview: target => window.fixturePreview(target),
-        aiAnalyze: target => window.fixtureAnalyze(target), aiTest: () => window.fixtureTest(),
-        aiAutoExplain: id => window.fixtureAutomatic(id), aiSetEnabled: (enabled, scope) => window.fixtureToggle(enabled, scope)
+        getScheduleHistory: async () => ({ runs: [], totalCount: window.historyCleared ? 0 : 3, totalBytes: window.historyCleared ? 0 : 2048 }),
+        assistantRecognize: async (id, target, providerId, customPort) => {
+          window.assistantCalls ||= []
+          window.assistantCalls.push({ id, target, providerId, customPort })
+          if (target.kind === 'test') return { text: 'TRASHVOID_ASSISTANT_READY' }
+          if (window.failAssistant) throw new Error('请先在 Codex 中登录 ChatGPT，再回到 TrashVoid 重试。')
+          return { text: '测试助理说明', usedLocalTools: true }
+        }
       }
     })
     await page.goto('http://127.0.0.1:5183')
     await revealWorkspaceTools(page)
     await page.locator('.workspace-nav').getByRole('button', { name: '文件识别', exact: true }).click()
     await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1])
+    await page.evaluate(() => { window.failAssistant = true })
     await page.getByRole('button', { name: '看用途', exact: true }).click()
-    await page.getByRole('switch', { name: 'AI 解释', exact: true }).waitFor()
-    assert.equal(await page.getByRole('switch', { name: 'AI 解释', exact: true }).getAttribute('aria-checked'), 'false')
-    assert.equal(await page.locator('.inspector-feedback').count(), 0)
-    check('UI replaces ratings with one initially-off AI switch')
-    await service.save(config)
-    const countBeforeCancel = requests.length
-    await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
-    await page.getByRole('button', { name: '暂不开启', exact: true }).click()
-    assert.equal(requests.length, countBeforeCancel)
-    check('Cancelling consent makes no network request')
-    await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
-    await page.getByText(/原始文件名和完整路径不会发送/).waitFor()
-    await page.getByText(/不会发送完整配置、目录清单或其他文件正文/).waitFor()
-    await page.getByRole('button', { name: '开启', exact: true }).click()
-    await page.locator('.inspector-purpose.is-ai').waitFor()
-    assert.equal(await page.locator('.inspector-purpose').count(), 1)
-    assert.equal(await page.locator('.inspector-ai-reference').textContent(), '（AI 解释仅供参考）')
-    assert.match(await page.locator('.inspector-advice.is-ai').textContent(), /^建议\s/)
-    assert.match(await page.locator('.inspector-advice.is-ai').textContent(), /暂不建议清理/)
-    assert.doesNotMatch(await page.locator('.inspector-advice.is-ai').textContent(), /点击删除|移入回收站|通过.*卸载/)
-    assert.ok(await page.locator('.inspector-advice.is-ai').evaluate(el => el.getBoundingClientRect().top >= document.querySelector('.inspector-purpose').getBoundingClientRect().bottom))
-    assert.equal(await page.locator('.inline-ai-answer, .inspector-result details, .inline-ai small').count(), 0)
-    await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
-    await page.screenshot({ path: path.join(output, 'ai-result.png'), fullPage: true })
-    check('AI replaces the local purpose with a core summary, retaining any inference limits')
-    await service.save(config); behavior = '401'
-    await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1] + '_second')
-    await page.getByRole('button', { name: '看用途', exact: true }).click()
-    await page.getByText(/AI 请求失败（HTTP 401）/).waitFor()
-    check('UI displays HTTP errors and exits loading state')
-    assert.equal(await page.getByRole('button', { name: '重试', exact: true }).count(), 0)
-    await page.getByText('搜索失败时，关闭再开启 AI 解释', { exact: true }).waitFor()
-    const retryRequestCount = requests.length
-    behavior = 'html'
-    await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
-    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="AI 解释"]')?.getAttribute('aria-checked') === 'false')
-    assert.equal(requests.length, retryRequestCount)
-    assert.equal(await page.locator('.inline-ai-error').count(), 0)
-    await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
-    await page.getByRole('button', { name: '开启', exact: true }).click()
-    await page.getByText('<img src=x onerror="window.injectedAI=true">这是模型输出的普通文字。', { exact: true }).waitFor()
-    assert.equal(await page.locator('.inspector-purpose img').count(), 0)
-    assert.equal(await page.evaluate(() => !!window.injectedAI), false)
-    assert.equal(requests.length, retryRequestCount + 1)
-    check('Off/on retries through the AI switch with a fresh request and clears the previous error')
-    check('Model markup renders as text, not executable HTML')
-    for (const mode of ['uncertainty', 'guarantee', 'conditional']) {
-      await service.save(config); behavior = mode
-      await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1] + '_' + mode)
-      await page.getByRole('button', { name: '看用途', exact: true }).click()
-      await page.locator('.inspector-purpose.is-ai').waitFor()
-      const purpose = await page.locator('.inspector-purpose').textContent(), conclusion = await page.locator('.inspector-advice.is-ai').textContent()
-      if (mode === 'uncertainty') { assert.match(purpose, /还不清楚/); assert.match(conclusion, /暂不建议清理/) }
-      if (mode === 'guarantee') {
-        assert.doesNotMatch(purpose + conclusion, /不会丢失|不会影响/)
-        assert.match(conclusion, /不能直接清理/)
-        assert.ok(await (await fileMenu(page, page.locator('.inspector-actions'))).getByRole('button', { name: '删除（移入回收站）', exact: true }).isDisabled())
-        await page.keyboard.press('Escape')
-      }
-      if (mode === 'conditional') { assert.doesNotMatch(purpose, /如果/); assert.match(conclusion, /如果没有可用备份，删除后可能无法恢复/) }
-      await page.locator('.inspector-result').screenshot({ path: path.join(output, 'safety-' + mode + '.png') })
-      check('Real inspector preserves safe copy and local protection: ' + mode)
-    }
-    await service.save(config); behavior = 'hold'
-    const heldStarted = new Promise(resolve => { heldEntered = resolve })
-    await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[5][1])
-    await page.getByRole('button', { name: '看用途', exact: true }).click()
-    await heldStarted
-    await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1] + '_latest')
-    await page.getByRole('button', { name: '看用途', exact: true }).click()
-    await page.waitForFunction(() => document.querySelector('.inspector-result .inspector-path')?.textContent.endsWith('_latest'))
-    assert.equal(await page.locator('.inspector-purpose.is-ai').count(), 0)
-    behavior = 'ok'; releaseHeld()
-    await page.locator('.inspector-purpose.is-ai').filter({ hasText: /Chrome/ }).waitFor()
-    assert.doesNotMatch(await page.locator('.inspector-purpose').textContent(), /Steam/)
-    check('Changing the inspected file discards the previous in-flight answer')
-    await page.getByRole('switch', { name: 'AI 解释', exact: true }).click()
-    const requestsWhileOff = requests.length
-    await page.getByRole('textbox', { name: '文件或文件夹完整路径' }).fill(samples[1][1] + '_off')
-    await page.getByRole('button', { name: '看用途', exact: true }).click()
-    await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="AI 解释"]')?.getAttribute('aria-checked') === 'false')
-    assert.equal(requests.length, requestsWhileOff)
-    assert.equal(await page.locator('.inspector-purpose.is-ai').count(), 0)
-    check('Turning AI off prevents calls for subsequently inspected files')
+    const assistant = page.locator('.inspector-result').getByRole('region', { name: 'AI 助手识别', exact: true })
+    await assistant.getByRole('alert').getByText(/请先在 Codex 中登录 ChatGPT/).waitFor()
+    await page.evaluate(() => { window.failAssistant = false })
+    await assistant.getByRole('button', { name: '重试', exact: true }).click()
+    await assistant.getByText('测试助理说明', { exact: true }).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.assistantCalls.map(call => call.target)), [
+      { kind: 'inspection', id: samples[1][1] }, { kind: 'inspection', id: samples[1][1] }
+    ])
+    assert.equal(await page.getByRole('dialog', { name: 'AI 助手识别', exact: true }).count(), 0)
+    check('Codex is opt-in, preserves local recognition, and retries the same inspected item')
+    await revealWorkspaceTools(page)
+    await page.locator('.workspace-nav').getByRole('button', { name: '设置', exact: true }).click()
+    await page.locator('.feature-card').filter({ hasText: 'AI 助手' }).click()
+    const engines = page.getByRole('combobox', { name: '默认助手' })
+    assert.deepEqual(await engines.locator('option').allTextContents(), ['Codex', '豆包', 'WorkBuddy', 'DeepSeek Harness (DSH)', 'Claude Code', '自定义助手'])
+    await engines.selectOption('workbuddy')
+    await page.getByRole('button', { name: '测试连接', exact: true }).click()
+    await page.getByText('已连接 WorkBuddy，可以开始识别。', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.assistantCalls.at(-1).providerId), 'workbuddy')
+    await engines.selectOption('custom')
+    await page.getByRole('spinbutton', { name: '本机端口', exact: true }).fill('17862')
+    await page.getByRole('button', { name: '测试连接', exact: true }).click()
+    await page.getByText('已连接 自定义助手，可以开始识别。', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.assistantCalls.at(-1).customPort), 17862)
+    await page.getByText('用其他助手', { exact: true }).click()
+    assert.match(await page.getByRole('textbox', { name: '建立自定义助手连接的提示词' }).inputValue(), /\/trashvoid\/v1\/recognize/)
+    assert.equal(await page.getByRole('dialog', { name: '助手连接测试', exact: true }).count(), 0)
+    assert.deepEqual(await page.evaluate(() => window.assistantCalls.at(-1).target), { kind: 'test' })
+    assert.equal(await page.getByRole('textbox', { name: /密钥/ }).count(), 0)
+    check('Settings tests the assistant connection without API fields')
     assert.deepEqual(pageErrors, [])
     report.httpRequests = requests.length
     report.summary = { passed: report.checks.filter(c => c.result === 'passed').length, failed: report.checks.filter(c => c.result === 'failed').length }

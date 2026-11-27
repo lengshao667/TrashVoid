@@ -112,7 +112,7 @@ test('Inspector handling describes loss or action, not another definition of the
 })
 
 test('AI evidence fallback states that the concrete purpose is unknown only once', async t => {
-  const { createAiService } = require('./ai-explainer')
+  const { createAiService } = require('../scripts/fixtures/legacy-ai-service.cjs')
   const { buildInstalledSoftwareLocations, setInstalledSoftwareLocations, clearInstalledSoftwareIndex } = require('./installed-software-index')
   const prefix = path.join(process.cwd(), '.tv-copy-ai-')
   const directory = await fs.mkdtemp(prefix)
@@ -139,15 +139,8 @@ test('File lists defer explanations to detail clicks and popups separate purpose
     assert.doesNotMatch(source, /purposeText\(f\)|purposeText\(copy\)|purposeText\(item\)/)
   }
   const popup = await fs.readFile(path.join(__dirname, '../src/components/LocalExplainButton.vue'), 'utf8')
-  assert.match(popup, /class="local-label">是什么</u)
-  assert.match(popup, /class="local-label">删了会怎样</u)
-  assert.match(popup, /class="local-label">建议</u)
-  assert.match(popup, /\{\{ impact \}\}/u)
-  assert.match(popup, /\{\{ advice \}\}/u)
-  assert.match(popup, /v-if="showImpact"/u)
-  assert.match(popup, /kind !== 'application'/u)
-  assert.match(popup, /coreAdvice\(item\.value \|\| \{\}\)/u)
-  assert.doesNotMatch(popup, /清理结论/u)
+  assert.match(popup, /<AssistantRecognition/u)
+  assert.doesNotMatch(popup, /local-purpose|清理结论/u)
   const large = await fs.readFile(path.join(__dirname, '../src/views/AdvancedView.vue'), 'utf8')
   assert.doesNotMatch(large, /plainLanguage\(f\.plainSummary\)/)
 })

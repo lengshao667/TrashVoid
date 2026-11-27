@@ -93,7 +93,7 @@ async function run() {
     const headBox = await primary.locator('.daily-group-head').boundingBox()
     assert.ok(Math.round(headBox.x + headBox.width) - reviewStyle.right <= 1, `the review action is right-aligned on that line (${Math.round(headBox.x + headBox.width)} vs ${reviewStyle.right})`)
     assert.equal(await page.locator('.windows-cleanup-action').count(), 0, 'the Windows entry stays hidden until a run skips system files')
-    assert.equal(await page.getByText('系统组件占用的文件只能由 Windows 自己清理。', { exact: true }).count(), 0)
+    assert.equal(await page.getByText('权限不足的文件可用 Windows 清理。', { exact: true }).count(), 0)
 
     const optional = page.locator('.daily-group').filter({ has: page.getByRole('heading', { name: '可选' }) })
     const optionalRows = optional.locator('.daily-row')

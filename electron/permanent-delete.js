@@ -14,6 +14,7 @@ async function deletePermanently(target, expectedIdentity) {
   if (!expectedIdentity || !sameIdentity(before, expectedIdentity)) {
     throw Object.assign(new Error('目标已经变化，已跳过。'), { code: 'ESTALE', storageMessage: '目标已变化，已跳过。' })
   }
+  if (!before.isDirectory()) return fsp.unlink(target)
   await fsp.rm(target, { recursive: true, force: false, maxRetries: 3, retryDelay: 120 })
 }
 

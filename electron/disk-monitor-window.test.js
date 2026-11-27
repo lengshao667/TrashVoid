@@ -116,10 +116,12 @@ test('Cross-directory batches check every path freshly, stay bounded and drain a
   assert.equal(f.read({}, Date.now()).at, previous)
 })
 
-test('The primary monitor view defaults to today and removes the last-check option', async () => {
+test('The primary monitor view offers two explicit comparison modes', async () => {
   const source = await fs.readFile(path.join(__dirname, '../src/views/DiskMonitorView.vue'), 'utf8')
-  assert.match(source, /period = ref\(1\)/)
-  assert.doesNotMatch(source, /label="最近一次"/)
-  assert.match(source, /筛选范围/); assert.match(source, /实际检查/)
-  assert.ok(source.includes('日期待确认') && source.includes('跨过所选起点'))
+  assert.match(source, /手动对比/)
+  assert.match(source, /预约对比/)
+  assert.match(source, /记录起点/)
+  assert.match(source, /记录终点/)
+  assert.match(source, /实际检查/)
+  assert.doesNotMatch(source, /近 7 天|近 30 天|查看时间/)
 })
