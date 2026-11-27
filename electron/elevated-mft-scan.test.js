@@ -5,7 +5,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { requestElevatedScan, requestTaskScan, runScannerProcess, validateSnapshotTarget, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, closeElevationSession, elevationConsent } = require('./elevated-mft-scan')
+const { requestElevatedScan, requestTaskScan, runScannerProcess, validateSnapshotTarget, parseTaskXmlCommand, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, closeElevationSession, elevationConsent } = require('./elevated-mft-scan')
 
 // A stand-in for the elevated helper: same protocol, no UAC, so the parent-side
 // session reuse, cancellation and refusal handling can be tested deterministically.
@@ -196,4 +196,43 @@ test('Default runScannerProcess reads packaged Electron argv where the flag is a
   })
   assert.equal(state.files, 19)
   await assert.rejects(fs.lstat(jobFile), { code: 'ENOENT' })
+})
+
+test('parseTaskXmlCommand detects disabled tasks and extracts quoted executable paths', () => {
+  assert.deepEqual(
+    parseTaskXmlCommand('<Task><Settings><Enabled>false</Enabled></Settings><Actions><Exec><Command>"D:\\TrashVoid\\TrashVoid.exe"</Command></Exec></Actions></Task>'),
+    { enabled: false, command: '' }
+  )
+  assert.deepEqual(
+    parseTaskXmlCommand('<Task><Settings><Enabled>true</Enabled></Settings><Actions><Exec><Command>"D:\\Download\\TrashVoid\\TrashVoid.exe"</Command></Exec></Actions></Task>'),
+    { enabled: true, command: 'D:\\Download\\TrashVoid\\TrashVoid.exe' }
+  )
+})
+
+test('Active progress heartbeats keep requestTaskScan alive past the per-stall timeoutMs', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-mft-heartbeat-'))
+  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  await fs.writeFile(path.join(folder, 'owner.json'), JSON.stringify({ kind: 'TV-unified-index-directory-v1' }))
+  const filename = path.join(folder, `snapshot-${randomUUID()}.sqlite`)
+  const jobFile = path.join(folder, 'fast-scan-job.json')
+  const state = await requestTaskScan({
+    root: 'C:\\',
+    filename,
+    jobFile,
+    timeoutMs: 120,
+    maxTotalMs: 2000,
+    checkRegistered: async () => true,
+    startTask: async () => {
+      await runScannerProcess([JOB_ARGUMENT, jobFile], {
+        build: async (root, _target, options) => {
+          for (let i = 1; i <= 4; i++) {
+            await new Promise(resolve => setTimeout(resolve, 60))
+            options.onProgress?.({ files: i * 100, directories: i * 5, pendingDirectories: 4 - i })
+          }
+          return { kind: 'TV-unified-snapshot-v1', root, files: 400, directories: 20, unreadable: 0 }
+        }
+      })
+    }
+  })
+  assert.equal(state.files, 400)
 })

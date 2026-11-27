@@ -109,7 +109,7 @@ test('Doubao reuses a single session across calls and recovers if the session wa
   let failResumeOnce = false
   const service = createAssistantRecognition({
     resolveProvider: async () => ({ executable: 'doubao.exe', prefix: [] }),
-    invoke: async (_exe, args) => {
+    invoke: async (_exe, args, options) => {
       calls.push(args)
       const resumeIdx = args.indexOf('--resume')
       if (resumeIdx !== -1 && failResumeOnce) {
@@ -117,7 +117,8 @@ test('Doubao reuses a single session across calls and recovers if the session wa
         throw new Error('session not found')
       }
       const sid = resumeIdx !== -1 ? args[resumeIdx + 1] : `sess-${calls.length}`
-      return JSON.stringify({ result: { text: '这是缓存文件', session_id: sid } })
+      const replyText = /TRASHVOID_ASSISTANT_READY/.test(String(options?.input || '')) ? 'TRASHVOID_ASSISTANT_READY' : '这是缓存文件'
+      return JSON.stringify({ result: { text: replyText, session_id: sid } })
     }
   })
   const first = await service.recognize(1, randomUUID(), () => ({ kind: 'category', name: 'A' }), 'doubao')
@@ -133,4 +134,25 @@ test('Doubao reuses a single session across calls and recovers if the session wa
   assert.equal(third.text, '这是缓存文件')
   assert.equal(calls.length, 4)
   assert.equal(calls[3].includes('--resume'), false)
+
+  // Test and cache-discovery calls stay ephemeral so formats never cross-contaminate Doubao sessions
+  const probe = await service.recognize(1, randomUUID(), () => ({ kind: 'test' }), 'doubao')
+  assert.equal(probe.text, 'TRASHVOID_ASSISTANT_READY')
+  assert.equal(calls.at(-1).includes('--resume'), false)
+  const discovery = await service.recognize(2, randomUUID(), () => ({ kind: 'cache-discovery', prompt: '[]' }), 'doubao')
+  assert.equal(discovery.text, '这是缓存文件')
+  assert.equal(calls.at(-1).includes('--resume'), false)
+})
+
+test('Rate-limit errors report the active provider name instead of hardcoding Codex', async () => {
+  const service = createAssistantRecognition({
+    resolveProvider: async () => ({ executable: 'claude.exe', prefix: [] }),
+    invoke: async () => {
+      throw Object.assign(new Error('failed'), { stdout: '', stderr: '429 Too Many Requests: rate_limit exceeded' })
+    }
+  })
+  await assert.rejects(
+    service.recognize(1, randomUUID(), () => ({ kind: 'category', name: 'Temp' }), 'claude'),
+    /Claude Code 当前额度或请求频率受限/
+  )
 })

@@ -15,23 +15,35 @@ function run(executable, args, { cwd, signal, input, timeout = 8000, env = proce
   })
 }
 
+let cachedCodexExecutable = ''
+
 async function findCodex(signal) {
+  if (cachedCodexExecutable && await fs.stat(cachedCodexExecutable).then(stat => stat.isFile(), () => false)) {
+    return cachedCodexExecutable
+  }
+  const platform = process.arch === 'arm64' ? 'arm64' : 'x64'
+  const triple = platform === 'arm64' ? 'aarch64' : 'x86_64'
+  const npmRoot = process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'node_modules', '@openai', 'codex')
+  const fastCandidates = [
+    npmRoot && path.join(npmRoot, 'node_modules', '@openai', 'codex-win32-' + platform, 'vendor', triple + '-pc-windows-msvc', 'bin', 'codex.exe'),
+    ...(process.env.PATH || '').split(path.delimiter).filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, 'codex.exe'))
+  ]
+  for (const candidate of fastCandidates.filter(Boolean)) {
+    if (await fs.stat(candidate).then(stat => stat.isFile(), () => false)) {
+      cachedCodexExecutable = candidate
+      return candidate
+    }
+  }
   const system = process.env.SystemRoot || 'C:\\Windows'
   const appLocation = await run(path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
     '-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
     '(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation'
   ], { signal }).catch(() => '')
   signal?.throwIfAborted()
-  const platform = process.arch === 'arm64' ? 'arm64' : 'x64'
-  const triple = platform === 'arm64' ? 'aarch64' : 'x86_64'
-  const npmRoot = process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'node_modules', '@openai', 'codex')
-  const candidates = [
-    appLocation.trim() && path.join(appLocation.trim(), 'app', 'resources', 'codex.exe'),
-    npmRoot && path.join(npmRoot, 'node_modules', '@openai', 'codex-win32-' + platform, 'vendor', triple + '-pc-windows-msvc', 'bin', 'codex.exe'),
-    ...(process.env.PATH || '').split(path.delimiter).filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, 'codex.exe'))
-  ]
-  for (const candidate of candidates.filter(Boolean)) {
-    if (await fs.stat(candidate).then(stat => stat.isFile(), () => false)) return candidate
+  const appxCandidate = appLocation.trim() && path.join(appLocation.trim(), 'app', 'resources', 'codex.exe')
+  if (appxCandidate && await fs.stat(appxCandidate).then(stat => stat.isFile(), () => false)) {
+    cachedCodexExecutable = appxCandidate
+    return appxCandidate
   }
   throw new Error('找不到 Codex。请安装 Codex 桌面版或命令行版后重试。')
 }
@@ -67,7 +79,7 @@ function assistantError(error, signal, name) {
   if (error.killed) return new Error(name + ' 响应超时，请重试。')
   const details = String(error.stdout || '') + String(error.stderr || '')
   if (/model_not_found|not supported when using Codex/i.test(details)) return new Error('当前 Codex 版本的模型不可用，请更新 Codex 后重试。')
-  if (/rate.limit|usage limit|quota|too many requests/i.test(details)) return new Error('Codex 当前额度或请求频率受限，请稍后重试。')
+  if (/rate.limit|usage limit|quota|too many requests/i.test(details)) return new Error(name + ' 当前额度或请求频率受限，请稍后重试。')
   if (/MISSING_CREDENTIAL/i.test(details) && name === 'DeepSeek Harness') return new Error('DSH 的命令行模式缺少模型凭据，请在 DSH 中完成配置后重试。')
   if (/unauthorized|not logged|login[ _]required|authentication|未登录/i.test(details)) return new Error('请重新登录 ' + name + ' 后重试。')
   if (/sandbox|package identity/i.test(details)) return new Error('Codex 无法启动只读检查环境，请在 Codex 中检查本地运行状态。')
@@ -143,11 +155,13 @@ function createAssistantRecognition({ resolveExecutable = findCodex, resolveProv
       if (providerId !== 'codex') {
         const { executable, prefix } = await resolveProvider(providerId)
         signal.throwIfAborted()
-        const savedSessionId = await loadSessionId(providerId)
+        const ephemeral = target.kind === 'test' || target.kind === 'cache-discovery'
+        const savedSessionId = ephemeral ? '' : await loadSessionId(providerId)
         const text = await runProvider(providerId, {
           cwd, input: makePrompt(target),
+          ephemeral,
           sessionId: savedSessionId,
-          onSessionId: nextId => saveSessionId(providerId, nextId),
+          onSessionId: ephemeral ? () => {} : (nextId => saveSessionId(providerId, nextId)),
           invoke: (args, input) => invoke(executable, [...prefix, ...args], { cwd, input, signal, timeout: input ? 120000 : 10000 })
         })
         signal.throwIfAborted()

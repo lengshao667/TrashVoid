@@ -212,23 +212,51 @@ function buildCacheDiscoveryPrompt(candidates) {
 
 function extractJsonArray(text) {
   const raw = String(text || '').trim()
-  if (!raw) return []
+  if (!raw) return { ok: false, items: [] }
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
   const candidate = fenced ? fenced[1].trim() : raw
-  const start = candidate.indexOf('[')
-  const end = candidate.lastIndexOf(']')
-  if (start < 0 || end <= start) return []
-  try {
-    const parsed = JSON.parse(candidate.slice(start, end + 1))
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
+
+  const tryParse = slice => {
+    try {
+      const parsed = JSON.parse(slice)
+      if (Array.isArray(parsed)) return { ok: true, items: parsed }
+      if (parsed && typeof parsed === 'object') {
+        for (const key of ['items', 'results', 'caches', 'rules', 'data']) {
+          if (Array.isArray(parsed[key])) return { ok: true, items: parsed[key] }
+        }
+        if (typeof parsed.id === 'string') return { ok: true, items: [parsed] }
+      }
+    } catch {}
+    return null
   }
+
+  const direct = tryParse(candidate)
+  if (direct) return direct
+
+  const arrStart = candidate.indexOf('[')
+  const arrEnd = candidate.lastIndexOf(']')
+  if (arrStart >= 0 && arrEnd > arrStart) {
+    const arrParsed = tryParse(candidate.slice(arrStart, arrEnd + 1))
+    if (arrParsed) return arrParsed
+  }
+
+  const objStart = candidate.indexOf('{')
+  const objEnd = candidate.lastIndexOf('}')
+  if (objStart >= 0 && objEnd > objStart) {
+    const objParsed = tryParse(candidate.slice(objStart, objEnd + 1))
+    if (objParsed) return objParsed
+  }
+
+  return { ok: false, items: [] }
 }
 
 function parseAndValidateAiDiscoveryReply(rawText, candidates = [], existingRules = []) {
   const byId = new Map(candidates.map((item) => [item.id, item]))
-  const parsed = extractJsonArray(rawText)
+  const extracted = extractJsonArray(rawText)
+  if (candidates.length > 0 && !extracted.ok) {
+    throw new Error('AI 助手返回的审查结果格式无法解析，请重试或切换其他 AI 助手。')
+  }
+  const parsed = extracted.items
   const approved = []
   const rejected = []
   const seenIds = new Set()
@@ -287,6 +315,10 @@ function parseAndValidateAiDiscoveryReply(rawText, candidates = [], existingRule
         reason: `本地安全门禁拦截：${error.message}`
       })
     }
+  }
+
+  if (candidates.length > 0 && parsed.length > 0 && seenIds.size === 0) {
+    throw new Error('AI 助手返回的结果未匹配到本机候选目录，请重试或切换其他 AI 助手。')
   }
 
   return { approved, rejected }

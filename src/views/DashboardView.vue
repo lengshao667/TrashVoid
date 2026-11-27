@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { mascotCleaning } from '../utils/mascot-activity.mjs'
 import { scanPercent } from '../utils/scan-percent.mjs'
 import { locatePath } from '../utils/file-actions.mjs'
+import { actionError } from '../utils/file-action-copy.mjs'
 import { groupCleanupExclusions } from '../utils/cleanup-exclusion-groups.mjs'
 import { groupDailyRows, isDailyCleanupRule } from '../utils/daily-cleanup-groups.mjs'
 import FileActionMenu from '../components/FileActionMenu.vue'
@@ -54,7 +55,7 @@ async function cancelCleanup() {
     if (!await window.trashVoidAPI?.cancelDailyCleanup()) cancellingCleanup.value = false
   } catch (error) {
     cancellingCleanup.value = false
-    if (cleaning.value) ElMessage.error(error?.message || '未能请求取消，请重试。')
+    if (cleaning.value) ElMessage.error(actionError(error, '未能请求取消，请重试。'))
   }
 }
 const cleanupOutcome = ref(null)
@@ -114,6 +115,7 @@ const AI_PROVIDER_LABELS = {
   claude: 'Claude Code',
   custom: '自定义助手'
 }
+const AI_PROVIDER_CHOICES = Object.entries(AI_PROVIDER_LABELS).map(([id, name]) => ({ id, name }))
 const aiDiscoveryAvailable = Boolean(window.trashVoidAPI?.discoverAiCaches)
 const aiDiscoverOpen = ref(false)
 const aiDiscoverBusy = ref(false)
@@ -128,13 +130,20 @@ function currentAiProvider() {
   let id = 'codex'
   let customPort
   try {
-    id = localStorage.getItem('trashvoid-assistant-provider') || 'codex'
+    const saved = localStorage.getItem('trashvoid-assistant-provider') || 'codex'
+    if (Object.hasOwn(AI_PROVIDER_LABELS, saved)) id = saved
     const rawPort = Number(localStorage.getItem('trashvoid-custom-assistant-port'))
     if (Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535) customPort = rawPort
   } catch {}
   return { id, name: AI_PROVIDER_LABELS[id] || id, customPort }
 }
-const aiProviderName = ref(currentAiProvider().name)
+const aiSelectedProvider = ref(currentAiProvider().id)
+const aiProviderName = computed(() => AI_PROVIDER_LABELS[aiSelectedProvider.value] || aiSelectedProvider.value)
+
+function onAiProviderChange() {
+  aiDiscoverError.value = ''
+  try { localStorage.setItem('trashvoid-assistant-provider', aiSelectedProvider.value) } catch {}
+}
 
 async function loadSavedCustomRules() {
   if (!window.trashVoidAPI?.listCustomCleanupRules) return
@@ -145,7 +154,7 @@ async function loadSavedCustomRules() {
 }
 
 async function openAiDiscovery() {
-  aiProviderName.value = currentAiProvider().name
+  aiSelectedProvider.value = currentAiProvider().id
   aiDiscoverError.value = ''
   aiDiscoverOpen.value = true
   await loadSavedCustomRules()
@@ -155,19 +164,19 @@ async function startAiCacheDiscovery() {
   const api = window.trashVoidAPI
   if (!api?.discoverAiCaches || aiDiscoverBusy.value) return
   const provider = currentAiProvider()
-  aiProviderName.value = provider.name
+  const providerId = aiSelectedProvider.value || provider.id
   aiDiscoverBusy.value = true
   aiDiscoverError.value = ''
   aiDiscoverResult.value = null
   aiSelectedIds.value = new Set()
   const reqId = aiDiscoverRequestId = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-0000-4000-8000-000000000000`)
   try {
-    const result = await api.discoverAiCaches(reqId, provider.id, provider.id === 'custom' ? provider.customPort : undefined)
+    const result = await api.discoverAiCaches(reqId, providerId, providerId === 'custom' ? provider.customPort : undefined)
     if (reqId !== aiDiscoverRequestId) return
     aiDiscoverResult.value = result
     aiSelectedIds.value = new Set((result?.approved || []).map(item => item.ruleId))
   } catch (error) {
-    if (reqId === aiDiscoverRequestId) aiDiscoverError.value = error?.message || 'AI 发现缓存未能完成，请检查 AI 助手连接后重试。'
+    if (reqId === aiDiscoverRequestId) aiDiscoverError.value = actionError(error, 'AI 发现缓存未能完成，请检查 AI 助手连接后重试。')
   } finally {
     if (reqId === aiDiscoverRequestId) aiDiscoverBusy.value = false
   }
@@ -203,7 +212,7 @@ async function savePickedAiCaches() {
     ElMessage.success(`已加入 ${saved?.addedCount || ids.length} 项缓存到「可选」，正在同步清单…`)
     await refreshAudit()
   } catch (error) {
-    aiDiscoverError.value = error?.message || '未能保存缓存规则，请重试。'
+    aiDiscoverError.value = actionError(error, '未能保存缓存规则，请重试。')
   } finally {
     aiDiscoverSaving.value = false
   }
@@ -219,7 +228,7 @@ async function removeSavedAiRule(ruleId) {
     ElMessage.success('已从日常清理中移除该自定义缓存规则')
     await refreshAudit()
   } catch (error) {
-    ElMessage.error(error?.message || '未能移除规则，请重试。')
+    ElMessage.error(actionError(error, '未能移除规则，请重试。'))
   } finally {
     aiDiscoverSaving.value = false
   }
@@ -583,7 +592,7 @@ async function deleteOne(item) {
       skipped: result?.skipped || [], results: result?.results || [], deleteMode: 'recycle', single: true
     }
   } catch (error) {
-    errorMessage.value = error?.message || '这一项没有删除成功。'
+    errorMessage.value = actionError(error, '这一项没有删除成功。')
   } finally {
     itemDeleting.value = false
   }
@@ -748,7 +757,7 @@ async function runAuditCleanup(ids, deleteModeValue = 'recycle') {
     }
     return true
   } catch (error) {
-    errorMessage.value = error?.message || '这次没有清理成功，请重新审查。'
+    errorMessage.value = actionError(error, '这次没有清理成功，请重新审查。')
     return true
   } finally { unlistenCleanupProgress(); cleaning.value = false; auditBusy.value = false }
 }
@@ -763,7 +772,7 @@ async function loadAudit(refresh = false) {
     const result = refresh ? await api.runQuickAudit(drive) : (await api.lastQuickAudit?.(drive) || await api.runQuickAudit(drive))
     if (!auditUnmounted && drive === props.drive && revision === auditRevision) audit.value = result
   } catch (error) {
-    if (!auditUnmounted && drive === props.drive) errorMessage.value = error?.message || '这次审查没有完成，请稍后再试。'
+    if (!auditUnmounted && drive === props.drive) errorMessage.value = actionError(error, '这次审查没有完成，请稍后再试。')
   } finally {
     auditBusy.value = false
     if (!auditUnmounted && drive !== props.drive) loadAudit(false)
@@ -854,7 +863,7 @@ async function ignoreRow(row) {
     ElMessage.success('已加入忽略清单，以后的审查不会再列出它。')
     refreshAudit()
   } catch (error) {
-    errorMessage.value = error?.message || '这个位置没能加入忽略清单。'
+    errorMessage.value = actionError(error, '这个位置没能加入忽略清单。')
   }
 }
 
@@ -872,7 +881,7 @@ async function addIgnored() {
     ignoreNotice.value = '已加入忽略清单，之后不会再被推荐。'
     refreshAudit()
   } catch (error) {
-    ignoreNotice.value = error?.message || '这个位置没能加入忽略清单。'
+    ignoreNotice.value = actionError(error, '这个位置没能加入忽略清单。')
   } finally { exclusionsBusy.value = false }
 }
 
@@ -897,7 +906,7 @@ async function restoreIgnored(item) {
     await loadExclusions()
     refreshAudit()
   } catch (error) {
-    ignoreNotice.value = error?.message || '没能从忽略清单里移除。'
+    ignoreNotice.value = actionError(error, '没能从忽略清单里移除。')
   } finally { exclusionsBusy.value = false }
 }
 
@@ -1406,6 +1415,9 @@ watch(() => props.drive, () => {
         只扫描 AppData 下未被内置规则覆盖的标准缓存目录（≥ 15 MB），脱敏后交由当前 AI 助手（<b>{{ aiProviderName }}</b>）审核。所有新发现均经本地敏感路径硬门禁核验，且只归入「可选」、默认不勾选、移入回收站。
       </p>
       <div class="ai-discover-bar">
+        <select v-model="aiSelectedProvider" class="ai-provider-select" aria-label="选择用于发现缓存的 AI 助手" :disabled="aiDiscoverBusy || aiDiscoverSaving" @change="onAiProviderChange">
+          <option v-for="choice in AI_PROVIDER_CHOICES" :key="choice.id" :value="choice.id">{{ choice.name }}</option>
+        </select>
         <el-button type="primary" size="small" :loading="aiDiscoverBusy" :disabled="aiDiscoverSaving" @click="startAiCacheDiscovery">
           {{ aiDiscoverBusy ? '正在扫描并由 AI 审核…' : '扫描本机并让 AI 审核' }}
         </el-button>
@@ -2211,5 +2223,6 @@ button:focus-visible {
 </style>
 
 <style scoped>
+.ai-provider-select{min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:12px}
 @media(max-height:740px){.daily-visual :deep(.collect-art){transform:none;height:150px;margin:0 0 14px}.daily-visual :deep(.graphic-value){font-size:32px}}
 </style>

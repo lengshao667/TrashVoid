@@ -13,7 +13,11 @@ const providers = Object.freeze({
 
 const pathDirs = () => (process.env.PATH || '').split(path.delimiter).filter(dir => path.isAbsolute(dir))
 const fromPath = name => pathDirs().map(dir => path.join(dir, name))
-const npmDirs = () => [...new Set([process.env.APPDATA && path.join(process.env.APPDATA, 'npm'), ...pathDirs()].filter(Boolean))]
+const npmDirs = () => [...new Set([
+  process.env.APPDATA && path.join(process.env.APPDATA, 'npm'),
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'pnpm', 'global', '5'),
+  ...pathDirs()
+].filter(Boolean))]
 const fromNpm = (...parts) => npmDirs().map(dir => path.join(dir, 'node_modules', ...parts))
 
 async function firstFile(candidates) {
@@ -35,6 +39,7 @@ async function findProvider(id) {
   const executable = await firstFile(locations[id])
   if (executable) return { executable, prefix: [] }
   const npmScripts = {
+    claude: ['@anthropic-ai', 'claude-code', 'cli.js'],
     dsh: ['@deepseek-ai', 'dsh', 'lib', 'bin.js'],
     workbuddy: ['@tencent-ai', 'codebuddy-code', 'bin', 'codebuddy']
   }
@@ -110,15 +115,15 @@ function parseDoubaoOutput(raw) {
   return { text: trimmed, sessionId: '' }
 }
 
-async function runProvider(id, { invoke, cwd, input, sessionId = '', onSessionId = () => {} }) {
+async function runProvider(id, { invoke, cwd, input, sessionId = '', ephemeral = false, onSessionId = () => {} }) {
   const common = ['--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence']
-  const errorPattern = /(?:^|\n)\s*(?:(?:dsh:\s*)?MISSING_CREDENTIAL|login_required|error:.*not logged in)/i
+  const errorPattern = /(?:^|\n)\s*(?:(?:dsh:\s*)?MISSING_CREDENTIAL|login_required|error:.*not logged in|未登录|请先登录)/i
   if (id === 'doubao') {
     const buildArgs = resumeId => resumeId
       ? ['-C', cwd, '--resume', resumeId, '-p', '-', '--permission-mode', 'ask_always', '--output-format', 'json']
       : ['-C', cwd, '-p', '-', '--permission-mode', 'ask_always', '--output-format', 'json']
     let output
-    if (sessionId) {
+    if (!ephemeral && sessionId) {
       try { output = await invoke(buildArgs(sessionId), input) }
       catch {
         onSessionId('')
@@ -129,7 +134,7 @@ async function runProvider(id, { invoke, cwd, input, sessionId = '', onSessionId
     }
     if (errorPattern.test(output)) throw new Error('请先' + providers[id].install + '，然后重试。')
     const parsed = parseDoubaoOutput(output)
-    if (parsed.sessionId) onSessionId(parsed.sessionId)
+    if (!ephemeral && parsed.sessionId) onSessionId(parsed.sessionId)
     return parsed.text
   }
   const commands = {

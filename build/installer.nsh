@@ -53,4 +53,6 @@
 
 !macro customUnInstall
   nsExec::ExecToLog 'schtasks.exe /Delete /TN "TrashVoid Fast Scan" /F'
+  nsExec::ExecToLog 'schtasks.exe /Delete /TN "TrashVoid Safe Cleanup" /F'
+  nsExec::ExecToLog 'powershell.exe -NoLogo -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskName ''TrashVoid-Monitor-*'' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"'
 !macroend

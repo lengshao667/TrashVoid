@@ -1,8 +1,0 @@
-{
-  "radius": { "policy": "scale", "scale": [0, 4, 8, 12, 28], "tolerance": 1 },
-  "shadow": { "policy": "any" },
-  "glass": { "allow": false },
-  "gradients": { "allow": true },
-  "fonts": { "body": ["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"], "allowSystemStack": true },
-  "motion": { "requireReducedMotion": true, "allowBounce": false, "allowUniformReveal": false }
-}

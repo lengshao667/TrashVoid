@@ -1,6 +1,0 @@
-{
-  "name": "TrashVoid",
-  "colors": { "ground": "#ffffff", "surface": "#f5f6f8", "ink": "#273449", "muted": "#5e6c7f", "signal": "#002fa7", "signalSoft": "#edf1fa", "chart2": "#476dc2", "chart3": "#7895d3", "chart4": "#a7bce6", "warning": "#9b6517", "danger": "#b64557" },
-  "neutralsAlwaysAllowed": true,
-  "allowOffPaletteDecoration": false
-}

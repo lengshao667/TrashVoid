@@ -141,4 +141,16 @@ test('Local candidate scan finds unowned cache folders, skips personal files and
 
   // Escalation to safe risk MUST throw
   assert.throws(() => validateCustomCleanupRule({ ...parsed.approved[0].rule, risk: 'safe' }), /可选/)
+
+  // Wrapper object {"items":[...]} parses cleanly
+  const wrapped = parseAndValidateAiDiscoveryReply(
+    JSON.stringify({ items: [{ id: candidates[0].id, approve: true, appKey: 'notion', appName: 'Notion', label: 'Notion 界面缓存', what: '网页缓存', result: '不影响数据' }] }),
+    candidates,
+    bundled
+  )
+  assert.equal(wrapped.approved.length, 1)
+
+  // Unparseable prose or completely hallucinated IDs throw clear errors instead of silently pretending 0 results
+  assert.throws(() => parseAndValidateAiDiscoveryReply('抱歉，我无法判断这些目录。', candidates, bundled), /格式无法解析/)
+  assert.throws(() => parseAndValidateAiDiscoveryReply('[{"id":"fake-999","approve":true}]', candidates, bundled), /未匹配到本机候选目录/)
 })

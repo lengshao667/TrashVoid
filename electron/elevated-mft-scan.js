@@ -18,6 +18,7 @@ const JOB_FILENAME = 'fast-scan-job.json'
 const SNAPSHOT_NAME = /^snapshot-[a-f0-9-]{36}\.sqlite$/
 const DRIVE_ROOT = /^[a-z]:\\$/i
 const STARTUP_MS = 120000
+const MAX_SCAN_MS = 25 * 60 * 1000
 const MAX_LINE = 1024 * 1024
 // The helper exits on its own after this long without work, so a forgotten session
 // does not keep an elevated process (and its token) alive for hours.
@@ -150,22 +151,59 @@ function registerHelper({ executable = process.execPath, jobFile = null } = {}) 
   })
 }
 
+function parseTaskXmlCommand(xml) {
+  const text = String(xml || '')
+  if (/<Enabled>\s*false\s*<\/Enabled>/i.test(text)) return { enabled: false, command: '' }
+  const match = /<Command>([\s\S]*?)<\/Command>/i.exec(text)
+  if (!match) return { enabled: true, command: '' }
+  const command = match[1]
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .trim().replace(/^"|"$/g, '')
+  return { enabled: true, command }
+}
+
 function helperRegistered(force = false) {
   if (registeredCache !== null && !force) return Promise.resolve(registeredCache)
   return new Promise(resolve => {
-    execFile('schtasks.exe', ['/Query', '/TN', TASK_NAME], { windowsHide: true, timeout: 15000 }, error => {
-      registeredCache = !error
-      resolve(registeredCache)
+    execFile('schtasks.exe', ['/Query', '/TN', TASK_NAME, '/XML'], { windowsHide: true, timeout: 15000 }, async (error, stdout) => {
+      if (error) { registeredCache = false; resolve(false); return }
+      const { enabled, command } = parseTaskXmlCommand(stdout)
+      if (!enabled) { registeredCache = false; resolve(false); return }
+      if (command) {
+        const exists = await fs.stat(command).then(stat => stat.isFile(), () => false)
+        registeredCache = exists
+        resolve(exists)
+        return
+      }
+      registeredCache = true
+      resolve(true)
     })
   })
 }
 
 function removeHelper() {
   return new Promise((resolve, reject) => {
-    execFile('schtasks.exe', ['/Delete', '/TN', TASK_NAME, '/F'], { windowsHide: true, timeout: 15000 }, error => {
-      if (error) { reject(Object.assign(Error('没能移除快速扫描任务。'), { cause: error })); return }
-      registeredCache = false
-      resolve(true)
+    execFile('schtasks.exe', ['/Delete', '/TN', TASK_NAME, '/F'], { windowsHide: true, timeout: 15000 }, async error => {
+      if (!error) {
+        registeredCache = false
+        resolve(true)
+        return
+      }
+      if (!await helperRegistered(true)) {
+        registeredCache = false
+        resolve(true)
+        return
+      }
+      const script = `$p = Start-Process -FilePath 'schtasks.exe' -ArgumentList @('/Delete','/TN','"${TASK_NAME}"','/F') -Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode`
+      execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 120000 }, async elevatedError => {
+        registeredCache = null
+        if (elevatedError || await helperRegistered(true)) {
+          reject(Object.assign(Error('没能移除快速扫描任务，需要管理员权限。'), { cause: elevatedError || error }))
+          return
+        }
+        registeredCache = false
+        resolve(true)
+      })
     })
   })
 }
@@ -296,7 +334,7 @@ async function requestElevatedScan({ root, filename, onProgress = () => {}, sign
 
 // Zero-prompt path: the registered task starts a helper that reads its job from a file,
 // so no UAC appears during a scan. Falls back to the verified directory walk on any error.
-async function requestTaskScan({ root, filename, jobFile = defaultJobFile(), excludedRoots = [], storageRoots = [], onProgress = () => {}, signal, timeoutMs = STARTUP_MS, connectTimeoutMs = 15000, startTask = startHelperTask, checkRegistered = helperRegistered }) {
+async function requestTaskScan({ root, filename, jobFile = defaultJobFile(), excludedRoots = [], storageRoots = [], onProgress = () => {}, signal, timeoutMs = STARTUP_MS, maxTotalMs = MAX_SCAN_MS, connectTimeoutMs = 15000, startTask = startHelperTask, checkRegistered = helperRegistered }) {
   if (!await checkRegistered()) throw Object.assign(Error('快速扫描还没有启用。'), { code: 'ELEVATION_UNAVAILABLE' })
   if (signal?.aborted) throw Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })
   const id = randomUUID(), nonce = randomUUID(), pipe = pipePath(id)
@@ -306,7 +344,7 @@ async function requestTaskScan({ root, filename, jobFile = defaultJobFile(), exc
   await fs.writeFile(temporary, JSON.stringify(payload), { flag: 'wx', mode: 0o600 })
   await fs.rename(temporary, jobFile)
   const server = net.createServer()
-  let socket = null, connectTimer = null, rejectConnection = null
+  let socket = null, connectTimer = null, rejectConnection = null, onActivity = null
   const connection = new Promise((resolve, reject) => {
     rejectConnection = reject
     connectTimer = setTimeout(() => reject(Object.assign(Error('快速扫描助手未在预期时间内连接。'), { code: 'ELEVATION_UNAVAILABLE' })), connectTimeoutMs)
@@ -323,7 +361,7 @@ async function requestTaskScan({ root, filename, jobFile = defaultJobFile(), exc
           resolve(incoming)
           return
         }
-        if (value?.type === 'progress') { try { onProgress(value) } catch {} return }
+        if (value?.type === 'progress') { onActivity?.(); try { onProgress(value) } catch {} return }
         if (value?.type === 'done') { incoming.done = true; incoming.state = value.state; incoming.end(); return }
         if (value?.type === 'error') { incoming.done = true; incoming.failure = Object.assign(Error(String(value.message || '快速扫描失败。')), { code: value.code }); incoming.end() }
       })
@@ -352,19 +390,40 @@ async function requestTaskScan({ root, filename, jobFile = defaultJobFile(), exc
     signal?.addEventListener('abort', abort, { once: true })
     const active = await connection
     return await new Promise((resolve, reject) => {
-      let timer = null
+      let stallTimer = null, totalTimer = null, settled = false
+      const cleanupTimers = () => {
+        clearTimeout(stallTimer); stallTimer = null
+        clearTimeout(totalTimer); totalTimer = null
+        onActivity = null
+      }
+      const failTimeout = message => {
+        if (settled) return
+        settled = true
+        cleanupTimers()
+        try { active.destroy() } catch {}
+        reject(Error(message))
+      }
+      const armStall = () => {
+        clearTimeout(stallTimer)
+        stallTimer = setTimeout(() => failTimeout('快速扫描长时间无进度响应，已回退普通扫描。'), timeoutMs)
+      }
       const finish = () => {
-        clearTimeout(timer)
+        if (settled) return
+        settled = true
+        cleanupTimers()
         if (signal?.aborted) reject(Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' }))
         else if (active.state) resolve(active.state)
         else reject(active.failure || Object.assign(Error('快速扫描通道已关闭。'), { code: 'ELEVATION_CLOSED' }))
       }
       if (active.closed || active.destroyed) { finish(); return }
-      timer = setTimeout(() => { try { active.destroy() } catch {}; reject(Error('快速扫描没有在预期时间内结束。')) }, timeoutMs)
+      onActivity = armStall
+      armStall()
+      totalTimer = setTimeout(() => failTimeout('快速扫描超出最长运行时间，已回退普通扫描。'), Math.max(timeoutMs, maxTotalMs))
       active.on('close', finish)
     })
   } finally {
     clearTimeout(connectTimer)
+    onActivity = null
     signal?.removeEventListener?.('abort', abort)
     try { if (socket) socket.destroy() } catch {}
     try { server.close() } catch {}
@@ -473,7 +532,7 @@ async function runScannerProcess(argv = process.argv.slice(1), { connect = net.c
 }
 
 module.exports = {
-  ARGUMENT, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, TASK_NAME, pipePath, defaultJobFile, validateSnapshotTarget,
+  ARGUMENT, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, TASK_NAME, pipePath, defaultJobFile, validateSnapshotTarget, parseTaskXmlCommand,
   requestElevatedScan, requestTaskScan, registerHelper, helperRegistered, removeHelper, runScannerProcess,
   elevationOutcome: () => outcome, elevationConsent: () => consent,
   closeElevationSession: () => { session?.close(); session = null }

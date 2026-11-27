@@ -33,11 +33,16 @@ async function recognizeWithCustomAssistant({ port, prompt, kind, signal }) {
     throw new Error('未找到兼容的本机助手，请确认服务已启动、端口填写正确。', { cause: error })
   }
 
+  const sessionKey = kind === 'cache-discovery'
+    ? 'trashvoid-cache-discovery'
+    : kind === 'test'
+      ? 'trashvoid-test'
+      : 'trashvoid-recognition'
   let data
   try {
     const response = await fetch(base + '/recognize', {
       method: 'POST', redirect: 'error', headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, prompt, ephemeral: true, sessionKey: 'trashvoid-recognition' }), signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])
+      body: JSON.stringify({ kind, prompt, ephemeral: true, sessionKey }), signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])
     })
     data = await readJson(response)
   } catch (error) {

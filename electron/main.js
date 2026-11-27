@@ -145,7 +145,7 @@ ipcMain.handle('trashvoid:enable-fast-scan', async () => {
   return fastScanSettings()
 })
 ipcMain.handle('trashvoid:disable-fast-scan', async () => {
-  await elevatedMft.removeHelper().catch(() => {})
+  await elevatedMft.removeHelper()
   const settings = await saveScanSettings(app.getPath('userData'), { elevated: false })
   setElevationPreference(settings.elevated)
   return fastScanSettings()
@@ -1822,6 +1822,11 @@ function createWindow() {
       map.delete(token); unifiedIndex.removeAnalysis(plan.filename).catch(() => {})
     }
     assistantRecognition.cancel(ownerId)
+    const aiDiscoveryOwner = `cache-discovery:${ownerId}`
+    aiDiscoveryScans.get(aiDiscoveryOwner)?.abort()
+    aiDiscoveryScans.delete(aiDiscoveryOwner)
+    assistantRecognition.cancel(aiDiscoveryOwner)
+    aiDiscoveryProposals.delete(ownerId)
     fileInspector.releaseOwner(ownerId); largeFileManager.releaseOwner(ownerId)
     if (mainWindow === window) { mainWindow = null; scanManifests.clear() }
     if (closingMainWindow === window) closingMainWindow = null
@@ -1840,6 +1845,9 @@ function notifyBusyClose() {
 }
 async function stopReadonlyTasks() {
   assistantRecognition.cancelAll()
+  for (const controller of aiDiscoveryScans.values()) controller.abort()
+  aiDiscoveryScans.clear()
+  aiDiscoveryProposals.clear()
   clearInterval(derivedRecordTimer)
   clearInterval(spaceAlertTimer)
   await auditCache.dispose()
