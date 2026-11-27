@@ -9,6 +9,9 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/lengshao667/TrashVoid/releases/latest">
+    <img src="https://img.shields.io/github/v/release/lengshao667/TrashVoid?label=Release" alt="Latest Release" />
+  </a>
   <a href="https://github.com/lengshao667/TrashVoid/actions/workflows/ci.yml">
     <img src="https://github.com/lengshao667/TrashVoid/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
