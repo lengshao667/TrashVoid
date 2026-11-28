@@ -22,6 +22,10 @@ jobs:
   release-windows:
     name: Build, Verify & Publish Windows Release
     runs-on: windows-latest
+    env:
+      TEMP: ${{ runner.temp }}
+      TMP: ${{ runner.temp }}
+      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
     defaults:
       run:
         shell: pwsh
@@ -75,7 +79,14 @@ jobs:
           Write-Host "Resolved release tag=$tag version=$version"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile
+          if (-not (Test-Path -LiteralPath 'node_modules\electron\dist\electron.exe')) {
+            node node_modules\electron\install.js
+          }
+          if (-not (Test-Path -LiteralPath 'node_modules\electron\dist\electron.exe')) {
+            throw 'Electron binary missing after install!'
+          }
 
       - name: Run unit tests
         run: pnpm test

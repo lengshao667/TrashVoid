@@ -17,6 +17,10 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
+    env:
+      TEMP: ${{ runner.temp }}
+      TMP: ${{ runner.temp }}
+      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
 
     steps:
       - name: Checkout repository
@@ -34,7 +38,15 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if (-not (Test-Path -LiteralPath 'node_modules\electron\dist\electron.exe')) {
+            node node_modules\electron\install.js
+          }
+          if (-not (Test-Path -LiteralPath 'node_modules\electron\dist\electron.exe')) {
+            throw 'Electron binary missing after install!'
+          }
 
       - name: Run unit tests
         run: pnpm test
