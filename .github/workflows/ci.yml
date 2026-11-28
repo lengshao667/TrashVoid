@@ -24,9 +24,10 @@ jobs:
       - name: Configure clean TEMP directory
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path 'C:\tv-temp' -Force | Out-Null
-          "TEMP=C:\tv-temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "TMP=C:\tv-temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $fullTemp = Join-Path $env:USERPROFILE 'AppData\Local\Temp'
+          New-Item -ItemType Directory -Path $fullTemp -Force | Out-Null
+          "TEMP=$fullTemp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=$fullTemp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           fsutil usn createjournal m=33554432 a=4194304 C: | Out-Null
 
       - name: Checkout repository
