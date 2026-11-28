@@ -23,14 +23,17 @@ jobs:
     name: Build, Verify & Publish Windows Release
     runs-on: windows-latest
     env:
-      TEMP: ${{ runner.temp }}
-      TMP: ${{ runner.temp }}
       ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
     defaults:
       run:
         shell: pwsh
 
     steps:
+      - name: Configure clean TEMP directory
+        run: |
+          "TEMP=$env:RUNNER_TEMP" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=$env:RUNNER_TEMP" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
