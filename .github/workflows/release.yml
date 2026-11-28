@@ -31,8 +31,10 @@ jobs:
     steps:
       - name: Configure clean TEMP directory
         run: |
-          "TEMP=$env:RUNNER_TEMP" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "TMP=$env:RUNNER_TEMP" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Directory -Path 'C:\tv-temp' -Force | Out-Null
+          "TEMP=C:\tv-temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=C:\tv-temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          fsutil usn createjournal m=33554432 a=4194304 C: | Out-Null
 
       - name: Checkout repository
         uses: actions/checkout@v4
