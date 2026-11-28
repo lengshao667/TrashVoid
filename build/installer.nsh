@@ -48,11 +48,11 @@
 
   ; Register the read-only MFT fast-scan scheduled task once during elevated install
   ; so whole-drive scans run without UAC prompts afterwards.
-  nsExec::ExecToLog 'powershell.exe -NoLogo -NoProfile -NonInteractive -Command "$$a = New-ScheduledTaskAction -Execute \"$INSTDIR\TrashVoid.exe\" -Argument \"--tv-mft-job-default\"; $$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30); Register-ScheduledTask -TaskName \"TrashVoid Fast Scan\" -Action $$a -Settings $$s -RunLevel Highest -Force | Out-Null"'
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "$$a = New-ScheduledTaskAction -Execute \"$INSTDIR\TrashVoid.exe\" -Argument \"--tv-mft-job-default\"; $$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30); Register-ScheduledTask -TaskName \"TrashVoid Fast Scan\" -Action $$a -Settings $$s -RunLevel Highest -Force | Out-Null"'
 !macroend
 
 !macro customUnInstall
-  nsExec::ExecToLog 'schtasks.exe /Delete /TN "TrashVoid Fast Scan" /F'
-  nsExec::ExecToLog 'schtasks.exe /Delete /TN "TrashVoid Safe Cleanup" /F'
-  nsExec::ExecToLog 'powershell.exe -NoLogo -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskName ''TrashVoid-Monitor-*'' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"'
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "TrashVoid Fast Scan" /F'
+  nsExec::ExecToLog '"$SYSDIR\schtasks.exe" /Delete /TN "TrashVoid Safe Cleanup" /F'
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskName ''TrashVoid-Monitor-*'' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"'
 !macroend

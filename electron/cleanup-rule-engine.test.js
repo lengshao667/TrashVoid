@@ -41,8 +41,10 @@ test('Cleanup preparation starts independent checks together and keeps failures 
     const started = new Set(), allStarted = Promise.withResolvers(), release = Promise.withResolvers()
     function execFile() { throw Error('callback form is not used') }
     execFile[promisify.custom] = async (command, args) => {
-      const decoded = command === 'powershell.exe' ? Buffer.from(args.at(-1), 'base64').toString('utf16le') : ''
-      const kind = command === 'tasklist.exe' ? 'process' : decoded.includes('VersionInfo.ProductVersion') ? 'version' : 'service'
+      assert.equal(path.isAbsolute(command), true, 'system utilities must use absolute System32 paths')
+      const base = path.basename(command).toLowerCase()
+      const decoded = base === 'powershell.exe' ? Buffer.from(args.at(-1), 'base64').toString('utf16le') : ''
+      const kind = base === 'tasklist.exe' ? 'process' : decoded.includes('VersionInfo.ProductVersion') ? 'version' : 'service'
       started.add(kind); if (started.size === 3) allStarted.resolve(true)
       await release.promise
       if (fail) throw Error('fixture unavailable')

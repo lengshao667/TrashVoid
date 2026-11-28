@@ -16,6 +16,8 @@ const TASK_NAME = 'TrashVoid Fast Scan'
 const PIPE_PREFIX = 'TrashVoid-mft-'
 const JOB_FILENAME = 'fast-scan-job.json'
 const SNAPSHOT_NAME = /^snapshot-[a-f0-9-]{36}\.sqlite$/
+const PIPE_PATTERN = /^\\\\\.\\pipe\\TrashVoid-mft-[a-f0-9-]{36}$/
+const NONCE_PATTERN = /^[a-f0-9-]{36}$/
 const DRIVE_ROOT = /^[a-z]:\\$/i
 const STARTUP_MS = 120000
 const MAX_SCAN_MS = 25 * 60 * 1000
@@ -23,6 +25,18 @@ const MAX_LINE = 1024 * 1024
 // The helper exits on its own after this long without work, so a forgotten session
 // does not keep an elevated process (and its token) alive for hours.
 const IDLE_MS = 10 * 60 * 1000
+
+function systemRootDir() { return process.env.SystemRoot || 'C:\\Windows' }
+function powershellExe() { return path.join(systemRootDir(), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') }
+function schtasksExe() { return path.join(systemRootDir(), 'System32', 'schtasks.exe') }
+function powershellEnv() {
+  return { ...process.env, PSModulePath: path.join(systemRootDir(), 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+}
+function encodePowerShell(script) { return Buffer.from(script, 'utf16le').toString('base64') }
+function quotePowerShell(value) { return `'${String(value).replace(/'/g, "''")}'` }
+function assertSafeArgValue(value, label) {
+  if (typeof value !== 'string' || !value || /["\r\n\0]/.test(value)) throw Error(`${label}包含无效字符。`)
+}
 
 function defaultJobFile(userDataDir) {
   const base = userDataDir || path.join(process.env.APPDATA || '', 'trashvoid-app')
@@ -54,7 +68,7 @@ async function validateSnapshotTarget(filename) {
   await assertPlainDirectoryChain(directory)
   const marker = path.join(directory, 'owner.json')
   const markerStat = await fs.lstat(marker)
-  if (!markerStat.isFile() || markerStat.isSymbolicLink() || markerStat.size > 2048) throw Error('目标目录归属无法确认。')
+  if (!markerStat.isFile() || markerStat.isSymbolicLink() || markerStat.nlink !== 1 || markerStat.size > 2048) throw Error('目标目录归属无法确认。')
   const owner = JSON.parse(await fs.readFile(marker, 'utf8'))
   if (owner?.kind !== 'TV-unified-index-directory-v1') throw Error('目标目录归属无法确认。')
   try {
@@ -72,7 +86,7 @@ async function readAndConsumeJobFile(jobFile) {
   if (path.basename(resolved).toLowerCase() !== JOB_FILENAME) throw Error('快速扫描任务文件名称无效。')
   await assertPlainDirectoryChain(path.dirname(resolved))
   const stat = await fs.lstat(resolved)
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16384) throw Error('快速扫描任务文件无效。')
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 16384) throw Error('快速扫描任务文件无效。')
   const raw = await fs.readFile(resolved, 'utf8')
   await fs.unlink(resolved).catch(() => {})
   return JSON.parse(raw)
@@ -107,16 +121,22 @@ function sameSecret(given, expected) {
 function pipePath(id) { return `\\\\.\\pipe\\${PIPE_PREFIX}${id}` }
 
 function childCommand(pipe, nonce, executable, appPath, development) {
+  assertSafeArgValue(executable, '管理员扫描程序路径')
+  if (!PIPE_PATTERN.test(String(pipe || '')) || !NONCE_PATTERN.test(String(nonce || ''))) throw Error('管理员扫描通道参数无效。')
   const args = [ARGUMENT, pipe, nonce]
-  if (development && appPath) args.push(appPath)
-  return { file: executable, args: args.map(value => `'${String(value).replace(/'/g, "''")}'`).join(' ') }
+  if (development && appPath) {
+    assertSafeArgValue(appPath, '应用路径')
+    args.push(appPath)
+  }
+  return { file: executable, args: args.map(value => `"${value}"`).join(' ') }
 }
 
 function launchElevated({ pipe, nonce, executable, appPath, development }) {
   const command = childCommand(pipe, nonce, executable, appPath, development)
-  const script = `$p = Start-Process -FilePath '${command.file.replace(/'/g, "''")}' -ArgumentList ${command.args} -Verb RunAs -PassThru; $p.Id`
+  const script = `$ErrorActionPreference = 'Stop'; $p = Start-Process -FilePath ${quotePowerShell(command.file)} -ArgumentList ${quotePowerShell(command.args)} -Verb RunAs -WindowStyle Hidden -PassThru; [Console]::Out.WriteLine($p.Id)`
   return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: STARTUP_MS },
+    execFile(powershellExe(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShell(script)],
+      { windowsHide: true, timeout: STARTUP_MS, env: powershellEnv() },
       (error, stdout) => {
         if (error) { reject(Object.assign(Error('未获得管理员授权，已继续使用普通权限扫描。'), { code: 'ELEVATION_DENIED', cause: error })); return }
         const pid = Number(String(stdout).trim())
@@ -128,21 +148,27 @@ function launchElevated({ pipe, nonce, executable, appPath, development }) {
 // The one-time setup the user triggers from settings: register a task that may start the
 // helper with administrator rights. Windows asks for consent here, exactly once.
 function registerHelper({ executable = process.execPath, jobFile = null } = {}) {
-  const argText = jobFile ? `${JOB_ARGUMENT} "${jobFile.replace(/'/g, "''")}"` : JOB_DEFAULT_ARGUMENT
-  const action = `-Execute '${executable.replace(/'/g, "''")}' -Argument '${argText}'`
-  const script = [
+  assertSafeArgValue(executable, '快速扫描程序路径')
+  if (!path.isAbsolute(executable)) throw Error('快速扫描程序路径必须为绝对路径。')
+  if (jobFile !== null) {
+    assertSafeArgValue(jobFile, '快速扫描任务路径')
+    if (!path.isAbsolute(jobFile)) throw Error('快速扫描任务路径必须为绝对路径。')
+  }
+  const argText = jobFile ? `${JOB_ARGUMENT} "${jobFile}"` : JOB_DEFAULT_ARGUMENT
+  const innerScript = [
     `$ErrorActionPreference = 'Stop'`,
-    `$action = New-ScheduledTaskAction ${action}`,
+    `$action = New-ScheduledTaskAction -Execute ${quotePowerShell(executable)} -Argument ${quotePowerShell(argText)}`,
     `$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)`,
-    `Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Settings $settings -RunLevel Highest -Force | Out-Null`,
-    `$task = Get-ScheduledTask -TaskName '${TASK_NAME}'`,
+    `Register-ScheduledTask -TaskName ${quotePowerShell(TASK_NAME)} -Action $action -Settings $settings -RunLevel Highest -Force | Out-Null`,
+    `$task = Get-ScheduledTask -TaskName ${quotePowerShell(TASK_NAME)}`,
     `if (-not $task) { exit 1 }`
   ].join('; ')
-  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  const psPath = powershellExe()
+  const encodedInner = encodePowerShell(innerScript)
+  const outerScript = `$ErrorActionPreference = 'Stop'; $p = Start-Process -FilePath ${quotePowerShell(psPath)} -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',${quotePowerShell(encodedInner)}) -Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode`
   return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-      `$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand','${encoded}') -Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode`
-    ], { windowsHide: true, timeout: 180000 },
+    execFile(psPath, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShell(outerScript)],
+      { windowsHide: true, timeout: 180000, env: powershellEnv() },
       error => {
         if (error) { reject(Object.assign(Error('没有获得管理员授权，快速扫描没有启用。'), { code: 'ELEVATION_DENIED', cause: error })); return }
         registeredCache = null
@@ -165,7 +191,7 @@ function parseTaskXmlCommand(xml) {
 function helperRegistered(force = false) {
   if (registeredCache !== null && !force) return Promise.resolve(registeredCache)
   return new Promise(resolve => {
-    execFile('schtasks.exe', ['/Query', '/TN', TASK_NAME, '/XML'], { windowsHide: true, timeout: 15000 }, async (error, stdout) => {
+    execFile(schtasksExe(), ['/Query', '/TN', TASK_NAME, '/XML'], { windowsHide: true, timeout: 15000 }, async (error, stdout) => {
       if (error) { registeredCache = false; resolve(false); return }
       const { enabled, command } = parseTaskXmlCommand(stdout)
       if (!enabled) { registeredCache = false; resolve(false); return }
@@ -182,8 +208,9 @@ function helperRegistered(force = false) {
 }
 
 function removeHelper() {
+  const schtasks = schtasksExe()
   return new Promise((resolve, reject) => {
-    execFile('schtasks.exe', ['/Delete', '/TN', TASK_NAME, '/F'], { windowsHide: true, timeout: 15000 }, async error => {
+    execFile(schtasks, ['/Delete', '/TN', TASK_NAME, '/F'], { windowsHide: true, timeout: 15000 }, async error => {
       if (!error) {
         registeredCache = false
         resolve(true)
@@ -194,23 +221,24 @@ function removeHelper() {
         resolve(true)
         return
       }
-      const script = `$p = Start-Process -FilePath 'schtasks.exe' -ArgumentList @('/Delete','/TN','"${TASK_NAME}"','/F') -Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode`
-      execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 120000 }, async elevatedError => {
-        registeredCache = null
-        if (elevatedError || await helperRegistered(true)) {
-          reject(Object.assign(Error('没能移除快速扫描任务，需要管理员权限。'), { cause: elevatedError || error }))
-          return
-        }
-        registeredCache = false
-        resolve(true)
-      })
+      const script = `$ErrorActionPreference = 'Stop'; $p = Start-Process -FilePath ${quotePowerShell(schtasks)} -ArgumentList @('/Delete','/TN','"${TASK_NAME}"','/F') -Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode`
+      execFile(powershellExe(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShell(script)],
+        { windowsHide: true, timeout: 120000, env: powershellEnv() }, async elevatedError => {
+          registeredCache = null
+          if (elevatedError || await helperRegistered(true)) {
+            reject(Object.assign(Error('没能移除快速扫描任务，需要管理员权限。'), { cause: elevatedError || error }))
+            return
+          }
+          registeredCache = false
+          resolve(true)
+        })
     })
   })
 }
 
 function startHelperTask() {
   return new Promise((resolve, reject) => {
-    execFile('schtasks.exe', ['/Run', '/TN', TASK_NAME], { windowsHide: true, timeout: 30000 }, error => {
+    execFile(schtasksExe(), ['/Run', '/TN', TASK_NAME], { windowsHide: true, timeout: 30000 }, error => {
       if (error) { reject(Object.assign(Error('快速扫描任务没有启动。'), { code: 'ELEVATION_UNAVAILABLE', cause: error })); return }
       resolve(true)
     })
@@ -521,13 +549,13 @@ async function runScannerProcess(argv = process.argv.slice(1), { connect = net.c
   if (defaultJob || jobIndex !== -1) {
     const jobFile = defaultJob ? defaultJobFile() : argv[jobIndex + 1]
     const job = await readAndConsumeJobFile(jobFile)
-    if (typeof job.pipe !== 'string' || !job.pipe.startsWith('\\\\.\\pipe\\' + PIPE_PREFIX) || typeof job.nonce !== 'string') throw Error('快速扫描任务无效。')
+    if (!PIPE_PATTERN.test(String(job.pipe || '')) || !NONCE_PATTERN.test(String(job.nonce || ''))) throw Error('快速扫描任务无效。')
     return serveScanner({ pipe: job.pipe, nonce: job.nonce, connect, oneShot: true, build })
   }
   const index = argv.indexOf(ARGUMENT)
   if (index === -1) throw Error('管理员扫描缺少参数。')
   const pipe = argv[index + 1], nonce = argv[index + 2], appPath = argv[index + 3]
-  if (typeof pipe !== 'string' || !pipe.startsWith('\\\\.\\pipe\\' + PIPE_PREFIX) || typeof nonce !== 'string') throw Error('管理员扫描参数无效。')
+  if (!PIPE_PATTERN.test(String(pipe || '')) || !NONCE_PATTERN.test(String(nonce || ''))) throw Error('管理员扫描参数无效。')
   return serveScanner({ pipe, nonce, appPath, connect, build })
 }
 

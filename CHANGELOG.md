@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-28
+
+### 安装透明化与底层安全加固
+- **安装向导 UAC 前透明说明页**：安装包以普通权限启动，在触发 Windows 管理员权限弹窗（UAC）前先用完整中文向安装者坦白安装目录、只读快速扫描计划任务、默认关闭的后台监管与开机自启，以及卸载清理范围。
+- **消除系统工具与提权调用的 PATH 劫持隐患**：全量将 `powershell.exe`、`schtasks.exe`、`reg.exe`、`tasklist.exe`、`taskmgr.exe`、`whoami.exe`、`explorer.exe` 及 NSIS 安装/卸载脚本固定到 `%SystemRoot%\System32`（NSIS 使用 `$SYSDIR`）绝对路径，并为 PowerShell 子进程锁定 `PSModulePath` 与 `-EncodedCommand` 编码传参。
+- **强化二级窗口与本地路径边界**：为低空间提醒卡片窗口补充 `webSecurity: true`、导航/弹窗拦截及 `assertTrustedSender` 来源校验；全局禁止 `<webview>` 挂载；`showItemInFolder` 与应用启动入口拒绝 UNC 网络共享路径、设备路径、控制字符与符号链接；快速扫描提权助手严格校检 UUID 管道/Nonce 与单硬链接任务文件。
+
+### 稳定性与 AI 助手体验修复
+- **快速扫描链路更稳健**：改用基于活跃进度的心跳超时（单次停滞 120 秒、总上限 25 分钟），避免大盘扫描误超时；校验计划任务 XML 指向的可执行文件是否真实存在，并在移除任务遇到权限拒绝时自动走提权回退。
+- **多 AI 助手连接与缓存发现更流畅**：支持在缓存发现弹窗内一键切换 AI 助手（Codex、豆包、WorkBuddy、DeepSeek Harness、Claude Code、自定义助手）；豆包与自定义助手测试/缓存发现采用隔离会话；优化 Claude Code（npm/pnpm 全局目录）与 Codex 查找路径；关闭窗口或退出时自动中止进行中的 AI 缓存发现任务。
+- **仓库与构建清理**：清理 16 个未被引用的旧资源与废弃脚本，补齐中文文档与自动发布校验流程。
+
 ## [0.1.0] - 2026-11-28
 
 首个公开发布版本。

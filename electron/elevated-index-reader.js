@@ -80,10 +80,15 @@ async function readSession(socket, nonce) {
 
 async function launchWindows(pipe, nonce, { executable, appPath, development, profile }) {
   const args = [...(development ? [appPath] : []), '--tv-read-index', pipe, nonce, profile]
-  if (args.some(value => typeof value !== 'string' || /["\r\n\0]/.test(value))) throw Error('提权程序参数无效。')
+  if (typeof executable !== 'string' || !path.isAbsolute(executable) || /["\r\n\0]/.test(executable) || args.some(value => typeof value !== 'string' || /["\r\n\0]/.test(value))) throw Error('提权程序参数无效。')
   const quote = value => "'" + value.replace(/'/g, "''") + "'"
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
   const command = `$ErrorActionPreference='Stop'; $tvReader=Start-Process -FilePath ${quote(executable)} -ArgumentList ${quote(args.map(value => '"' + value + '"').join(' '))} -Verb RunAs -WindowStyle Hidden -PassThru; [Console]::Out.WriteLine($tvReader.Id)`
-  return new Promise((resolve, reject) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')], { windowsHide: true, timeout: 300000 }, (error, stdout) => {
+  return new Promise((resolve, reject) => execFile(path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')], {
+    windowsHide: true,
+    timeout: 300000,
+    env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+  }, (error, stdout) => {
     if (error) { const failure = Error('管理员授权已取消或提权程序未能启动。'); failure.launchNotStarted = !error.killed && !error.signal; reject(failure); return }
     const pid = Number(stdout.trim())
     Number.isSafeInteger(pid) && pid > 0 ? resolve(pid) : reject(Error('提权程序未返回有效进程标记。'))

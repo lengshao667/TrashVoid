@@ -77,6 +77,9 @@ function runPowerShell(command, exec) {
 function buildScheduledCommand({ appPath, isPackaged, drive }) {
   return '"' + process.execPath + '"' + (isPackaged ? '' : ' "' + appPath + '"') + ' --scheduled-audit ' + drive
 }
+function schtasksPath() {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'schtasks.exe')
+}
 function saveSchedule({ userDataPath, appPath, isPackaged = false, config }, { inspect = inspectTask, exec = execFileAsync } = {}) {
   return serial(path.join(userDataPath, 'schedule.json'), async () => {
     const next = {
@@ -89,7 +92,7 @@ function saveSchedule({ userDataPath, appPath, isPackaged = false, config }, { i
     if (next.enabled) {
       const frequency = { 每天: 'DAILY', 每周: 'WEEKLY', 每月: 'MONTHLY' }[next.frequency]
       const timing = next.frequency === '每30分钟' ? ['/SC', 'MINUTE', '/MO', '30'] : ['/SC', frequency]
-      await exec('schtasks.exe', ['/Create', '/TN', TASK_NAME, ...timing, '/TR', buildScheduledCommand({ appPath, isPackaged, drive: next.drive }), '/F'], { windowsHide: true, timeout: 15000 })
+      await exec(schtasksPath(), ['/Create', '/TN', TASK_NAME, ...timing, '/TR', buildScheduledCommand({ appPath, isPackaged, drive: next.drive }), '/F'], { windowsHide: true, timeout: 15000 })
       await runPowerShell(powerScript(), exec)
       const state = await inspect()
       if (!state.registered || !state.taskEnabled) throw new Error('系统计划任务未成功启用，自动审查保持关闭。')
@@ -98,7 +101,7 @@ function saveSchedule({ userDataPath, appPath, isPackaged = false, config }, { i
     }
     try {
       if ((await inspect()).registered) {
-        await exec('schtasks.exe', ['/Delete', '/TN', TASK_NAME, '/F'], { windowsHide: true, timeout: 15000 })
+        await exec(schtasksPath(), ['/Delete', '/TN', TASK_NAME, '/F'], { windowsHide: true, timeout: 15000 })
       }
       const state = await inspect()
       if (state.registered) throw new Error('系统计划任务仍然存在。')

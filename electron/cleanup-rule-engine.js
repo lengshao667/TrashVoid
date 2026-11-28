@@ -560,6 +560,17 @@ function checkCancelled(signal) {
   if (signal?.aborted) throw Object.assign(Error('扫描已停止。'), { code: 'ABORT_ERR' })
 }
 
+function windowsSystemExe(...parts) {
+  return path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', ...parts)
+}
+
+function windowsPowerShellEnv() {
+  return {
+    ...process.env,
+    PSModulePath: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'Modules')
+  }
+}
+
 async function readWindowsFileVersions(filePaths, signal) {
   checkCancelled(signal)
   if (process.platform !== 'win32' || filePaths.length === 0) return new Map()
@@ -567,7 +578,7 @@ async function readWindowsFileVersions(filePaths, signal) {
   const script = `$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${pathPayload}')); $files = ConvertFrom-Json $json; $result = foreach ($file in $files) { try { $item = Get-Item -LiteralPath $file -ErrorAction Stop; $version = $item.VersionInfo.ProductVersion; if (-not $version) { $version = $item.VersionInfo.FileVersion }; [PSCustomObject]@{ path = $file; version = $version } } catch {} }; @($result) | ConvertTo-Json -Compress`
   const encodedCommand = Buffer.from(script, 'utf16le').toString('base64')
   try {
-    const { stdout } = await execFileAsync('powershell.exe', [
+    const { stdout } = await execFileAsync(windowsSystemExe('WindowsPowerShell', 'v1.0', 'powershell.exe'), [
       '-NoLogo',
       '-NoProfile',
       '-NonInteractive',
@@ -577,7 +588,8 @@ async function readWindowsFileVersions(filePaths, signal) {
       windowsHide: true,
       signal,
       timeout: 15000,
-      maxBuffer: 1024 * 1024
+      maxBuffer: 1024 * 1024,
+      env: windowsPowerShellEnv()
     })
     if (!stdout.trim()) return new Map()
     const parsed = JSON.parse(stdout)
@@ -801,7 +813,7 @@ async function listRunningProcessNames(signal) {
   checkCancelled(signal)
   if (process.platform !== 'win32') return new Set()
   try {
-    const { stdout } = await execFileAsync('tasklist.exe', ['/FO', 'CSV', '/NH'], {
+    const { stdout } = await execFileAsync(windowsSystemExe('tasklist.exe'), ['/FO', 'CSV', '/NH'], {
       windowsHide: true,
       signal,
       timeout: 15000,
@@ -825,7 +837,7 @@ async function listRunningServiceNames(serviceNames = [], signal) {
   const script = `$json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${namePayload}')); $names = ConvertFrom-Json $json; @(Get-Service -Name $names -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name }) | ConvertTo-Json -Compress`
   const encodedCommand = Buffer.from(script, 'utf16le').toString('base64')
   try {
-    const { stdout } = await execFileAsync('powershell.exe', [
+    const { stdout } = await execFileAsync(windowsSystemExe('WindowsPowerShell', 'v1.0', 'powershell.exe'), [
       '-NoLogo',
       '-NoProfile',
       '-NonInteractive',
@@ -835,7 +847,8 @@ async function listRunningServiceNames(serviceNames = [], signal) {
       windowsHide: true,
       signal,
       timeout: 15000,
-      maxBuffer: 1024 * 1024
+      maxBuffer: 1024 * 1024,
+      env: windowsPowerShellEnv()
     })
     const parsed = stdout.trim() ? JSON.parse(stdout) : []
     return new Set((Array.isArray(parsed) ? parsed : [parsed]).map((name) => String(name).toLowerCase()))

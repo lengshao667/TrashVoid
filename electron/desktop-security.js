@@ -15,6 +15,17 @@ function webUrl(value) {
   } catch { return null }
 }
 
+function localDesktopPath(value, platform = process.platform) {
+  if (typeof value !== 'string' || !value || value.length > 32767 || /[\x00-\x1f]/.test(value)) return null
+  if (platform === 'win32') {
+    // Reject UNC network paths (\\server\share) and device namespaces (\\?\ / \\.\)
+    // so Explorer/Shell calls cannot trigger outbound SMB authentication or device opens.
+    if (/^\\\\/.test(value) || !/^[a-z]:[\\/]/i.test(value)) return null
+    return path.win32.resolve(value)
+  }
+  return path.isAbsolute(value) ? path.resolve(value) : null
+}
+
 function createPageTrust({ indexFile, devUrl, packaged = true }) {
   const expected = path.resolve(indexFile)
   const equalPath = value => process.platform === 'win32' ? value.toLowerCase() === expected.toLowerCase() : value === expected
@@ -88,4 +99,4 @@ function lockGuiInstance(app, { scheduled = false, window, restoreWindow }) {
   return true
 }
 
-module.exports = { PRODUCTION_CSP, DEVELOPMENT_CSP, webUrl, createPageTrust, assertTrustedSender, guardedIpc, secureWindow, lockGuiInstance }
+module.exports = { PRODUCTION_CSP, DEVELOPMENT_CSP, webUrl, localDesktopPath, createPageTrust, assertTrustedSender, guardedIpc, secureWindow, lockGuiInstance }

@@ -14,11 +14,12 @@ if (process.argv.includes('--tv-mft-scan') || process.argv.includes('--tv-mft-jo
   // Sync helpers for the two places that cannot await (path probes, failure notes).
   const fsSync = require('node:fs')
   const path = require('path')
-const { createPageTrust, guardedIpc, secureWindow, lockGuiInstance, assertTrustedSender, webUrl } = require('./desktop-security')
+const { createPageTrust, guardedIpc, secureWindow, lockGuiInstance, assertTrustedSender, webUrl, localDesktopPath } = require('./desktop-security')
 if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('com.trashvoid.app')
 
 // Electron 默认没有右键菜单：输入框右键粘不了、选中文字也复制不了。
 app.on('web-contents-created', (_event, contents) => {
+  contents.on('will-attach-webview', event => event.preventDefault())
   contents.on('context-menu', (menuEvent, params) => {
     const items = []
     if (params.isEditable) {
@@ -87,8 +88,13 @@ const ipcMain = { handle(channel, callback) {
       // A reminder card is a second, trusted window of this app; its buttons must
       // reach the main process without being mistaken for an outside page.
       const extra = typeof options.senderWindow === 'function' ? options.senderWindow() : null
+      const extraTrust = typeof options.trustedPage === 'function' ? options.trustedPage() : null
       const fromExtra = extra && !(extra.isDestroyed?.() ?? true) && extra.webContents === event.sender
-      if (!fromExtra && typeof assertTrustedSender === 'function') assertTrustedSender(event, mainWindow, trustedPage)
+      if (fromExtra) {
+        if (typeof assertTrustedSender === 'function' && typeof extraTrust === 'function') assertTrustedSender(event, extra, extraTrust)
+      } else if (typeof assertTrustedSender === 'function') {
+        assertTrustedSender(event, mainWindow, trustedPage)
+      }
       return callback(event, ...args)
     })
   } }
@@ -220,6 +226,10 @@ function spaceAlertPage() {
   const file = path.join(app.getAppPath(), 'dist', 'space-alert.html')
   return fsSync.existsSync(file) ? file : null
 }
+function spaceAlertTrust() {
+  const page = spaceAlertPage()
+  return page ? createPageTrust({ indexFile: page, packaged: true }) : () => false
+}
 function closeSpaceAlertCard() {
   if (spaceAlertCard && !spaceAlertCard.isDestroyed()) spaceAlertCard.close()
   spaceAlertCard = null
@@ -231,7 +241,7 @@ async function showSpaceAlertCard(status, { test = false } = {}) {
   const freeGb = status.freeBytes / 1024 ** 3
   const drive = status.drive || status.settings.drive
   const thresholdGb = status.settings?.thresholdGb || 20
-  const { window } = createSpaceAlertWindow({ appPath: app.getAppPath() })
+  const { window } = createSpaceAlertWindow({ appPath: app.getAppPath(), trustedPage: spaceAlertTrust() })
   spaceAlertCard = window
   window.on('closed', () => { if (spaceAlertCard === window) spaceAlertCard = null })
   try {
@@ -279,7 +289,7 @@ ipcMain.on('trashvoid:space-alert-action', (_event, kind) => {
   closeSpaceAlertCard()
   if (kind !== 'clean') return
   openDailyFromReminder()
-}, { senderWindow: () => spaceAlertCard })
+}, { senderWindow: () => spaceAlertCard, trustedPage: spaceAlertTrust })
 ipcMain.handle('trashvoid:test-space-alert', async () => {
   const status = await spaceAlert.spaceAlertStatus({ directory: app.getPath('userData') })
   await showSpaceAlertCard(status, { test: true })
@@ -1436,7 +1446,9 @@ ipcMain.handle('trashvoid:empty-recycle-bin', async (event, payload = {}) => {
   }), readDriveStatsAsync)
 })
 ipcMain.handle('trashvoid:open-task-manager', () => {
-  const child = execFile('taskmgr.exe', [], { detached: true, windowsHide: false })
+  if (process.platform !== 'win32') return false
+  const taskmgrPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskmgr.exe')
+  const child = execFile(taskmgrPath, [], { detached: true, windowsHide: false })
   child.unref()
   return true
 })
@@ -1498,14 +1510,16 @@ ipcMain.handle('trashvoid:set-schedule', (_event, config) => saveSchedule({
   config
 }))
 ipcMain.handle('trashvoid:show-item-in-folder', (_event, targetPath) => {
-  if (typeof targetPath !== 'string' || !path.isAbsolute(targetPath)) return false
-  shell.showItemInFolder(targetPath)
+  const safePath = localDesktopPath(targetPath)
+  if (!safePath) return false
+  shell.showItemInFolder(safePath)
   return true
 })
 ipcMain.handle('trashvoid:open-application-by-name', async (_event, request) => {
   const payload = typeof request === 'string' ? { name: request, open: true } : (request || {})
   const name = payload.name
-  const wanted = String(name || '').toLowerCase()
+  const wanted = String(name || '').trim().toLowerCase()
+  if (wanted !== '微信' && wanted !== 'qq') return { status: 'not-found' }
   const apps = await listInstalledApps({ measureDirectories: false })
   const candidates = apps.filter((item) => {
     const text = `${item.name || ''} ${item.productName || ''}`.toLowerCase()
@@ -1514,10 +1528,14 @@ ipcMain.handle('trashvoid:open-application-by-name', async (_event, request) => 
       : /^(qq|腾讯qq)(\s|$)/i.test(text)
   })
   const match = candidates.find((item) => wanted === '微信' ? /^微信$|^weixin$|^wechat$/i.test(String(item.name || '').trim()) : /^qq$|^腾讯qq$/i.test(String(item.name || '').trim())) || candidates[0]
-  const target = match?.executablePath || (/\.exe$/i.test(String(match?.location || '')) ? match.location : '')
-  if (!target) return { status: 'not-found' }
+  const rawTarget = match?.executablePath || (/\.exe$/i.test(String(match?.location || '')) ? match.location : '')
+  const safeTarget = localDesktopPath(rawTarget)
+  if (!safeTarget || !/\.exe$/i.test(safeTarget)) return { status: 'not-found' }
+  let inspected
+  try { inspected = await inspectPlainPath(safeTarget) } catch { return { status: 'not-found' } }
+  if (!inspected?.stat?.isFile()) return { status: 'not-found' }
   if (payload.open === false) return { status: 'ready', name: match.name }
-  const error = await shell.openPath(target)
+  const error = await shell.openPath(inspected.target)
   return error ? { status: 'failed', reason: error } : { status: 'opened', name: match.name }
 })
 ipcMain.handle('trashvoid:open-windows-storage-settings', () => openWindowsStorageSettings({ openExternal: uri => shell.openExternal(uri) }))
@@ -1525,9 +1543,7 @@ ipcMain.handle('trashvoid:open-windows-storage-settings', () => openWindowsStora
 ipcMain.handle('trashvoid:open-storage-settings', () => openWindowsStorageSettings({ openExternal: uri => shell.openExternal(uri) }))
 ipcMain.handle('trashvoid:open-recycle-bin', async () => {
   if (process.platform !== 'win32') return false
-  const explorerPath = process.env.SystemRoot
-    ? path.join(process.env.SystemRoot, 'explorer.exe')
-    : 'explorer.exe'
+  const explorerPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe')
   try {
     const child = spawn(
       explorerPath,

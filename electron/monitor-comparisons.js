@@ -22,10 +22,15 @@ $t = @((New-ScheduledTaskTrigger -Once -At $start), (New-ScheduledTaskTrigger -O
 $p = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Queue -ExecutionTimeLimit (New-TimeSpan -Minutes 25)
 Register-ScheduledTask -TaskName ${literal(task)} -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null`
-  const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+  const executable = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   try {
     await exec(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
-      Buffer.from("$ErrorActionPreference = 'Stop'\n" + script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 20000 })
+      Buffer.from("$ErrorActionPreference = 'Stop'\n" + script, 'utf16le').toString('base64')], {
+      windowsHide: true,
+      timeout: 20000,
+      env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+    })
   } catch { throw Error('Windows 计划任务操作失败，请检查任务计划程序后重试。') }
 }
 

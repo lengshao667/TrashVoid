@@ -5,7 +5,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { requestElevatedScan, requestTaskScan, runScannerProcess, validateSnapshotTarget, parseTaskXmlCommand, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, closeElevationSession, elevationConsent } = require('./elevated-mft-scan')
+const { requestElevatedScan, requestTaskScan, registerHelper, runScannerProcess, validateSnapshotTarget, parseTaskXmlCommand, JOB_ARGUMENT, JOB_DEFAULT_ARGUMENT, closeElevationSession, elevationConsent } = require('./elevated-mft-scan')
 
 // A stand-in for the elevated helper: same protocol, no UAC, so the parent-side
 // session reuse, cancellation and refusal handling can be tested deterministically.
@@ -235,4 +235,13 @@ test('Active progress heartbeats keep requestTaskScan alive past the per-stall t
     }
   })
   assert.equal(state.files, 400)
+})
+
+test('registerHelper and runScannerProcess reject invalid characters, relative paths, and non-UUID pipes or nonces', async () => {
+  assert.throws(() => registerHelper({ executable: 'TrashVoid.exe' }), /绝对路径/)
+  assert.throws(() => registerHelper({ executable: 'C:\\Temp\\bad"exe.exe' }), /无效字符/)
+  assert.throws(() => registerHelper({ executable: 'C:\\Apps\\TrashVoid.exe', jobFile: 'relative.json' }), /绝对路径/)
+  assert.throws(() => registerHelper({ executable: 'C:\\Apps\\TrashVoid.exe', jobFile: 'C:\\Temp\\bad\njob.json' }), /无效字符/)
+  await assert.rejects(runScannerProcess(['--tv-mft-scan', '\\\\.\\pipe\\TrashVoid-mft-not-a-uuid', randomUUID()]), /参数无效/)
+  await assert.rejects(runScannerProcess(['--tv-mft-scan', `\\\\.\\pipe\\TrashVoid-mft-${randomUUID()}`, 'short-nonce']), /参数无效/)
 })

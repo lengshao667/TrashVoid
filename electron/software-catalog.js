@@ -157,9 +157,8 @@ function encodePowerShell(script) {
 
 async function listShortcutEntries() {
   if (process.platform !== 'win32') return []
-  const powershellPath = process.env.SystemRoot
-    ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    : 'powershell.exe'
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+  const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
     [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -225,7 +224,12 @@ async function listShortcutEntries() {
       'Bypass',
       '-EncodedCommand',
       encodePowerShell(script)
-    ], { windowsHide: true, timeout: 15000, maxBuffer: 2 * 1024 * 1024 })
+    ], {
+      windowsHide: true,
+      timeout: 15000,
+      maxBuffer: 2 * 1024 * 1024,
+      env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+    })
     const parsed = JSON.parse(stdout || '[]')
     return Array.isArray(parsed) ? parsed : [parsed]
   } catch {

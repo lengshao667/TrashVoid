@@ -372,9 +372,8 @@ function encodePowerShell(script) {
 }
 
 async function runPowerShellJson(script) {
-  const powershellPath = process.env.SystemRoot
-    ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    : 'powershell.exe'
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+  const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const output = await execFileAsync(powershellPath, [
     '-NoLogo',
     '-NoProfile',
@@ -383,7 +382,11 @@ async function runPowerShellJson(script) {
     'Bypass',
     '-EncodedCommand',
     encodePowerShell(script)
-  ], { windowsHide: true, timeout: 30000 })
+  ], {
+    windowsHide: true,
+    timeout: 30000,
+    env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+  })
   return JSON.parse(String(output).trim())
 }
 
@@ -410,9 +413,7 @@ async function getCurrentUserSid() {
   if (cachedWindowsUserSid) return cachedWindowsUserSid
   if (process.platform !== 'win32') return null
   try {
-    const whoamiPath = process.env.SystemRoot
-      ? path.join(process.env.SystemRoot, 'System32', 'whoami.exe')
-      : 'whoami.exe'
+    const whoamiPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe')
     const output = await execFileAsync(whoamiPath, ['/user', '/fo', 'csv', '/nh'], {
       encoding: 'utf8',
       windowsHide: true,
@@ -1017,7 +1018,8 @@ async function listRegisteredApps() {
     'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
     'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
   ]
-  const results = await Promise.allSettled(registryRoots.map(root => execFileAsync('reg.exe', ['query', root, '/s'], {
+  const regPath = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe')
+  const results = await Promise.allSettled(registryRoots.map(root => execFileAsync(regPath, ['query', root, '/s'], {
     encoding: 'buffer', windowsHide: true, timeout: 12000, maxBuffer: 8 * 1024 * 1024
   })))
   if (results.every(result => result.status === 'rejected')) throw new Error('无法读取 Windows 应用安装登记，请刷新重试。')
@@ -1027,9 +1029,8 @@ async function listRegisteredApps() {
 
 async function listWindowsAppxApps() {
   if (process.platform !== 'win32') return []
-  const powershellPath = process.env.SystemRoot
-    ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    : 'powershell.exe'
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+  const powershellPath = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const script = String.raw`
     $ErrorActionPreference = 'Stop'
     [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -1098,7 +1099,13 @@ async function listWindowsAppxApps() {
     const output = await execFileAsync(powershellPath, [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')
-    ], { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 2 * 1024 * 1024 })
+    ], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 20000,
+      maxBuffer: 2 * 1024 * 1024,
+      env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+    })
     const parsed = JSON.parse(output || '[]')
     const packages = Array.isArray(parsed) ? parsed : parsed ? [parsed] : []
     return packages.filter(item => item.hasStartEntry || !item.nonRemovable).map((item) => {

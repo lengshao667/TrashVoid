@@ -57,8 +57,13 @@ async function prepareNativeIndex({ signal } = {}) {
   const source = await fs.readFile(path.join(__dirname, 'native-index-reader.cs'), 'utf8')
   const assembly = await precompiledAssembly(source)
   if (signal?.aborted) return null
-  const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(BOOTSTRAP, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe','pipe','pipe'] })
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+  const executable = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(BOOTSTRAP, 'utf16le').toString('base64')], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+  })
   let dead = false, claimed = false, disposed = false, cancelTimer
   const closed = new Promise(resolve => child.once('close', resolve))
   child.on('error', () => { dead = true }); child.stdin.on('error', () => { dead = true }); child.on('exit', () => { dead = true }); child.on('close', () => { dead = true; clearInterval(cancelTimer) })
@@ -100,8 +105,13 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
   if (preparedNative && !ready) await preparedNative.dispose()
   const source = ready?.source ?? await fs.readFile(path.join(__dirname, 'native-index-reader.cs'), 'utf8')
   const assembly = ready ? '' : await precompiledAssembly(source)
-  const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
-  const child = ready?.child ?? spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(BOOTSTRAP, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe','pipe','pipe'] })
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows'
+  const executable = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const child = ready?.child ?? spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(BOOTSTRAP, 'utf16le').toString('base64')], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, PSModulePath: path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') }
+  })
   const began = Date.now(), startedAt = new Date().toISOString(), folders = new Map()
   const cpuStart = profiling ? process.cpuUsage() : null
   let peakRss = profiling ? process.memoryUsage().rss : null

@@ -3,12 +3,26 @@ const assert = require('node:assert/strict')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { EventEmitter } = require('node:events')
-const { webUrl, createPageTrust, guardedIpc, secureWindow, lockGuiInstance, PRODUCTION_CSP } = require('./desktop-security')
+const { webUrl, localDesktopPath, createPageTrust, guardedIpc, secureWindow, lockGuiInstance, PRODUCTION_CSP } = require('./desktop-security')
 
 test('Web links reject executable/local/custom schemes, credentials and control characters', () => {
   for (const value of ['file:///C:/Windows/System32/cmd.exe', 'javascript:alert(1)', 'data:text/html,hi', 'ms-settings:appsfeatures', 'https://name:pass@example.com', 'https://example.com\n']) assert.equal(webUrl(value), null)
   assert.equal(webUrl('https://example.com/help'), 'https://example.com/help')
   assert.equal(webUrl('http://example.com/help'), null, 'plain http is not allowed for outbound links')
+})
+
+test('Local desktop paths reject UNC network shares, device namespaces, relative paths and control characters', () => {
+  for (const value of [
+    '\\\\attacker.invalid\\share\\file.txt',
+    '\\\\?\\C:\\Windows\\System32\\cmd.exe',
+    '\\\\.\\pipe\\TrashVoid-mft-test',
+    'relative\\file.txt',
+    'C:\\Temp\\bad\0file.txt',
+    'C:\\Temp\\bad\nfile.txt',
+    ''
+  ]) assert.equal(localDesktopPath(value, 'win32'), null)
+  assert.equal(localDesktopPath('C:\\Users\\demo\\file.txt', 'win32'), 'C:\\Users\\demo\\file.txt')
+  assert.equal(localDesktopPath('D:/Games/demo', 'win32'), 'D:\\Games\\demo')
 })
 
 test('Only the exact packaged page or configured loopback dev page is trusted', () => {

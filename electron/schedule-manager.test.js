@@ -30,10 +30,12 @@ test('The thirty-minute task starts a windowless audit command and never a clean
   const saved = await saveSchedule({ userDataPath: root, appPath: 'C:/Apps/TV', isPackaged: true,
     config: { enabled: true, drive: 'C:', frequency: '每30分钟' } }, {
     inspect: async () => ({ registered: true, taskEnabled: true }),
-    exec: async (_file, args, options) => {
+    exec: async (file, args, options) => {
       // The task is created with schtasks and then switched to "run on battery"
       // through PowerShell; only the schtasks call is asserted here.
       if (args[0] !== '/Create') return
+      assert.equal(path.isAbsolute(file), true, 'schtasks must be invoked with an absolute System32 path')
+      assert.match(file, /\\System32\\schtasks\.exe$/i)
       assert.deepEqual(args.slice(args.indexOf('/SC'), args.indexOf('/SC') + 4), ['/SC', 'MINUTE', '/MO', '30'])
       assert.match(args[args.indexOf('/TR') + 1], /--scheduled-audit C:$/)
       assert.doesNotMatch(args[args.indexOf('/TR') + 1], /--scheduled-clean/)

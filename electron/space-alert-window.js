@@ -3,12 +3,13 @@
 const path = require('path')
 const { BrowserWindow, screen } = require('electron')
 const { alertPlacement } = require('./space-alert')
+const { secureWindow } = require('./desktop-security')
 
 const CARD_WIDTH = 420
 const CARD_HEIGHT = 194
 const MARGIN = 16
 
-function createSpaceAlertWindow({ appPath, onAction, anchor } = {}) {
+function createSpaceAlertWindow({ appPath, onAction, anchor, trustedPage } = {}) {
   const point = anchor || screen.getPrimaryDisplay().workArea
   const area = point.workArea || point
   // Size must come from the constants, or the window keeps the older default
@@ -33,8 +34,13 @@ function createSpaceAlertWindow({ appPath, onAction, anchor } = {}) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webSecurity: true,
       spellcheck: false
     }
+  })
+  secureWindow(window, {
+    trustedPage: typeof trustedPage === 'function' ? trustedPage : () => false,
+    openExternal: () => {}
   })
   window.setAlwaysOnTop(true, 'floating')
   // The card is shown without stealing focus, so a blur handler would close it
