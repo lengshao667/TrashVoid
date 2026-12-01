@@ -74,7 +74,7 @@ $oldFiles = @(Package-Files $appDirectory)
 # Carry them forward only when Windows records this exact installation.
 $uninstaller = Join-Path $appDirectory 'Uninstall TrashVoid.exe'
 $uninstallerIcon = Join-Path $appDirectory 'uninstallerIcon.ico'
-$installerFiles = @($oldFiles | Where-Object { $_.Relative -in @('Uninstall TrashVoid.exe', 'uninstallerIcon.ico') })
+$installerFiles = @($oldFiles | Where-Object { $_.Relative -in @('Uninstall TrashVoid.exe', 'uninstallerIcon.ico', 'resources\app-update.yml', 'resources\elevate.exe') })
 if ($installerFiles.Count -and (Test-Path -LiteralPath $uninstaller -PathType Leaf) -and
     (Get-Item -LiteralPath $uninstaller).VersionInfo.ProductName -eq 'TrashVoid') {
   $uninstallPattern = '^"' + [regex]::Escape($uninstaller) + '"(?: /(?:allusers|currentuser))?$'
@@ -90,7 +90,7 @@ if ($installerFiles.Count -and (Test-Path -LiteralPath $uninstaller -PathType Le
     $candidatePaths = @($newFiles | ForEach-Object { $_.Relative })
     foreach ($entry in $installerFiles) {
       if ($entry.Relative -in $candidatePaths) { continue }
-      if ($entry.Relative -eq 'Uninstall TrashVoid.exe' -or $registration.DisplayIcon -eq $uninstallerIcon) { $newFiles += $entry }
+      if ($entry.Relative -in @('Uninstall TrashVoid.exe', 'resources\app-update.yml', 'resources\elevate.exe') -or $registration.DisplayIcon -eq $uninstallerIcon) { $newFiles += $entry }
     }
   }
 }
@@ -99,7 +99,7 @@ foreach ($entry in $newFiles) { $newHashes[$entry.Relative] = (Get-FileHash -Lit
 foreach ($entry in $oldFiles) {
   if ($newHashes.ContainsKey($entry.Relative) -or (Is-OldArchive $entry.Relative) -or
       $entry.Relative -match '^locales[\\/][a-z]{2,3}(?:-[a-zA-Z]{2,4})?\.pak$' -or
-      $entry.Relative -in @('libEGL.dll', 'libGLESv2.dll', 'LICENSE', 'version')) { continue }
+      $entry.Relative -in @('libEGL.dll', 'libGLESv2.dll', 'LICENSE', 'version', 'debug.log')) { continue }
   throw "安装目录含未知文件，已保留且停止更新：$($entry.Relative)"
 }
 if (Test-Path -LiteralPath $previous) {
