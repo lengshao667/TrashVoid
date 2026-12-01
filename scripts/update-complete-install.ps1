@@ -68,9 +68,34 @@ if (@(Get-Process -Name TrashVoid -ErrorAction SilentlyContinue).Count) { throw 
 & node (Join-Path $PSScriptRoot 'verify-package-content.cjs') $candidate
 if ($LASTEXITCODE -ne 0) { throw '候选包与当前源码不一致。' }
 $newFiles = @(Package-Files $sourceDirectory)
+$oldFiles = @(Package-Files $appDirectory)
+
+# NSIS creates these files in the installed copy, outside the unpacked runtime.
+# Carry them forward only when Windows records this exact installation.
+$uninstaller = Join-Path $appDirectory 'Uninstall TrashVoid.exe'
+$uninstallerIcon = Join-Path $appDirectory 'uninstallerIcon.ico'
+$installerFiles = @($oldFiles | Where-Object { $_.Relative -in @('Uninstall TrashVoid.exe', 'uninstallerIcon.ico') })
+if ($installerFiles.Count -and (Test-Path -LiteralPath $uninstaller -PathType Leaf) -and
+    (Get-Item -LiteralPath $uninstaller).VersionInfo.ProductName -eq 'TrashVoid') {
+  $uninstallPattern = '^"' + [regex]::Escape($uninstaller) + '"(?: /(?:allusers|currentuser))?$'
+  $registrations = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+  )
+  $registration = Get-ItemProperty -Path $registrations -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -match '^TrashVoid(?: \d[\w.+-]*)?$' -and $_.UninstallString -match $uninstallPattern } |
+    Select-Object -First 1
+  if ($registration) {
+    $candidatePaths = @($newFiles | ForEach-Object { $_.Relative })
+    foreach ($entry in $installerFiles) {
+      if ($entry.Relative -in $candidatePaths) { continue }
+      if ($entry.Relative -eq 'Uninstall TrashVoid.exe' -or $registration.DisplayIcon -eq $uninstallerIcon) { $newFiles += $entry }
+    }
+  }
+}
 $newHashes = @{}
 foreach ($entry in $newFiles) { $newHashes[$entry.Relative] = (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash }
-$oldFiles = @(Package-Files $appDirectory)
 foreach ($entry in $oldFiles) {
   if ($newHashes.ContainsKey($entry.Relative) -or (Is-OldArchive $entry.Relative) -or
       $entry.Relative -match '^locales[\\/][a-z]{2,3}(?:-[a-zA-Z]{2,4})?\.pak$' -or
