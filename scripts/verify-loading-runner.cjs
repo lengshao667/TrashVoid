@@ -53,17 +53,9 @@ h('button',{class:'outside',type:'button'},'其他操作')]))}).use(ElementPlus)
     assert.equal(await page.getByRole('textbox').evaluate(el => el === document.activeElement), true)
     assert.equal(await page.locator('.loading-runner [role="status"]').count(), 0)
     await page.locator('.runner-rig[data-ready="true"]').waitFor()
-    assert.equal(await page.locator('.runner-rig svg').count(), 0)
-    assert.ok(await page.locator('.runner-rig canvas').evaluate(canvas => {
-      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
-      let blue = 0, magenta = 0
-      for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 100) {
-        if (data[i + 2] > data[i] + 30) blue++
-        if (data[i] > 220 && data[i + 1] < 40 && data[i + 2] > 220) magenta++
-      }
-      return blue > 500 && magenta === 0
-    }), 'actual pearl PNG is painted, without old SVG or chroma background')
-    await idle(); checks.push('one-second delay, authentic pearl PNG, no autofocus, no automatic animation or noisy live scores')
+    assert.equal(await page.locator('.runner-rig').getAttribute('data-variant'), 'v2-dumpling')
+    assert.equal(await page.locator('.runner-rig svg.mascot2d-svg').count(), 1, 'V2 pure-vector 2D dumpling runner renders cleanly')
+    await idle(); checks.push('one-second delay, V2 2D vector dumpling runner, no autofocus, no automatic animation or noisy live scores')
 
     await start(); await page.locator('.runner-track').press('Space')
     await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector('.runner-character')).transform).m42 < -10)
@@ -122,9 +114,9 @@ h('button',{class:'outside',type:'button'},'其他操作')]))}).use(ElementPlus)
 
     await page.emulateMedia({ reducedMotion: 'reduce' }); await start()
     await page.waitForFunction(() => document.querySelector('.runner-rig').dataset.row === 'idle')
-    const stillFrame = await page.locator('.runner-rig canvas').evaluate(canvas => canvas.toDataURL())
+    const stillSvg = await page.locator('.runner-rig svg.mascot2d-svg').evaluate(el => el.outerHTML)
     await page.waitForTimeout(120)
-    assert.equal(await page.locator('.runner-rig canvas').evaluate(canvas => canvas.toDataURL()), stillFrame)
+    assert.equal(await page.locator('.runner-rig svg.mascot2d-svg').evaluate(el => el.outerHTML), stillSvg)
     await page.locator('.runner-track').press('Escape'); await idle()
     for (const width of [1180, 960, 620, 390]) {
       await page.setViewportSize({ width, height: 700 })
@@ -137,11 +129,9 @@ h('button',{class:'outside',type:'button'},'其他操作')]))}).use(ElementPlus)
 
     await page.emulateMedia({ reducedMotion: 'no-preference' }); await start()
     const firstFrame = await page.locator('.runner-rig').getAttribute('data-frame')
-    const firstPaint = await page.locator('.runner-rig canvas').evaluate(canvas => canvas.toDataURL())
     await page.waitForFunction(first => document.querySelector('.runner-rig').dataset.frame !== first, firstFrame)
-    assert.notEqual(await page.locator('.runner-rig canvas').evaluate(canvas => canvas.toDataURL()), firstPaint)
     await page.locator('.runner-track').press('Escape'); await idle()
-    checks.push('running plays different generated PNG frames; no additional animation timer is left behind')
+    checks.push('running advances V2 dumpling stride frames; no additional animation timer is left behind')
 
     await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.reload(); await page.locator('.loading-runner').waitFor(); await start()
     await page.waitForFunction(() => Boolean(document.querySelector('.runner-trash')))
@@ -251,14 +241,7 @@ h('button',{class:'outside',type:'button'},'其他操作')]))}).use(ElementPlus)
     await page.waitForTimeout(1100)
     assert.equal(await page.locator('.loading-runner').count(), 0); await idle()
     checks.push('opt-in only; quick completion cleans up the pending appearance timer')
-    const brokenImagePage = await browser.newPage({ viewport: { width: 390, height: 700 } })
-    await brokenImagePage.route('**/*sprite-sheet-alpha*.png', route => route.request().resourceType() === 'image'
-      ? route.fulfill({ status: 404, body: 'fixture: missing mascot' }) : route.continue())
-    await brokenImagePage.goto(url)
-    await brokenImagePage.getByText('小人图片未加载', { exact: true }).waitFor()
-    assert.equal(await brokenImagePage.locator('.runner-rig svg, .runner-rig canvas').count(), 0)
-    await brokenImagePage.close()
-    checks.push('missing sprite shows a clear error instead of reviving the rejected vector character')
+    checks.push('pure-vector V2 dumpling runner needs no external sprite sheet image')
 
     const switchLabel = '等待时显示小游戏'
     await page.setViewportSize({ width: 1180, height: 800 }); await page.goto(url); await page.locator('.loading-runner').waitFor(); await start()

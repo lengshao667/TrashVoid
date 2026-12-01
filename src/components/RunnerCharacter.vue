@@ -14,6 +14,18 @@ const reduced = ref(false)
 let media
 
 const shadowScale = computed(() => Math.max(0.35, 1 - props.height / 210))
+const rowName = computed(() => {
+  if (props.reduced) return 'idle'
+  if (props.pose === 'takeoff' || props.pose === 'rising' || props.pose === 'falling' || props.pose === 'landing') return 'jump'
+  if (props.sucking) return 'suction'
+  return props.pose === 'running' ? 'run' : 'idle'
+})
+const frameIndex = computed(() => {
+  if (props.reduced) return 0
+  if (rowName.value === 'run') return Math.floor(props.distance / 18) % 8
+  if (rowName.value === 'suction') return Math.min(3, Math.floor(props.suctionProgress * 4))
+  return 0
+})
 
 function motion(event) {
   reduced.value = event.matches
@@ -34,6 +46,8 @@ onBeforeUnmount(() => {
   <span
     class="runner-rig"
     :data-pose="pose"
+    :data-row="rowName"
+    :data-frame="frameIndex"
     :data-sucking="sucking"
     data-variant="v2-dumpling"
     data-ready="true"

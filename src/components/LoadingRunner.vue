@@ -13,7 +13,7 @@ const range = computed(() => suctionArea(frame.value))
 const rangeId = 'runner-range-' + getCurrentInstance().uid
 const running = computed(() => frame.value.status === 'running')
 const actionLabel = computed(() => ({ idle: '开始玩', paused: '继续', over: '再来一次', running: '暂停' })[frame.value.status])
-const hint = computed(() => ({ idle: '左键跳跃 · 右键黑洞吸取 +1', paused: '已暂停', over: '撞到垃圾桶了，再来？', running: '左键跳跃 · 右键黑洞吸取' })[frame.value.status])
+const hint = computed(() => ({ idle: '左键跳跃 · 右键黑洞吸取 +1', paused: '已暂停', over: '撞到路障了，再来？', running: '左键跳跃 · 右键黑洞吸取' })[frame.value.status])
 const trackLabel = computed(() => running.value ? '鼠标左键跳跃，右键吸取蓝色范围内的垃圾；吊着的垃圾要跳起来吸。空格或上箭头跳跃，Enter 吸取，Esc 暂停' : actionLabel.value + '团子跑酷小游戏')
 const cloudShift = computed(() => (frame.value.distance * 0.24) % Math.max(480, (frame.value.width || 720) + 180))
 
@@ -122,9 +122,9 @@ onBeforeUnmount(() => {
       <svg v-if="frame.suction > 0" class="runner-suction-range" :viewBox="`0 0 ${range.width} ${range.height}`" :style="{ left: range.left + 'px', bottom: RUNNER_GROUND_OFFSET + range.bottom + 'px', width: range.width + 'px', height: range.height + 'px', opacity: Math.min(1, frame.suction / .1) }" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient :id="rangeId">
-            <stop offset="0" stop-color="#2563EB" stop-opacity=".55"/>
-            <stop offset=".42" stop-color="#38BDF8" stop-opacity=".28"/>
-            <stop offset=".75" stop-color="#7DD3FC" stop-opacity=".1"/>
+            <stop offset="0" stop-color="#2563EB" stop-opacity=".5"/>
+            <stop offset=".42" stop-color="#38BDF8" stop-opacity=".26"/>
+            <stop offset=".75" stop-color="#7DD3FC" stop-opacity=".08"/>
             <stop offset="1" stop-color="#BAE6FD" stop-opacity="0"/>
           </linearGradient>
           <filter :id="rangeId + '-soft'" filterUnits="userSpaceOnUse" x="0" y="0" :width="range.width" :height="range.height" color-interpolation-filters="sRGB">
@@ -138,7 +138,7 @@ onBeforeUnmount(() => {
         <span v-if="item.hanging" class="runner-rope" :style="{ height: RUNNER_TRACK_HEIGHT - RUNNER_GROUND_OFFSET - item.bottom - item.height - 8 + 'px' }"></span>
         <RunnerObstacleIcon v-if="item.kind === 'barrier'" :height-class="item.heightClass" />
         <MascotDebrisIcon v-else :type="item.type" />
-        <span class="runner-entity-label">{{ item.kind === 'trash' ? '+1' : item.heightClass === 'high' ? '高垃圾桶' : '垃圾桶' }}</span>
+        <span class="runner-entity-label">{{ item.kind === 'trash' ? '+1' : item.heightClass === 'high' ? '高路障' : '矮路障' }}</span>
       </span>
 
       <MascotDebrisIcon v-for="effect in frame.effects" :key="'pull-' + effect.id" class="runner-absorbed" :type="effect.type" :style="effectStyle(effect)" />
