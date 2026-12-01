@@ -219,13 +219,13 @@ test('The original-style sprite uses validated atlas frames, timed cycles and ev
   }
 })
 
-test('Rejected vector drawing and skeletal legs are not hidden behind a sprite failure', async () => {
+test('V2 2D dumpling runner renders pure-vector headband mascot without internal timers', async () => {
   const component = await fs.readFile(path.join(__dirname, '../src/components/RunnerCharacter.vue'), 'utf8')
-  assert.doesNotMatch(component, /<svg|characterPose|polyline|rig-foot/)
-  assert.match(component, /小人图片未加载/)
-  assert.match(component, /manifest\.frame_layout\.sheetWidth/)
+  assert.match(component, /Mascot2DVector/)
+  assert.match(component, /mode="runner"/)
+  assert.match(component, /:headband="true"/)
+  assert.match(component, /data-variant="v2-dumpling"/)
   assert.doesNotMatch(component, /requestAnimationFrame|setInterval/)
-  await assert.rejects(fs.access(path.join(__dirname, '../src/utils/runner-character-pose.mjs')))
 })
 
 test('Game has no backend permissions, and owns and releases its animation/listeners', async () => {

@@ -23,7 +23,7 @@ const actionNote = computed(() => props.deleteMode === 'direct'
     <aside v-if="visible" class="cleanup-celebrate-card" role="status" aria-live="polite" aria-label="清理完成反馈" @mouseenter="emit('pause')" @mouseleave="emit('resume')">
       <button type="button" class="celebrate-close" aria-label="关闭提示" @click="emit('close')">×</button>
       <div class="celebrate-mascot">
-        <HomeMascot :size="96" state="success" variant="pearl" />
+        <HomeMascot :size="104" state="success" variant="pearl" />
       </div>
       <div class="celebrate-body">
         <span class="celebrate-kicker">{{ headline }}</span>

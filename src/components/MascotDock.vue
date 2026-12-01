@@ -62,10 +62,7 @@ onBeforeUnmount(stopMeals)
 <template>
   <button class="mascot-dock" type="button" :aria-label="`吉祥物：${mode.label}（点一下换动作）`" :title="`点一下换动作 · 当前：${mode.label}`" @click="cycle">
     <span class="mascot-dock-stage" :data-mode="mode.key">
-      <HomeMascot :size="112" :state="state" :swallow-count="meals" variant="pearl" />
-      <svg v-if="state === 'scanning'" class="mascot-lens" viewBox="0 0 40 40" aria-hidden="true">
-        <path d="M12 10 L13.5 5 L15 10 L20 11.5 L15 13 L13.5 18 L12 13 L7 11.5 Z" fill="#002fa7" opacity=".75" />
-      </svg>
+      <HomeMascot :size="114" :state="state" :swallow-count="meals" variant="pearl" />
     </span>
   </button>
 </template>
