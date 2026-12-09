@@ -128,3 +128,21 @@ test('Recent user Temp files listed for confirmation are not rejected by the aut
   assert.equal(result.count, 1)
   assert.deepEqual(f.moved, [f.file])
 })
+
+test('Audit cleanup forwards pre-resolved exclusions, stage progress and filtered rule candidates', async t => {
+  const f = await fixture(t, { requiresSoftwareClosed: true, processNames: ['running-app.exe'] })
+  const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
+  const { candidates, runningProcessNames, runningServiceNames } = await buildCleanupRuleCandidates({ ruleIds: new Set(['windows.user-temp']) })
+  assert.ok(candidates.every(c => c.ruleId === 'windows.user-temp'))
+  assert.ok(runningServiceNames instanceof Set)
+  const stageEvents = []
+  const result = await auditCleanup({
+    ...f.options,
+    exclusions: [{ path: f.file }],
+    runningProcessNames,
+    runningServiceNames,
+    onStageProgress: event => stageEvents.push(event)
+  })
+  assert.equal(result.count, 0)
+  assert.ok(stageEvents.some(e => e.phase === 'preparing'))
+})

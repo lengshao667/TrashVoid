@@ -73,7 +73,7 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
             <div class="residue-reason" :title="item.reason">{{ item.reason }}</div>
           </template>
         </div>
-        <div v-if="!compact" class="residue-delete"><FileActionMenu v-if="item.kind === 'file'" :context="item.name"><el-button size="small" @click="locatePath(item.target)">位置</el-button><LocalExplainButton size="small" :path="item.target" label="识别" /></FileActionMenu><span v-else>—</span></div>
+        <div v-if="!compact" class="residue-delete"><FileActionMenu v-if="item.kind === 'file'" :context="item.name"><el-button size="small" @click="locatePath(item.target)">位置</el-button><LocalExplainButton size="small" :path="item.target" label="识别" :bytes="item.bytes" :bytes-partial="item.partial" /></FileActionMenu><span v-else>—</span></div>
       </div>
       <p v-if="!preview.items.length" class="data-empty">没有可列出的残留。</p>
     </el-checkbox-group>
@@ -83,7 +83,7 @@ function openRecovery() { window.dispatchEvent(new CustomEvent('trashvoid-open-r
       <p class="residue-reason">{{ detailItem.reason }}</p>
       <div v-if="detailItem.kind === 'file'" class="residue-detail-actions">
         <el-button size="small" @click="locatePath(detailItem.target)">位置</el-button>
-        <LocalExplainButton size="small" :path="detailItem.target" label="识别" />
+        <LocalExplainButton size="small" :path="detailItem.target" label="识别" :bytes="detailItem.bytes" :bytes-partial="detailItem.partial" />
       </div>
     </section>
     </div>

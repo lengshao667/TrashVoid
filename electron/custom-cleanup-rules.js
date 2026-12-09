@@ -5,10 +5,10 @@ const { validateRule } = require('./cleanup-rule-engine')
 const { isDailyCleanupCandidate } = require('./daily-cleanup-policy')
 
 const CUSTOM_RULES_FILENAME = 'ai-cleanup-rules.json'
-const MAX_CUSTOM_RULES = 60
+const MAX_CUSTOM_RULES = 120
 
-// Only standard, well-scoped cache folder leaf names under %APPDATA% / %LOCALAPPDATA%.
-const SAFE_CACHE_LEAF_RE = /^(?:cache|code cache|gpucache|gpu_cache|media cache|webcache(?:_\d+)?|cachestorage|httpcache|imagecache|imgcache|videocache|audiocache|resourcecache|tempcache|downloadcache|updatecache)$/i
+// Standard, well-scoped cache folder leaf names under %APPDATA% / %LOCALAPPDATA% / %PROFILE%\AppData\LocalLow.
+const SAFE_CACHE_LEAF_RE = /^(?:cache|cache_data|code cache|code_cache|gpucache|gpu_cache|media cache|media_cache|webcache(?:_\d+)?|web_cache|cefcache|htmlcache|browsercache|cachestorage|httpcache|disk_cache|diskcache|filecache|imagecache|imgcache|image_cache|videocache|audiocache|assetcache|asset_cache|resourcecache|tempcache|downloadcache|updatecache|updater|autoupdate|update_tmp|prerender)$/i
 
 // Directories where even a "Cache" subfolder must never be auto-discovered by AI
 // (system components, shader caches, IDE indexes, chat data roots, etc.).
@@ -76,13 +76,19 @@ function sanitizeSlug(value, fallback = 'app') {
 function isSafeCustomCacheTemplate(template) {
   const normalized = normalizeTemplate(template)
   if (!normalized || normalized.includes('..') || normalized.includes('*') || normalized.includes('?')) return false
-  if (!/^(%APPDATA%|%LOCALAPPDATA%)\\/i.test(normalized)) return false
+  const isAppDataRoot = /^(%APPDATA%|%LOCALAPPDATA%)\\/i.test(normalized)
+  const isLocalLowRoot = /^%PROFILE%\\AppData\\LocalLow\\/i.test(normalized)
+  if (!isAppDataRoot && !isLocalLowRoot) return false
   const segments = normalized.split('\\').filter(Boolean)
-  // Expect [%APPDATA%|%LOCALAPPDATA%, AppFolder, ..., CacheLeaf], depth 3..5 segments total
-  if (segments.length < 3 || segments.length > 5) return false
+  // Expect [%APPDATA%|%LOCALAPPDATA%, AppFolder, ..., CacheLeaf] (3..7 segments)
+  // or [%PROFILE%, AppData, LocalLow, VendorFolder, ..., CacheLeaf] (5..8 segments)
+  const startIndex = isLocalLowRoot ? 3 : 1
+  const minSegments = isLocalLowRoot ? 5 : 3
+  const maxSegments = isLocalLowRoot ? 8 : 7
+  if (segments.length < minSegments || segments.length > maxSegments) return false
   const leaf = segments[segments.length - 1]
   if (!SAFE_CACHE_LEAF_RE.test(leaf)) return false
-  for (let i = 1; i < segments.length; i++) {
+  for (let i = startIndex; i < segments.length; i++) {
     const seg = segments[i]
     const lower = seg.toLowerCase()
     if (!seg || seg === '.' || seg === '..') return false
@@ -137,11 +143,13 @@ function buildCustomCleanupRule({
     throw new Error('该目录不符合自定义缓存安全边界。')
   }
   const segments = cleanTemplate.split('\\').filter(Boolean)
-  const appSlug = sanitizeSlug(appKey || segments[1], 'custom')
-  const leafSlug = sanitizeSlug(segments.slice(2).join('-'), 'cache')
-  const rootPrefix = segments[0].toUpperCase() === '%APPDATA%' ? 'roaming' : 'local'
+  const isLocalLow = /^%PROFILE%\\AppData\\LocalLow\\/i.test(cleanTemplate)
+  const appIndex = isLocalLow ? 3 : 1
+  const appSlug = sanitizeSlug(appKey || segments[appIndex], 'custom')
+  const leafSlug = sanitizeSlug(segments.slice(appIndex + 1).join('-'), 'cache')
+  const rootPrefix = isLocalLow ? 'locallow' : (segments[0].toUpperCase() === '%APPDATA%' ? 'roaming' : 'local')
   const id = `ai.${appSlug}.${rootPrefix}-${leafSlug}`
-  const safeAppName = String(appName || segments[1] || '应用').trim().slice(0, 40)
+  const safeAppName = String(appName || segments[appIndex] || '应用').trim().slice(0, 40)
   const safeLabel = String(label || `${safeAppName} 缓存`).trim().slice(0, 48)
   const safeWhat = String(what || `${safeAppName} 运行时保存的可重建缓存文件。`).trim().slice(0, 180)
   const safeResult = String(result || '不会删除账号、配置和个人文件，下次用到时会按需重新生成。').trim().slice(0, 180)

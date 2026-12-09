@@ -161,11 +161,12 @@ onBeforeUnmount(() => { disposed = true; revision++; clearInterval(appointmentPo
       <p v-if="result?.verificationMessage" class="monitor-status">{{ result.verificationMessage }}</p>
       <p v-if="result?.livePendingGroups" class="monitor-status">有 {{ result.livePendingGroups }} 组的部分文件待重新检查，数量先按上次记录展示。</p>
       <div class="monitor-toolbar">
-        <div class="monitor-modes" role="group" aria-label="对比方式">
-          <el-button size="small" :type="mode === 'manual' ? 'primary' : ''" :aria-pressed="mode === 'manual'" :disabled="running || booking" @click="mode = 'manual'">手动对比</el-button>
-          <el-button size="small" :type="mode === 'auto' ? 'primary' : ''" :aria-pressed="mode === 'auto'" :disabled="running || booking" @click="mode = 'auto'">预约对比</el-button>
+        <div class="monitor-segment" role="tablist" aria-label="对比方式">
+          <button type="button" role="tab" class="monitor-segment-btn" :class="{ 'is-active': mode === 'manual' }" :aria-selected="mode === 'manual'" :disabled="running || booking" @click="mode = 'manual'">手动对比</button>
+          <button type="button" role="tab" class="monitor-segment-btn" :class="{ 'is-active': mode === 'auto' }" :aria-selected="mode === 'auto'" :disabled="running || booking" @click="mode = 'auto'">预约对比</button>
         </div>
-        <label class="monitor-minimum">增加至少 <el-input-number v-model="minimumMb" :min="0" :max="1048576" :step="50" :precision="0" controls-position="right" :disabled="loading || saving" aria-label="增加下限 MB" @change="configure" /> MB</label>
+        <span class="monitor-toolbar-divider" aria-hidden="true"></span>
+        <label class="monitor-minimum"><span>增加至少</span><el-input-number v-model="minimumMb" :controls="false" :min="0" :max="1048576" :step="50" :precision="0" :disabled="loading || saving" aria-label="增加下限 MB" @change="configure" /><span>MB</span></label>
         <div v-if="mode === 'manual'" class="monitor-controls">
           <el-button v-if="running" @click="stop">停止检查</el-button>
           <el-button type="primary" :loading="running" :disabled="saving || !api()?.diskMonitorCheck" @click="check">{{ manualLabel }}</el-button>
@@ -240,12 +241,12 @@ onBeforeUnmount(() => { disposed = true; revision++; clearInterval(appointmentPo
 .monitor-section-heading{margin:18px 0 10px}.monitor-section-heading h2{margin:0;font-size:15px;font-weight:650}.monitor-section-heading p{margin:5px 0 0;font-size:12px;line-height:1.6;color:var(--muted)}
 .monitor-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.monitor-controls{display:flex;align-items:center;gap:8px}.monitor-page .workspace-heading{margin-bottom:10px}
 .monitor-hint{margin:0 0 14px;color:var(--muted);font-size:13px;line-height:1.6}
-.monitor-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-bottom:10px}.monitor-period{width:126px}.monitor-minimum{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}.monitor-minimum :deep(.el-input-number){width:108px}
+.monitor-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;margin-bottom:10px}.monitor-period{width:126px}.monitor-minimum{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px}
 .monitor-time{font-size:12px;color:var(--muted)}.monitor-status{margin:6px 0;color:var(--muted);font-size:12px;line-height:1.65}
 .monitor-more{margin:18px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.monitor-more>summary{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--muted);list-style:none}.monitor-more>summary::-webkit-details-marker{display:none}.monitor-more>summary::before{content:'▸';color:var(--accent)}.monitor-more[open]>summary::before{content:'▾'}.monitor-more .monitor-window{margin:8px 0 4px}
 .monitor-totals{display:flex;align-items:center;flex-wrap:wrap;gap:12px 28px;margin:10px 0 20px;font-size:12px;color:var(--muted)}.monitor-totals strong{margin-left:7px;color:var(--text);font-size:16px}.monitor-added,.monitor-totals strong.monitor-added{color:var(--accent)}.monitor-list{--data-columns:minmax(220px,1fr) 100px 190px 76px;--data-min-width:0}.monitor-ident{display:flex;flex-direction:column;min-width:0;gap:4px}.monitor-ident .data-path{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px}.monitor-folder{display:flex;align-items:baseline;gap:8px;border:0;padding:0;background:none;color:var(--text);font:inherit;font-size:14px;font-weight:650;text-align:left;cursor:pointer;overflow-wrap:anywhere}.monitor-folder span{color:var(--accent);flex-shrink:0}.monitor-folder:hover{color:var(--accent)}.monitor-folder:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.monitor-details{margin:0 16px 16px;padding:0 14px;border-left:2px solid var(--accent);background:var(--accent-soft)}.monitor-detail-row{display:grid;grid-template-columns:minmax(0,1fr) 96px 180px 64px;gap:16px;padding:8px 0;border-bottom:1px solid var(--line);align-items:start;font-size:13px}.monitor-detail-row:last-child{border-bottom:0}.monitor-small{color:var(--muted)}.monitor-error{color:var(--red);font-size:12px}.monitor-more{align-self:flex-start;margin-top:14px!important}.monitor-row:has(.file-action-trigger[aria-expanded="true"]){background:#f8faff}
 @media(max-width:760px){.monitor-list{--data-columns:minmax(0,1fr) 76px 64px}.monitor-list .data-head>span:nth-child(3){display:none}.monitor-row>.monitor-range{grid-column:1/-1;grid-row:2}.monitor-row>.data-actions{grid-column:3;grid-row:1}.monitor-list .data-head{font-size:11px}.monitor-list .data-row{gap:8px;padding:8px 10px}.monitor-list .data-size{font-size:12px}.monitor-folder{font-size:13px}.monitor-details{margin-inline:8px;padding-inline:8px}.monitor-detail-row{grid-template-columns:minmax(0,1fr) 64px;gap:8px}.monitor-detail-row>.monitor-ident,.monitor-detail-row.monitor-small>span:first-child{grid-column:1/-1}.monitor-detail-row>strong,.monitor-detail-row>span:not(:first-child){grid-column:1}.monitor-detail-row>.file-action-menu{grid-column:2;grid-row:2/4}}
-@media(max-width:520px){.monitor-heading{flex-wrap:wrap}.monitor-heading h1{width:100%}.monitor-controls{margin-left:auto}.monitor-toolbar{gap:10px}.monitor-period{width:106px}.monitor-minimum :deep(.el-input-number){width:96px}}
+@media(max-width:520px){.monitor-heading{flex-wrap:wrap}.monitor-heading h1{width:100%}.monitor-controls{margin-left:auto}.monitor-toolbar{gap:8px}.monitor-period{width:106px}}
 .monitor-toolbar { padding: 8px 0; margin-bottom: 6px; }
 .monitor-appointment { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin:0 0 8px; font-size:12px; color:var(--muted); }
 .monitor-appointment input[type=datetime-local] { max-width:100%; border:1px solid var(--line); border-radius:5px; padding:4px; color:var(--text); }
@@ -322,4 +323,14 @@ onBeforeUnmount(() => { disposed = true; revision++; clearInterval(appointmentPo
 .monitor-pair-delta { color:var(--accent); }
 .monitor-pair-track { grid-column:1 / -1; background:var(--panel-2); border-radius:4px; height:5px; }
 .monitor-pair-track i { display:block; background:var(--accent); height:100%; border-radius:inherit; }
+</style>
+
+<style scoped>
+.monitor-segment{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:3px;border-radius:10px;background:var(--fill,#eef1f6)}
+.monitor-segment-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:7px 18px;border-radius:7.5px;cursor:pointer;white-space:nowrap;transition:background-color .16s cubic-bezier(0.22,1,0.36,1),color .16s cubic-bezier(0.22,1,0.36,1),box-shadow .16s cubic-bezier(0.22,1,0.36,1)}
+.monitor-segment-btn:hover:not(:disabled){color:var(--text)}
+.monitor-segment-btn.is-active{background:#ffffff;color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.08),0 0 0 .5px rgba(15,23,42,.06)}
+.monitor-segment-btn:disabled{cursor:not-allowed;opacity:.6}
+.monitor-segment-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.monitor-segment-btn{transition:none}}
 </style>

@@ -16,7 +16,7 @@ function fixture() {
   const missing = () => Object.assign(Error('missing'), { code: 'ENOENT' })
   const filesystem = {
     lstat: async target => { const value = nodes.get(normalize(target)); if (!value) throw missing(); return { ...value, isDirectory: () => value.kind === 'directory', isFile: () => value.kind === 'file', isSymbolicLink: () => value.kind === 'link' } },
-    readdir: async target => [...nodes.values()].filter(node => normalize(node.target) !== normalize(target) && normalize(path.dirname(node.target)) === normalize(target)).map(node => ({ name: path.basename(node.target) }))
+    readdir: async target => [...nodes.values()].filter(node => normalize(node.target) !== normalize(target) && normalize(path.dirname(node.target)) === normalize(target)).map(node => ({ name: path.basename(node.target), isFile: () => node.kind === "file", isDirectory: () => node.kind === "directory", isSymbolicLink: () => node.kind === "link" }))
   }
   return { environment, filesystem, add, nodes, scan: options => findHistoricalLeftovers({ registered: [], environment, filesystem, storageProbe: async () => ({ allowed: true }), ...options }) }
 }
@@ -75,4 +75,32 @@ test('partial size and limits are explicit; failed inventory never implies an un
   const limited = await f.scan({ maxDirectories: 0 })
   assert.ok(limited.partial); assert.equal(limited.items.length, 0)
   await assert.rejects(f.scan({ registered: null }), /安装清单/)
+})
+
+test('deep scan reaches custom folders on multiple drives without including unknown or redirected data', async () => {
+  const f = fixture()
+  const old = 'D:\\MyApps\\Archive\\Version 1\\Example Tool'
+  const live = 'D:\\MyApps\\Archive\\Installed Tool'
+  const second = 'E:\\Software\\nested\\subfolder\\WeChat'
+  f.add(old + '\\settings.db', 'file', 80)
+  f.add(live + '\\data.db', 'file', 90)
+  f.add(second + '\\account.db', 'file', 900)
+  f.add('E:\\Software\\unknown\\stuff.bin', 'file', 100)
+  f.add('E:\\Documents\\WeChat\\document.db', 'file', 100)
+  f.add('E:\\Elsewhere\\WeChat\\file.bin', 'file', 100)
+  f.nodes.get(normalize('E:\\Elsewhere')).kind = 'link'
+  const out = await f.scan({ deep: true, roots: ['D:\\', 'E:\\'], registered: [{ name: 'Installed Tool', location: live }],
+    tracked: [{ record: { name: 'Example Tool', location: 'C:\\FormerInstall\\Example Tool' } }] })
+  assert.deepEqual(out.items.map(row => row.owner).sort(), ['Example Tool', '微信'])
+  assert.equal(out.token, null)
+  assert.ok(out.items.every(row => row.selectable === false && row.sizeUnknown === true))
+  assert.match(out.warnings.join(' '), /不扫描全注册表/)
+})
+test('deep scan stops explicitly on abort and reports snapshot limits', async () => {
+  const f = fixture()
+  f.add('D:\\Apps\\vendor\\WeChat\\account.db', 'file', 100)
+  const limited = await f.scan({ deep: true, roots: ['D:\\'], maxDirectories: 1 })
+  assert.equal(limited.partial, true)
+  assert.match(limited.warnings.join(' '), /部分/)
+  await assert.rejects(f.scan({ deep: true, roots: ['D:\\'], signal: AbortSignal.abort() }), { code: 'ABORT_ERR' })
 })

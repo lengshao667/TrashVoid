@@ -26,12 +26,27 @@ while ($null -ne ($line = [Console]::ReadLine())) {
 }
 `
 
-function createBatchRecycler() {
-  let child, lines, ready
+function createBatchRecycler({ idleMs = 0 } = {}) {
+  let child, lines, ready, idleTimer, activeCalls = 0
+  function setReferenced(value) {
+    for (const handle of [child, child?.stdin, child?.stdout]) handle?.[value ? 'ref' : 'unref']?.()
+  }
   function close() {
+    clearTimeout(idleTimer)
+    idleTimer = null
     lines?.close()
+    lines = null
     child?.stdin.end()
     child = null
+    ready = null
+  }
+  function scheduleIdle() {
+    clearTimeout(idleTimer)
+    idleTimer = null
+    if (!idleMs || activeCalls > 0 || !child) return
+    setReferenced(false)
+    idleTimer = setTimeout(() => close(), idleMs)
+    idleTimer.unref?.()
   }
   async function receive(iterator, timeoutMs) {
     let timer
@@ -52,38 +67,75 @@ function createBatchRecycler() {
       windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
       env: { ...process.env, PSModulePath: path.join(path.dirname(executable), 'Modules') }
     })
-    child.on('error', () => lines?.close())
-    child.stdin.on('error', () => lines?.close())
+    child.on('error', () => close())
+    child.on('close', () => { if (child) close() })
+    child.stdin.on('error', () => close())
     lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
     const iterator = lines[Symbol.asyncIterator]()
     child.stdin.write(source.toString('base64') + '\n')
-    if (await receive(iterator, 10000) !== 'ready') throw Error('Windows 批量回收入口无效。')
+    if (await receive(iterator, 15000) !== 'ready') throw Error('Windows 批量回收入口无效。')
     return iterator
   }
-  async function recycle(items) {
+  async function ensureReady() {
+    clearTimeout(idleTimer)
+    idleTimer = null
+    if (child) setReferenced(true)
     ready ||= start().catch(() => { child?.kill(); close(); return null })
-    const iterator = await ready
-    if (!iterator || !child) return null
-    const encode = item => ({
-      Path: item.path, Device: item.device, Index: item.index,
-      ModifiedNs: item.modifiedNs, ChangedNs: item.changedNs, Size: item.bytes,
-      Directory: item.directory === true, ...(item.members ? { Members: item.members.map(encode) } : {})
-    })
-    const rows = items.map(encode)
-    try {
-      child.stdin.write(JSON.stringify(rows) + '\n', 'utf8')
-      const result = JSON.parse(await receive(iterator, 45000))
-      if (!Array.isArray(result) || result.length !== rows.length || result.some(value => !['recycled', 'permission', 'unconfirmed'].includes(value))) {
-        throw Error('Windows 批量回收返回了不完整的结果。')
-      }
-      return result
-    } catch (error) {
-      child?.kill()
-      close()
-      throw error
-    }
+    return ready
   }
-  return { recycle, close }
+  let queue = Promise.resolve()
+  function recycle(items) {
+    const run = async () => {
+      activeCalls += 1
+      try {
+        const iterator = await ensureReady()
+        if (!iterator || !child) return null
+        const encode = item => ({
+          Path: item.path, Device: item.device, Index: item.index,
+          ModifiedNs: item.modifiedNs, ChangedNs: item.changedNs, Size: item.bytes,
+          Directory: item.directory === true, ...(item.members ? { Members: item.members.map(encode) } : {})
+        })
+        const rows = items.map(encode)
+        try {
+          child.stdin.write(JSON.stringify(rows) + '\n', 'utf8')
+          const result = JSON.parse(await receive(iterator, 45000))
+          if (!Array.isArray(result) || result.length !== rows.length || result.some(value => !['recycled', 'permission', 'unconfirmed'].includes(value))) {
+            throw Error('Windows 批量回收返回了不完整的结果。')
+          }
+          return result
+        } catch (error) {
+          child?.kill()
+          close()
+          throw error
+        }
+      } finally {
+        activeCalls = Math.max(0, activeCalls - 1)
+        scheduleIdle()
+      }
+    }
+    const next = queue.then(run, run)
+    queue = next.catch(() => {})
+    return next
+  }
+  function warmup() {
+    if (process.platform !== 'win32') return
+    ensureReady().then(() => scheduleIdle(), () => {})
+  }
+  return { recycle, close, warmup }
 }
 
-module.exports = { createBatchRecycler }
+let sharedRecycler = null
+function getSharedBatchRecycler() {
+  if (!sharedRecycler) sharedRecycler = createBatchRecycler({ idleMs: 60000 })
+  return sharedRecycler
+}
+function warmupBatchRecycler() {
+  getSharedBatchRecycler().warmup()
+}
+function closeSharedBatchRecycler() {
+  if (!sharedRecycler) return
+  sharedRecycler.close()
+  sharedRecycler = null
+}
+
+module.exports = { createBatchRecycler, getSharedBatchRecycler, warmupBatchRecycler, closeSharedBatchRecycler }

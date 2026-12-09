@@ -74,8 +74,6 @@ async function main() {
   const service = createAiService({ directory: isolated, encryption })
   let vite, browser
   try {
-    const realSettings = await createAiService({ directory: 'C:/Users/qsrgu/AppData/Roaming/trashvoid-app', encryption }).settings()
-    report.installedConfig = { enabled: realSettings.enabled, hasKey: realSettings.hasKey, provider: realSettings.provider }
     const check = (name, fn) => report.checks.push({ name, result: fn === false ? 'failed' : 'passed' })
     await assert.rejects(service.analyze(samples[0][1]), /配置并启用/)
     assert.equal(requests.length, 0)
@@ -135,10 +133,21 @@ async function main() {
         onScanProgress: () => () => {}, onCleanupProgress: () => () => {},
         inspectFile: target => window.fixtureInspect(target),
         getScheduleHistory: async () => ({ runs: [], totalCount: window.historyCleared ? 0 : 3, totalBytes: window.historyCleared ? 0 : 2048 }),
+        discoverAiCaches: async (_id, _provider, _port, projectOnly) => {
+          window.previewModes ||= []
+          window.previewModes.push(projectOnly)
+          return { candidatesScanned: 0, approved: [], projectOnly, diagnostics: projectOnly
+            ? [{ id: 'r1', kind: 'project-artifact', name: 'node_modules', bytes: 3096, fileCount: 3, detail: '项目依赖可重装。' }]
+            : [{ id: 'r1', kind: 'old-installer', name: 'fixture.msi', bytes: 2560 }] }
+        },
         assistantRecognize: async (id, target, providerId, customPort) => {
           window.assistantCalls ||= []
           window.assistantCalls.push({ id, target, providerId, customPort })
-          if (target.kind === 'test') return { text: 'TRASHVOID_ASSISTANT_READY' }
+          if (target.pairingId) await new Promise(resolve => { window.completePairing = resolve })
+          if (target.kind === 'test') {
+            if (window.failDirect && providerId !== 'custom') throw new Error('请求频率受限，请稍后重试。')
+            return { text: 'TRASHVOID_ASSISTANT_READY' }
+          }
           if (window.failAssistant) throw new Error('请先在 Codex 中登录 ChatGPT，再回到 TrashVoid 重试。')
           return { text: '测试助理说明', usedLocalTools: true }
         }
@@ -166,20 +175,51 @@ async function main() {
     const engines = page.getByRole('combobox', { name: '默认助手' })
     assert.deepEqual(await engines.locator('option').allTextContents(), ['Codex', '豆包', 'WorkBuddy', 'DeepSeek Harness (DSH)', 'Claude Code', '自定义助手'])
     await engines.selectOption('workbuddy')
-    await page.getByRole('button', { name: '测试连接', exact: true }).click()
+    await page.getByRole('button', { name: '直接连接', exact: true }).click()
     await page.getByText('已连接 WorkBuddy，可以开始识别。', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => window.assistantCalls.at(-1).providerId), 'workbuddy')
-    await engines.selectOption('custom')
-    await page.getByRole('spinbutton', { name: '本机端口', exact: true }).fill('17862')
-    await page.getByRole('button', { name: '测试连接', exact: true }).click()
+    await engines.selectOption('dsh')
+    await page.evaluate(() => { window.failDirect = true })
+    await page.getByRole('button', { name: '直接连接', exact: true }).click()
+    await page.locator('.assistant-settings').getByRole('alert').getByText(/请求频率受限/).waitFor()
+    await page.getByText(/本次未连接，原默认助手未更改/).waitFor()
+    assert.equal(await page.evaluate(() => localStorage.getItem('trashvoid-assistant-provider')), 'workbuddy')
+    assert.equal(await page.evaluate(() => window.assistantCalls.at(-1).providerId), 'dsh')
+    await page.getByRole('button', { name: '连接其他助手', exact: true }).click()
+    assert.equal(await engines.inputValue(), 'custom')
+    assert.equal(await page.evaluate(() => localStorage.getItem('trashvoid-assistant-provider')), 'workbuddy')
+    check('Direct connection failure retains the default and exposes the manual pairing entry')
+    await page.getByRole('button', { name: '连接已有服务', exact: true }).click()
     await page.getByText('已连接 自定义助手，可以开始识别。', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => window.assistantCalls.at(-1).customPort), 17862)
-    await page.getByText('用其他助手', { exact: true }).click()
-    assert.match(await page.getByRole('textbox', { name: '建立自定义助手连接的提示词' }).inputValue(), /\/trashvoid\/v1\/recognize/)
-    assert.equal(await page.getByRole('dialog', { name: '助手连接测试', exact: true }).count(), 0)
     assert.deepEqual(await page.evaluate(() => window.assistantCalls.at(-1).target), { kind: 'test' })
+    await page.getByRole('button', { name: '生成连接提示词', exact: true }).click()
+    const prompt = await page.getByRole('textbox', { name: '建立自定义助手连接的提示词' }).inputValue()
+    assert.match(prompt, /请实际启动并验证连接，不要只回复/)
+    assert.ok(prompt.includes('127.0.0.1:17862'))
+    assert.equal(await page.getByText('已连接 自定义助手，可以开始识别。', { exact: true }).count(), 0)
+    const pair = await page.evaluate(() => window.assistantCalls.at(-1))
+    assert.equal(pair.customPort, 17862)
+    assert.match(pair.target.pairingId, /^[a-f0-9-]{36}$/)
+    assert.ok(prompt.includes(pair.target.pairingId))
+    await page.evaluate(() => window.completePairing())
+    await page.getByText('已连接 自定义助手，可以开始识别。', { exact: true }).waitFor()
     assert.equal(await page.getByRole('textbox', { name: /密钥/ }).count(), 0)
     check('Settings tests the assistant connection without API fields')
+    await revealWorkspaceTools(page)
+    await page.getByRole('button', { name: '日常清理', exact: true }).click()
+    await page.getByRole('button', { name: 'AI 发现垃圾', exact: true }).click()
+    const discovery = page.getByRole('dialog', { name: 'AI 发现垃圾', exact: true })
+    await discovery.getByRole('button', { name: '扫描本机并让 AI 审核', exact: true }).click()
+    await discovery.getByText(/fixture\.msi/).waitFor()
+    await discovery.getByText(/本次未确认有重复副本/).waitFor()
+    assert.equal(await discovery.getByRole('checkbox').count(), 0)
+    await discovery.getByRole('button', { name: '选择项目目录检查', exact: true }).click()
+    await discovery.getByText(/node_modules/).waitFor()
+    await discovery.getByText('项目产物候选（只供查看）', { exact: true }).waitFor()
+    assert.equal(await discovery.getByRole('checkbox').count(), 0)
+    assert.deepEqual(await page.evaluate(() => window.previewModes), [false, true])
+    check('Discovery shows installers and explicitly selected project output without cleanup controls')
     assert.deepEqual(pageErrors, [])
     report.httpRequests = requests.length
     report.summary = { passed: report.checks.filter(c => c.result === 'passed').length, failed: report.checks.filter(c => c.result === 'failed').length }

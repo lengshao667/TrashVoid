@@ -66,10 +66,10 @@ function explainAuditedCachePath(lowerPath, extension, extensionEvidence) {
       result: '不影响账号、收藏和发布内容，下次打开时会重新加载。', confidence: 0.96,
       evidence: ['位于抖音客户端专用缓存目录', extensionEvidence] })
   }
-  if (/\\jianyingpro\\user data\\cache\\(effect|dynamicdownloader)\\/.test(lowerPath)) {
-    return audited({ kind: 'application-cache', what: '剪映专业版下载的特效与在线素材缓存。',
-      result: '不会删除本地剪辑草稿和导出视频，使用对应特效时会重新下载。', confidence: 0.95,
-      evidence: ['位于剪映专业版素材缓存子目录', extensionEvidence] })
+  if (/\\jianyingpro\\user data\\cache\\(effect|dynamicdownloader|prerender|image)\\/.test(lowerPath)) {
+    return audited({ kind: 'application-cache', what: '剪映专业版下载的特效、缩略图或预览渲染缓存。',
+      result: '不会删除本地剪辑草稿和导出视频，使用对应素材或预览时会按需重新生成。', confidence: 0.95,
+      evidence: ['位于剪映专业版素材与渲染缓存子目录', extensionEvidence] })
   }
   if (/\\tencent\\(xwechat\\log|wxwork\\log|wemeet\\global\\logs)\\/.test(lowerPath) && ['.log', '.xlog'].includes(extension)) {
     return audited({ kind: 'log-file', what: '通讯或会议软件自动记录的运行诊断日志。',
@@ -81,10 +81,18 @@ function explainAuditedCachePath(lowerPath, extension, extensionEvidence) {
       result: '不影响本地文档和 Office 设置，重新打开加载项时会重新生成。', confidence: 0.95,
       evidence: ['位于 Office Wef 网页缓存目录', extensionEvidence] })
   }
-  if (/\\(bilibili|dingtalk|larkshell)\\(cache|code cache|gpucache)\\/.test(lowerPath)
+  if (/\\(bilibili|dingtalk|larkshell|cursor|windsurf|claude|obsidian|figma|postman|slack|github desktop|baidunetdisk|adrive|kook|coze)\\(cache|code cache|gpucache)\\/.test(lowerPath)
+    || /\\quarkclouddrive\\user data\\default\\(cache|code cache|gpucache)\\/.test(lowerPath)
+    || /\\lenovo\\devicecenter\\cefcache\\(cache|code cache)\\/.test(lowerPath)
+    || /\\tencent\\wxwork\\radium\\cache\\/.test(lowerPath)
+    || /\\tencent\\qqmusic\\webcache\\/.test(lowerPath)
+    || /\\spotify\\data\\/.test(lowerPath)
+    || /\\epicgameslauncher\\saved\\webcache(?:_\d+)?\\/.test(lowerPath)
+    || /\\battle\.net\\browsercache\\/.test(lowerPath)
+    || /\\riot games\\riot client\\data\\cache\\/.test(lowerPath)
     || /\\kingsoft\\wps office\\cache\\/.test(lowerPath)
     || /\\adobe\\common\\media cache files\\/.test(lowerPath)) {
-    return audited({ kind: 'application-cache', what: '桌面软件保存的可重建界面或媒体缓存。',
+    return audited({ kind: 'application-cache', what: '桌面软件保存的可重建界面、网页或媒体缓存。',
       result: '不影响账号、文档与个人设置，再次使用时软件会按需重新生成。', confidence: 0.95,
       evidence: ['位于已核对的软件专用缓存目录', extensionEvidence] })
   }
@@ -93,6 +101,10 @@ function explainAuditedCachePath(lowerPath, extension, extensionEvidence) {
     || /\\yarn\\cache\\/.test(lowerPath)
     || /\\uv\\cache\\/.test(lowerPath)
     || /\\nuget\\v3-cache\\/.test(lowerPath)
+    || /\\go-build\\/.test(lowerPath)
+    || /\\pypoetry\\cache\\/.test(lowerPath)
+    || /\\\.bun\\install\\cache\\/.test(lowerPath)
+    || /\\composer\\files\\/.test(lowerPath)
     || /\\code\\cacheddata\\/.test(lowerPath)
     || /\\jetbrains\\[^\\]+\\caches\\/.test(lowerPath)
     || /\\google\\androidstudio[^\\]*\\caches\\/.test(lowerPath)) {

@@ -1,18 +1,25 @@
 <script setup>
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Guide, ChatDotRound, ChatRound, Reading, SwitchButton, Monitor, FolderOpened, CollectionTag } from '@element-plus/icons-vue'
 import { storageTipGroups, storageTipsCheckedAt } from '../data/storage-tips.mjs'
 import { cacheGuides } from '../data/cache-guides.mjs'
 const props = defineProps({ focusTip: Boolean })
 const emit = defineEmits(['feature', 'guide', 'tip-opened'])
+const api = window.trashVoidAPI
+const orderedGroups = storageTipGroups.map(group => ({
+  ...group,
+  items: [...group.items].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+}))
+const activeTipBoard = ref(orderedGroups[0]?.id || 'windows')
+const activeTipGroup = computed(() => orderedGroups.find(group => group.id === activeTipBoard.value) || orderedGroups[0] || null)
 watch(() => props.focusTip, async requested => {
   if (!requested) return
+  const targetGroup = orderedGroups.find(group => group.items.some(item => item.id === 'windows-update-cleanup'))
+  if (targetGroup) activeTipBoard.value = targetGroup.id
   await nextTick()
   const tip = document.querySelector('.more-tip[data-tip="windows-update-cleanup"]')
   if (tip) {
-    const board = tip.closest('details.tip-board')
-    if (board) board.open = true
     tip.open = true
     tip.scrollIntoView({ block: 'center', behavior: 'smooth' })
   } else {
@@ -20,11 +27,6 @@ watch(() => props.focusTip, async requested => {
   }
   emit('tip-opened')
 }, { immediate: true })
-const api = window.trashVoidAPI
-const orderedGroups = storageTipGroups.map(group => ({
-  ...group,
-  items: [...group.items].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
-}))
 function difficultyTone(level) {
   if (level === '简单') return 'is-easy'
   if (level === '进阶') return 'is-advanced'
@@ -78,54 +80,60 @@ function openCacheGuide(guide) {
     <section class="more-tips" aria-labelledby="more-tips-title">
       <div class="more-section-heading">
         <h2 id="more-tips-title" ref="tipsHeading" tabindex="-1">冷门技巧</h2>
-        <span class="more-tips-hint">按板块点开查看</span>
+        <span class="more-tips-hint">点开单条查看步骤</span>
       </div>
       <p class="more-sources">仅使用对应软件或系统的官方资料 · 链接核对：{{ storageTipsCheckedAt }}。</p>
-      <div class="tip-boards">
-        <details v-for="group in orderedGroups" :key="group.id" class="tip-board" :data-board="group.id">
-          <summary class="tip-board-head">
-            <span class="tip-board-icon" :class="`is-${group.id}`" aria-hidden="true">
-              <el-icon v-if="group.id === 'windows'"><Monitor /></el-icon>
-              <el-icon v-else-if="group.id === 'software'"><FolderOpened /></el-icon>
-              <el-icon v-else><CollectionTag /></el-icon>
-            </span>
-            <div class="tip-board-text">
-              <strong :title="group.title">{{ group.title }}</strong>
-              <span class="tip-board-subtitle">{{ group.subtitle }}</span>
-            </div>
-            <span class="tip-board-count">{{ group.items.length }} 项</span>
-          </summary>
-          <div class="tip-board-list">
-            <details v-for="tip in group.items" :key="tip.id" class="more-tip" :data-tip="tip.id">
-              <summary>
-                <strong :title="tip.title">{{ tip.title }}</strong>
-                <span class="tip-meta">
-                  <em class="tip-difficulty" :class="difficultyTone(tip.difficulty)">{{ tip.difficulty }}</em>
-                  <span class="tip-effect">{{ tip.effect }}</span>
-                </span>
-              </summary>
-              <div class="more-tip-detail">
-                <p class="tip-summary">{{ tip.summary }}</p>
-                <div v-if="tip.explanation || tip.example" class="tip-context">
-                  <p v-if="tip.explanation" class="tip-context-row"><b>说白了</b>{{ tip.explanation }}</p>
-                  <p v-if="tip.example" class="tip-example tip-context-row"><b>举个例子</b>{{ tip.example }}</p>
-                </div>
-                <p class="tip-audience"><b>适合谁</b>{{ tip.audience }}</p>
-                <div class="tip-steps">
-                  <b>怎么做</b>
-                  <ol>
-                    <li v-for="step in tip.steps" :key="step">
-                      <template v-for="(part, index) in step.split(/(→)/u)" :key="index"><span v-if="part === '→'" class="tip-path-arrow">{{ part }}</span><template v-else>{{ part }}</template></template>
-                    </li>
-                  </ol>
-                </div>
-                <p class="tip-note"><b>注意</b>{{ tip.note }}</p>
-                <div class="tip-links"><button v-for="link in tip.tutorials" :key="link.url" type="button" @click="openSource(link.url)">{{ link.label }}</button></div>
-                <button v-if="tip.discussion" class="tip-discussion" type="button" @click="openSource(tip.discussion.url)">相关讨论：{{ tip.discussion.label }}</button>
+      <div class="more-segment" role="tablist" aria-label="冷门技巧板块">
+        <button
+          v-for="group in orderedGroups"
+          :key="group.id"
+          type="button"
+          role="tab"
+          class="more-segment-btn"
+          :class="{ 'is-active': activeTipBoard === group.id }"
+          :aria-selected="activeTipBoard === group.id"
+          @click="activeTipBoard = group.id"
+        >{{ group.title }}（{{ group.items.length }}）</button>
+      </div>
+      <div v-if="activeTipGroup" class="tip-board-panel" :data-board="activeTipGroup.id" role="tabpanel">
+        <div class="tip-board-intro">
+          <span class="tip-board-icon" :class="`is-${activeTipGroup.id}`" aria-hidden="true">
+            <el-icon v-if="activeTipGroup.id === 'windows'"><Monitor /></el-icon>
+            <el-icon v-else-if="activeTipGroup.id === 'software'"><FolderOpened /></el-icon>
+            <el-icon v-else><CollectionTag /></el-icon>
+          </span>
+          <span class="tip-board-subtitle">{{ activeTipGroup.subtitle }}</span>
+        </div>
+        <div class="tip-board-list">
+          <details v-for="tip in activeTipGroup.items" :key="tip.id" class="more-tip" :data-tip="tip.id">
+            <summary>
+              <strong :title="tip.title">{{ tip.title }}</strong>
+              <span class="tip-meta">
+                <em class="tip-difficulty" :class="difficultyTone(tip.difficulty)">{{ tip.difficulty }}</em>
+                <span class="tip-effect">{{ tip.effect }}</span>
+              </span>
+            </summary>
+            <div class="more-tip-detail">
+              <p class="tip-summary">{{ tip.summary }}</p>
+              <div v-if="tip.explanation || tip.example" class="tip-context">
+                <p v-if="tip.explanation" class="tip-context-row"><b>说白了</b>{{ tip.explanation }}</p>
+                <p v-if="tip.example" class="tip-example tip-context-row"><b>举个例子</b>{{ tip.example }}</p>
               </div>
-            </details>
-          </div>
-        </details>
+              <p class="tip-audience"><b>适合谁</b>{{ tip.audience }}</p>
+              <div class="tip-steps">
+                <b>怎么做</b>
+                <ol>
+                  <li v-for="step in tip.steps" :key="step">
+                    <template v-for="(part, index) in step.split(/(→)/u)" :key="index"><span v-if="part === '→'" class="tip-path-arrow">{{ part }}</span><template v-else>{{ part }}</template></template>
+                  </li>
+                </ol>
+              </div>
+              <p class="tip-note"><b>注意</b>{{ tip.note }}</p>
+              <div class="tip-links"><button v-for="link in tip.tutorials" :key="link.url" type="button" @click="openSource(link.url)">{{ link.label }}</button></div>
+              <button v-if="tip.discussion" class="tip-discussion" type="button" @click="openSource(tip.discussion.url)">相关讨论：{{ tip.discussion.label }}</button>
+            </div>
+          </details>
+        </div>
       </div>
     </section>
     </div>
@@ -157,24 +165,21 @@ function openCacheGuide(guide) {
 .more-tips-hint{color:var(--muted);font-size:12px;white-space:nowrap}
 .more-sources{margin:0 0 14px;color:var(--muted);font-size:12px;line-height:1.6}
 
-.tip-boards{display:grid;gap:12px}
-.tip-board{border:1px solid #e2e8f0;border-radius:14px;background:#fff;overflow:hidden;transition:border-color .16s ease,box-shadow .16s ease}
-.tip-board:hover{border-color:#cbd5e1}
-.tip-board[open]{border-color:#c6daf5;box-shadow:0 6px 20px rgba(15,23,42,.045)}
-.tip-board-head{display:grid;grid-template-columns:36px minmax(0,1fr) auto 16px;align-items:center;gap:12px;padding:14px 16px;cursor:pointer;list-style:none}
-.tip-board-head::-webkit-details-marker{display:none}
-.tip-board-head::after{content:'';justify-self:center;width:6px;height:6px;border-right:1.8px solid #94a3b8;border-bottom:1.8px solid #94a3b8;transform:rotate(-45deg)}
-.tip-board[open]>.tip-board-head::after{transform:rotate(45deg) translate(-1px,-1px);border-color:var(--accent)}
-.tip-board-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;font-size:17px;flex-shrink:0}
+.more-segment{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:3px;border-radius:10px;background:var(--fill,#eef1f6);margin:0 0 14px;max-width:100%}
+.more-segment-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:7px 16px;border-radius:7.5px;cursor:pointer;white-space:nowrap;transition:background-color .16s cubic-bezier(0.22,1,0.36,1),color .16s cubic-bezier(0.22,1,0.36,1),box-shadow .16s cubic-bezier(0.22,1,0.36,1)}
+.more-segment-btn:hover{color:var(--text)}
+.more-segment-btn.is-active{background:#ffffff;color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.08),0 0 0 .5px rgba(15,23,42,.06)}
+.more-segment-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tip-board-panel{display:grid;gap:10px}
+.tip-board-intro{display:flex;align-items:center;gap:10px;padding:2px 0 4px}
+.tip-board-icon{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;font-size:15px;flex-shrink:0}
 .tip-board-icon.is-windows{background:#eaf3ff;color:#0071e3}
 .tip-board-icon.is-software{background:#e9f7ef;color:#1f8a4c}
 .tip-board-icon.is-steam{background:#eef1ff;color:#4f46e5}
-.tip-board-text{display:grid;gap:2px;min-width:0}
-.tip-board-text strong{font-size:15px;font-weight:600;color:var(--label);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tip-board-subtitle{color:var(--muted);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
-.tip-board-count{padding:3px 9px;border-radius:999px;background:#f3f5f8;color:#5b6778;font-size:12px;font-weight:500;white-space:nowrap}
+.tip-board-subtitle{color:var(--muted);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
 
-.tip-board-list{display:grid;gap:10px;padding:12px 14px 14px;border-top:1px solid var(--line);background:#f7f9fc}
+.tip-board-list{display:grid;gap:9px;padding:0;border-top:0;background:transparent}
+@media(prefers-reduced-motion:reduce){.more-segment-btn{transition:none}}
 .more-tip{border:1px solid #e4ebf3;border-radius:11px;background:#fff;transition:border-color .15s ease,box-shadow .15s ease}
 .more-tip:hover{border-color:#cbd5e1}
 .more-tip[open]{border-color:rgba(0,113,227,.32);box-shadow:0 4px 12px rgba(15,23,42,.04)}

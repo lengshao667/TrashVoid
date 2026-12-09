@@ -6,8 +6,28 @@ function canOfferLargeDeletion(item, apps, exclusions) {
   return fileActionPolicy(item, { apps, exclusions }).canDelete
 }
 
-function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, listRegisteredApps, listExclusions, validateDeletion, trashItem, onChanged = async () => {}, now = Date.now }) {
+function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, listRegisteredApps, listExclusions, validateDeletion, trashItem, checkExists = null, onMissing = null, onChanged = async () => {}, now = Date.now }) {
   const plans = new Map()
+  async function filterExisting(items) {
+    if (!checkExists || !items.length) return items
+    const kept = new Array(items.length), missing = []
+    let cursor = 0
+    const workers = Math.min(16, items.length)
+    await Promise.all(Array.from({ length: workers }, async () => {
+      while (cursor < items.length) {
+        const i = cursor++
+        const item = items[i]
+        const alive = item?.path ? await checkExists(item.path) : true
+        if (alive) kept[i] = item
+        else missing.push(item.path)
+      }
+    }))
+    if (missing.length) {
+      try { onMissing?.(missing) } catch {}
+      return kept.filter(Boolean)
+    }
+    return items
+  }
   async function currentContext() {
     try {
       const [apps, exclusions] = await Promise.all([listRegisteredApps(), listExclusions()])
@@ -24,7 +44,9 @@ function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, 
     let kept = false
     try {
     if (signal?.aborted) throw new Error('扫描已停止。')
-    const items = result.items.map(item => fileListRow(item, { apps, exclusions }))
+    const liveRaw = await filterExisting(result.items)
+    if (signal?.aborted) throw new Error('扫描已停止。')
+    const items = liveRaw.map(item => fileListRow(item, { apps, exclusions }))
     const token = randomUUID()
     plans.set(token, { ownerId, drive, scopes: roots || [], scannedAt: result.scannedAt || new Date(now()).toISOString(), partial: result.partial,
       total: result.total ?? result.items.length, reportItems: result.items, items, loadPage: result.loadPage, dispose: result.dispose, expires: now() + 10 * 60 * 1000 })
@@ -40,7 +62,9 @@ function createLargeFileManager({ findLargeFiles, getScanSnapshot = () => null, 
     const loaded = await plan.loadPage(Math.max(0, Number.isSafeInteger(offset) ? offset : 0), 50)
     const [apps, exclusions] = await currentContext()
     if (plans.get(token) !== plan || plan.expires < now()) throw Error('大文件结果已失效，请重新扫描。')
-    plan.items = loaded.items.map(item => fileListRow(item, { apps, exclusions }))
+    const liveRaw = await filterExisting(loaded.items)
+    if (plans.get(token) !== plan || plan.expires < now()) throw Error('大文件结果已失效，请重新扫描。')
+    plan.items = liveRaw.map(item => fileListRow(item, { apps, exclusions }))
     return { ...loaded, items: plan.items.map(({ mtimeMs, fileIdentity, ...item }) => item) }
   }
   async function trash(token, itemId, ownerId) {

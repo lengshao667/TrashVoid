@@ -58,7 +58,9 @@ async function buildScopedIndex(root, filename, { scopes, io = fs, probe = inspe
             ...fastState, root, rootIdentity: stamp(initial), scopes, excludedRoots, completedScopes: 1,
             partial: (fastState.unreadable || 0) > 0 || excludedRoots.length > 0,
             enumerationComplete: true, scopeComplete: (fastState.unreadable || 0) === 0 && excludedRoots.length === 0,
-            scopeRootsUnreadable: false, scanMethod: 'windows-mft-fast-scan', permissionDecision: 'deferred'
+            scopeRootsUnreadable: false,
+            scanMethod: fastState.scanMethod === 'windows-mft-fast-scan' ? 'windows-mft-fast-scan' : 'windows-elevated-walk',
+            permissionDecision: 'deferred'
           }
           const db = require('./unified-index-store').openIndex(filename, { readOnly: false })
           try { db.prepare('INSERT OR REPLACE INTO meta VALUES(?,?)').run('state', JSON.stringify(scopedState)) }

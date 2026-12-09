@@ -78,7 +78,15 @@ test('Local candidate scan finds unowned cache folders, skips personal files and
   await fs.writeFile(path.join(dirtyCache, 'data_0'), Buffer.alloc(64 * 1024, 1))
   await fs.writeFile(path.join(dirtyCache, 'contract.docx'), Buffer.alloc(4096, 2))
   await fs.utimes(path.join(dirtyCache, 'data_0'), oldTime, oldTime)
-  await fs.utimes(path.join(dirtyCache, 'contract.docx'), oldTime, oldTime)
+  // A recent personal file must also block a persistent folder rule.
+
+  // A hard-linked file is not an independent cache payload.
+  const linkedCache = path.join(roaming, 'LinkedApp', 'Cache')
+  await fs.mkdir(linkedCache, { recursive: true })
+  const outside = path.join(root, 'linked-content')
+  await fs.writeFile(outside, Buffer.alloc(64 * 1024, 1))
+  await fs.utimes(outside, oldTime, oldTime)
+  await fs.link(outside, path.join(linkedCache, 'data_0'))
 
   // Already covered by built-in rule -> MUST be skipped!
   const douyinCache = path.join(roaming, 'Douyin', 'Cache')
@@ -98,7 +106,17 @@ test('Local candidate scan finds unowned cache folders, skips personal files and
   assert.ok(candidates.every((c) => c.appFolder === 'Notion'))
   const prompt = buildCacheDiscoveryPrompt(candidates)
   assert.ok(!prompt.includes(root), 'prompt never leaks raw user directory path')
-  assert.ok(prompt.includes('%APPDATA%\\\\Notion\\\\Cache'))
+  assert.ok(!prompt.includes('%APPDATA%'))
+  assert.ok(prompt.includes('"scope":"roaming"'))
+  assert.ok(prompt.includes('"matchedApp":"Notion"'))
+  assert.ok(!prompt.includes('data_0'))
+  const redacted = buildCacheDiscoveryPrompt([{
+    ...candidates[0], template: '%APPDATA%\\PrivateIdentifier\\ProjectName\\Cache',
+    appFolder: 'PrivateIdentifier', leafName: 'Cache', matchedApp: '',
+    topExtensions: ['.private-extension', '.tmp']
+  }])
+  assert.ok(!/PrivateIdentifier|ProjectName|private-extension/.test(redacted))
+  assert.ok(redacted.includes('"commonExtensions":[".tmp"]'))
 
   // AI tries to approve both Notion caches AND hallucinate a fake id pointing to Documents
   const fakeAiReply = JSON.stringify([
@@ -149,8 +167,58 @@ test('Local candidate scan finds unowned cache folders, skips personal files and
     bundled
   )
   assert.equal(wrapped.approved.length, 1)
+  const ambiguous = parseAndValidateAiDiscoveryReply(JSON.stringify([
+    { id: candidates[0].id, approve: true },
+    { id: candidates[0].id, approve: false }
+  ]), candidates, bundled)
+  assert.equal(ambiguous.approved.length, 0)
+  assert.match(ambiguous.rejected[0].reason, /重复判定/)
 
   // Unparseable prose or completely hallucinated IDs throw clear errors instead of silently pretending 0 results
   assert.throws(() => parseAndValidateAiDiscoveryReply('抱歉，我无法判断这些目录。', candidates, bundled), /格式无法解析/)
   assert.throws(() => parseAndValidateAiDiscoveryReply('[{"id":"fake-999","approve":true}]', candidates, bundled), /未匹配到本机候选目录/)
+})
+
+test('Deep WebView2/CEF caches and LocalLow caches are discovered with framework fingerprints without leaking private paths', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-ai-deep-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const roaming = path.join(root, 'AppData', 'Roaming')
+  const local = path.join(root, 'AppData', 'Local')
+  const localLow = path.join(root, 'AppData', 'LocalLow')
+  const oldTime = new Date(Date.now() - 10 * 24 * 3600 * 1000)
+
+  const deepWebView = path.join(local, 'VendorSuite', 'ReaderApp', 'EBWebView', 'Default', 'Cache')
+  const localLowCache = path.join(localLow, 'Unity', 'GameA', 'AssetCache')
+  await fs.mkdir(deepWebView, { recursive: true })
+  await fs.mkdir(localLowCache, { recursive: true })
+  for (const file of [path.join(deepWebView, 'data_0'), path.join(localLowCache, 'bundle.cache')]) {
+    await fs.writeFile(file, Buffer.alloc(64 * 1024, 3))
+    await fs.utimes(file, oldTime, oldTime)
+  }
+
+  assert.equal(isSafeCustomCacheTemplate('%LOCALAPPDATA%\\VendorSuite\\ReaderApp\\EBWebView\\Default\\Cache'), true)
+  assert.equal(isSafeCustomCacheTemplate('%PROFILE%\\AppData\\LocalLow\\Unity\\GameA\\AssetCache'), true)
+  assert.equal(isSafeCustomCacheTemplate('%PROFILE%\\AppData\\LocalLow\\Cache'), false)
+
+  const candidates = await scanLocalCacheCandidates({
+    environment: { APPDATA: roaming, LOCALAPPDATA: local, USERPROFILE: root },
+    existingRules: loadCleanupRules(),
+    installedApps: [{ name: 'ReaderApp Pro', publisher: 'VendorSuite Inc' }],
+    minBytes: 16 * 1024
+  })
+
+  const webViewCand = candidates.find(c => c.template.includes('EBWebView'))
+  const localLowCand = candidates.find(c => c.template.includes('LocalLow'))
+  assert.ok(webViewCand, 'depth-5 EBWebView cache should be discovered')
+  assert.equal(webViewCand.structureKind, 'webview2-cache')
+  assert.equal(webViewCand.matchedApp, 'ReaderApp Pro')
+  assert.equal(webViewCand.olderThan7dRatio, 1)
+  assert.ok(localLowCand, 'LocalLow cache should be discovered')
+  assert.equal(localLowCand.matchedApp, 'Unity')
+
+  const prompt = buildCacheDiscoveryPrompt(candidates)
+  assert.ok(prompt.includes('"structureKind":"webview2-cache"'))
+  assert.ok(prompt.includes('"scope":"locallow"'))
+  assert.ok(prompt.includes('"matchedApp":"Unity"'))
+  assert.ok(!prompt.includes(root))
 })

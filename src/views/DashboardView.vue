@@ -45,7 +45,7 @@ const cancelling = ref(false)
 const cleaning = ref(false)
 const cancellingCleanup = ref(false)
 const canCancelCleanup = Boolean(window.trashVoidAPI?.cancelDailyCleanup)
-const cleanupProgress = ref({ completed: 0, total: 0, name: '' })
+const cleanupProgress = ref({ completed: 0, total: 0, name: '', phase: '', phaseLabel: '', percent: null })
 watch(cleaning, active => { if (!active) cancellingCleanup.value = false })
 
 async function cancelCleanup() {
@@ -118,6 +118,7 @@ const AI_PROVIDER_LABELS = {
 const AI_PROVIDER_CHOICES = Object.entries(AI_PROVIDER_LABELS).map(([id, name]) => ({ id, name }))
 const aiDiscoveryAvailable = Boolean(window.trashVoidAPI?.discoverAiCaches)
 const aiDiscoverOpen = ref(false)
+const aiPane = ref('discover')
 const aiDiscoverBusy = ref(false)
 const aiDiscoverSaving = ref(false)
 const aiDiscoverError = ref('')
@@ -128,7 +129,7 @@ let aiDiscoverRequestId = ''
 
 function currentAiProvider() {
   let id = 'codex'
-  let customPort
+  let customPort = 17862
   try {
     const saved = localStorage.getItem('trashvoid-assistant-provider') || 'codex'
     if (Object.hasOwn(AI_PROVIDER_LABELS, saved)) id = saved
@@ -156,11 +157,12 @@ async function loadSavedCustomRules() {
 async function openAiDiscovery() {
   aiSelectedProvider.value = currentAiProvider().id
   aiDiscoverError.value = ''
+  aiPane.value = 'discover'
   aiDiscoverOpen.value = true
   await loadSavedCustomRules()
 }
 
-async function startAiCacheDiscovery() {
+async function startAiCacheDiscovery(projectOnly = false) {
   const api = window.trashVoidAPI
   if (!api?.discoverAiCaches || aiDiscoverBusy.value) return
   const provider = currentAiProvider()
@@ -171,12 +173,12 @@ async function startAiCacheDiscovery() {
   aiSelectedIds.value = new Set()
   const reqId = aiDiscoverRequestId = (globalThis.crypto?.randomUUID?.() || `${Date.now()}-0000-4000-8000-000000000000`)
   try {
-    const result = await api.discoverAiCaches(reqId, providerId, providerId === 'custom' ? provider.customPort : undefined)
+    const result = await api.discoverAiCaches(reqId, providerId, providerId === 'custom' ? provider.customPort : undefined, projectOnly)
     if (reqId !== aiDiscoverRequestId) return
     aiDiscoverResult.value = result
     aiSelectedIds.value = new Set((result?.approved || []).map(item => item.ruleId))
   } catch (error) {
-    if (reqId === aiDiscoverRequestId) aiDiscoverError.value = actionError(error, 'AI 发现缓存未能完成，请检查 AI 助手连接后重试。')
+    if (reqId === aiDiscoverRequestId) aiDiscoverError.value = actionError(error, 'AI 发现垃圾未能完成，请检查 AI 助手连接后重试。')
   } finally {
     if (reqId === aiDiscoverRequestId) aiDiscoverBusy.value = false
   }
@@ -327,6 +329,7 @@ const auditRows = computed(() => {
         count: 1,
         kind: group.key === 'safe' ? 'safe' : 'caution',
         fileCount: item.fileCount,
+        runningBlocked: item.runningBlocked === true,
         reason: (item.what || item.summary || item.result || (group.key === 'safe' ? RULE_CACHE_REASON : '需你确认：确认不再需要再清理。'))
           + (item.busy ? ` 其中 ${Number(item.busy).toLocaleString('zh-CN')} 个正在被使用，已跳过。` : '')
           + (item.partial ? ' 部分内容未能读取，仅列出已确认的文件。' : '')
@@ -581,7 +584,7 @@ async function deleteOne(item) {
     } else if (source.value === 'scan') {
       result = await api.cleanup(props.scanToken, [item.id], item.kind === 'caution')
     } else if (source.value === 'audit') {
-      await runAuditCleanup([item.id], 'recycle')
+      await runAuditCleanup([item.id], 'recycle', Math.max(1, Number(item.fileCount || item.count) || 1))
       return
     } else {
       return
@@ -634,6 +637,7 @@ const summaryLine = computed(() => {
 })
 
 const cleanupPercent = computed(() => {
+  if (cleanupProgress.value.percent != null) return Math.min(100, Math.max(0, Math.round(cleanupProgress.value.percent)))
   if (cleanupProgress.value.total <= 0) return 0
   return Math.min(100, Math.round((cleanupProgress.value.completed / cleanupProgress.value.total) * 100))
 })
@@ -695,6 +699,7 @@ function openConfirm() {
   deleteMode.value = 'recycle'
   errorMessage.value = ''
   confirmOpen.value = true
+  window.trashVoidAPI?.prepareCleanup?.().catch(() => {})
 }
 
 function confirmCleanup() { openConfirm() }
@@ -718,13 +723,13 @@ async function runConfirmedCleanup() {
   if (ids.length) await runAuditCleanup(ids, mode)
 }
 
-async function runAuditCleanup(ids, deleteModeValue = 'recycle') {
+async function runAuditCleanup(ids, deleteModeValue = 'recycle', estimatedTotal = selectedFileCount.value) {
   const api = window.trashVoidAPI
   const targetIds = (ids || []).filter(Boolean)
   if (!api?.auditCleanup || !targetIds.length) return false
   auditBusy.value = true
   cleaning.value = true
-  cleanupProgress.value = { completed: 0, total: targetIds.length, name: '' }
+  cleanupProgress.value = { completed: 0, total: Math.max(targetIds.length, Number(estimatedTotal) || 0), name: '', phase: 'preparing', phaseLabel: '正在核对可清理文件…', percent: 0 }
   listenCleanupProgress()
   errorMessage.value = ''
   try {
@@ -789,6 +794,8 @@ function refreshSavedAudit() { if (!busy.value && !confirmOpen.value) loadAudit(
 // The budgeted audit remains the startup and background preview.
 async function refreshAudit() {
   if (busy.value) return
+  oldInstallerNote.value = ''
+  refreshOldInstallers()
   errorMessage.value = ''
   cleanupOutcome.value = null
   if (isElectronRuntime && window.trashVoidAPI?.scanDrive) {
@@ -821,7 +828,14 @@ const exclusionsBusy = ref(false)
 const ignorePath = ref('')
 const ignoreNotice = ref('')
 const ignoreAvailable = computed(() => Boolean(window.trashVoidAPI?.listCleanupExclusions))
-const displayedExclusions = computed(() => groupCleanupExclusions(exclusions.value))
+const allDisplayedExclusions = computed(() => groupCleanupExclusions(exclusions.value))
+const exclusionTab = ref('app')
+const exclusionTabs = computed(() => [
+  { key: 'app', label: '软件缓存', count: allDisplayedExclusions.value.filter((item) => item.groupName).length },
+  { key: 'other', label: '其他位置', count: allDisplayedExclusions.value.filter((item) => !item.groupName).length }
+].filter((tab) => tab.count > 0))
+const exclusionTabActive = computed(() => exclusionTabs.value.some((tab) => tab.key === exclusionTab.value) ? exclusionTab.value : (exclusionTabs.value[0]?.key || 'app'))
+const displayedExclusions = computed(() => allDisplayedExclusions.value.filter((item) => exclusionTabs.value.length < 2 || (exclusionTabActive.value === 'app' ? Boolean(item.groupName) : !item.groupName)))
 const exclusionPageCount = computed(() => Math.max(1, Math.ceil(displayedExclusions.value.length / 50)))
 const currentExclusionPage = computed(() => Math.min(exclusionPage.value, exclusionPageCount.value))
 const visibleExclusions = computed(() => displayedExclusions.value.slice(
@@ -914,10 +928,14 @@ function listenCleanupProgress() {
   stopCleanupProgress?.()
   stopCleanupProgress = window.trashVoidAPI?.onCleanupProgress?.((nextProgress) => {
     if (!cleaning.value) return
+    const nextPercent = Number(nextProgress?.percent)
     cleanupProgress.value = {
       completed: Number(nextProgress?.completed) || 0,
-      total: Number(nextProgress?.total) || selectedCount.value,
-      name: String(nextProgress?.name || '')
+      total: Number(nextProgress?.total) || cleanupProgress.value.total || selectedFileCount.value,
+      name: String(nextProgress?.name || ''),
+      phase: String(nextProgress?.phase || ''),
+      phaseLabel: String(nextProgress?.phaseLabel || ''),
+      percent: Number.isFinite(nextPercent) ? Math.min(100, Math.max(0, nextPercent)) : null
     }
   })
 }
@@ -938,7 +956,11 @@ async function startQuickCleanup(itemIds, allowCaution = false, deleteModeValue 
   }
 
   cleaning.value = true
-  cleanupProgress.value = { completed: 0, total: itemIds.length, name: '' }
+  const targetSet = new Set(itemIds)
+  const estimated = [...primaryRows.value, ...optionalRows.value]
+    .filter(row => targetSet.has(row.id))
+    .reduce((sum, row) => sum + Math.max(1, Number(row.fileCount || row.count) || 1), 0)
+  cleanupProgress.value = { completed: 0, total: Math.max(itemIds.length, estimated), name: '', phase: 'preparing', phaseLabel: '正在核对可清理文件…', percent: 0 }
   listenCleanupProgress()
   try {
     let result
@@ -1007,7 +1029,7 @@ async function startIndexedCleanup(rows, allowCaution = false, deleteModeValue =
   cleanupOutcome.value = null
   cleaning.value = true
   const total = rows.reduce((sum, row) => sum + (Number(row.count) || 1), 0)
-  cleanupProgress.value = { completed: 0, total, name: '' }
+  cleanupProgress.value = { completed: 0, total, name: '', phase: 'preparing', phaseLabel: '正在核对可清理文件…', percent: 0 }
   listenCleanupProgress()
   try {
     const result = await window.trashVoidAPI.cleanupIndexed(indexed.token, { groups, included: [], excluded: [] }, allowCaution, deleteModeValue)
@@ -1110,7 +1132,55 @@ function cancelScan() {
 watch(busy, (value) => { mascotCleaning.value = Boolean(value) }, { immediate: true })
 watch(() => cleaning.value || scanning.value, value => emit('busy-change', value), { immediate: true })
 
+const oldInstallerResult = ref(null)
+const oldInstallerIds = ref([])
+const oldInstallerBusy = ref(false)
+const oldInstallerRecycling = ref(false)
+const oldInstallerNote = ref('')
+async function refreshOldInstallers() {
+  const api = window.trashVoidAPI
+  if (!api?.scanOldInstallers || oldInstallerBusy.value || oldInstallerRecycling.value) return
+  const drive = props.drive
+  oldInstallerBusy.value = true
+  oldInstallerResult.value = null
+  oldInstallerIds.value = []
+  try {
+    const result = await api.scanOldInstallers(drive)
+    if (!auditUnmounted && drive === props.drive) {
+      oldInstallerResult.value = result
+      oldInstallerIds.value = (result?.rows || []).filter(row => row.duplicate).map(row => row.id)
+    }
+  } catch {
+    if (!auditUnmounted && drive === props.drive) oldInstallerNote.value = '旧安装包未检查完成，请重新审查。'
+  } finally {
+    oldInstallerBusy.value = false
+    if (!auditUnmounted && drive !== props.drive) refreshOldInstallers()
+  }
+}
+async function recycleOldInstallers() {
+  const snapshot = oldInstallerResult.value
+  const ids = [...oldInstallerIds.value]
+  if (!snapshot?.token || !ids.length || busy.value || oldInstallerRecycling.value) return
+  try {
+    await ElMessageBox.confirm(`将 ${ids.length} 个重复安装包移入回收站。每组会保留至少一份。`, '确认清理旧安装包', {
+      confirmButtonText: '移入回收站', cancelButtonText: '取消'
+    })
+  } catch { return }
+  if (snapshot !== oldInstallerResult.value || busy.value || oldInstallerRecycling.value) return
+  oldInstallerRecycling.value = true
+  try {
+    const { count, skipped } = await window.trashVoidAPI.trashOldInstallers({ token: snapshot.token, ids })
+    oldInstallerNote.value = `已将 ${count} 个副本移入回收站。` + (skipped ? `另有 ${skipped} 个未通过复核或无法移入，已保留。` : '')
+  } catch {
+    oldInstallerNote.value = '未能处理旧安装包，请重新审查后再试。'
+  } finally {
+    oldInstallerRecycling.value = false
+    if (!auditUnmounted) refreshOldInstallers()
+  }
+}
+
 onMounted(() => {
+  refreshOldInstallers()
   window.addEventListener('focus', refreshSavedAudit)
   stopAuditChanged = window.trashVoidAPI?.onAuditChanged?.(result => {
     if (cleaning.value || result?.drive !== props.drive) return
@@ -1152,11 +1222,22 @@ onBeforeUnmount(() => {
 })
 
 watch(() => props.drive, () => {
+  oldInstallerNote.value = ''
+  oldInstallerResult.value = null
+  oldInstallerIds.value = []
+  refreshOldInstallers()
   cleanupOutcome.value = null
   errorMessage.value = ''
   audit.value = null
   loadAudit(false)
 })
+const dailyTab = ref('primary')
+const dailyTabs = computed(() => [
+  primaryBundles.value.length ? { key: 'primary', label: '首要清理', count: primaryBundles.value.length } : null,
+  optionalBundles.value.length ? { key: 'optional', label: '可选', count: optionalBundles.value.length } : null,
+  keepRows.value.length ? { key: 'keep', label: '保留', count: keepRows.value.length } : null
+].filter(Boolean))
+const dailyTabActive = computed(() => dailyTabs.value.some((tab) => tab.key === dailyTab.value) ? dailyTab.value : (dailyTabs.value[0]?.key || 'primary'))
 </script>
 
 <template>
@@ -1165,8 +1246,7 @@ watch(() => props.drive, () => {
       <h1>日常清理</h1>
     </header>
 
-    <p class="daily-summary" aria-live="polite">{{ summaryLine }}</p>
-    <p class="daily-storage-note">默认移入回收站，清空回收站后才会释放磁盘空间。</p>
+    <p class="daily-summary" aria-live="polite">{{ summaryLine }} · 默认移入回收站，清空回收站后才会释放磁盘空间</p>
 
     <div v-if="scanning" class="daily-progress" role="progressbar" :aria-valuenow="scanPercentNow">
       <span :style="{ width: `${scanPercentNow}%` }"></span>
@@ -1184,15 +1264,18 @@ watch(() => props.drive, () => {
           <button class="quiet-action" type="button" :disabled="busy || !selectableRowCount" @click="toggleAllCleanupRows">
             {{ allSelected ? '取消全选' : '全选' }}
           </button>
-          <button v-if="aiDiscoveryAvailable" class="quiet-action ai-discover-action" type="button" :disabled="busy" @click="openAiDiscovery">AI 发现缓存</button>
+          <button v-if="aiDiscoveryAvailable" class="quiet-action ai-discover-action" type="button" :disabled="busy" @click="openAiDiscovery">AI 发现垃圾</button>
           <button v-if="ignoreAvailable" class="quiet-action ignore-action" type="button" :disabled="busy" @click="manageIgnored">管理忽略项</button>
           <button class="refresh-action" type="button" :disabled="busy" :aria-label="refreshLabel" @click="refreshAudit">
             {{ refreshAnimating ? refreshLabel.replace(/…$/, '') : refreshLabel }}<span v-if="refreshAnimating" class="daily-button-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           </button>
         </div>
       </header>
+    <div v-if="dailyTabs.length > 1" class="daily-segment" role="tablist" aria-label="清理清单分类">
+      <button v-for="tab in dailyTabs" :key="tab.key" type="button" role="tab" class="daily-segment-btn" :class="{ 'is-active': dailyTabActive === tab.key }" :aria-selected="dailyTabActive === tab.key" @click="dailyTab = tab.key">{{ tab.label }}（{{ tab.count }}）</button>
+    </div>
     <section class="daily-groups" :class="{ dense: primaryBundles.length + optionalBundles.length + keepRows.length > 5 }" tabindex="0" aria-label="可滚动清理清单">
-      <section v-if="primaryBundles.length" class="daily-group" aria-labelledby="daily-primary-title">
+      <section v-if="primaryBundles.length" v-show="dailyTabActive === 'primary'" class="daily-group" aria-labelledby="daily-primary-title">
         <header class="daily-group-head">
           <h2 id="daily-primary-title">首要清理</h2>
           <span class="daily-group-meta">{{ primaryBundles.length }} 类 · {{ formatBytes(sectionBytes('primary')) }}</span>
@@ -1201,7 +1284,7 @@ watch(() => props.drive, () => {
           <template v-for="entry in shownPrimary" :key="entry.key">
             <div v-if="!entry.isBundle" class="daily-row" :class="{ picked: primaryChecked(entry.item) }">
               <input :id="'daily-' + entry.item.key" class="daily-check" type="checkbox" :checked="primaryChecked(entry.item)" :disabled="busy" @change="togglePrimary(entry.item)" />
-              <label class="daily-name" :for="'daily-' + entry.item.key" :title="entry.item.path || entry.item.name">{{ entry.item.name }}</label>
+              <label class="daily-name" :for="'daily-' + entry.item.key" :title="entry.item.path || entry.item.name">{{ entry.item.name }}<span v-if="entry.item.runningBlocked" class="daily-running-tag">需先关闭软件</span></label>
               <span class="daily-size">{{ formatBytes(entry.item.bytes) }}</span>
               <FileActionMenu v-if="entry.item.path" :context="entry.item.name">
                 <button type="button" :disabled="busy" @click="locatePath(entry.item.path)">位置</button>
@@ -1233,7 +1316,7 @@ watch(() => props.drive, () => {
               <div v-if="isBundleOpen(entry.key)" class="daily-bundle-children">
                 <div v-for="row in entry.items" :key="row.key" class="daily-row daily-bundle-child" :class="{ picked: primaryChecked(row) }">
                   <input :id="'daily-' + row.key" class="daily-check" type="checkbox" :checked="primaryChecked(row)" :disabled="busy" @change="togglePrimary(row)" />
-                  <label class="daily-name" :for="'daily-' + row.key" :title="row.path || row.name">{{ row.name }}</label>
+                  <label class="daily-name" :for="'daily-' + row.key" :title="row.path || row.name">{{ row.name }}<span v-if="row.runningBlocked" class="daily-running-tag">需先关闭软件</span></label>
                   <span class="daily-size">{{ formatBytes(row.bytes) }}</span>
                   <FileActionMenu v-if="row.path" :context="row.name">
                     <button type="button" :disabled="busy" @click="locatePath(row.path)">位置</button>
@@ -1250,7 +1333,7 @@ watch(() => props.drive, () => {
         </button>
       </section>
 
-      <section v-if="optionalBundles.length" class="daily-group" aria-labelledby="daily-optional-title">
+      <section v-if="optionalBundles.length" v-show="dailyTabActive === 'optional'" class="daily-group" aria-labelledby="daily-optional-title">
         <header class="daily-group-head">
           <h2 id="daily-optional-title">可选</h2>
           <span class="daily-group-meta">{{ optionalBundles.length }} 类 · {{ formatBytes(sectionBytes('optional')) }}</span>
@@ -1259,7 +1342,7 @@ watch(() => props.drive, () => {
           <template v-for="entry in shownOptional" :key="entry.key">
             <div v-if="!entry.isBundle" class="daily-row" :class="{ picked: optionalChecked(entry.item) }">
               <input :id="'daily-' + entry.item.key" class="daily-check" type="checkbox" :checked="optionalChecked(entry.item)" :disabled="busy" @change="toggleOptional(entry.item)" />
-              <label class="daily-name" :for="'daily-' + entry.item.key" :title="entry.item.path || entry.item.name">{{ entry.item.name }}</label>
+              <label class="daily-name" :for="'daily-' + entry.item.key" :title="entry.item.path || entry.item.name">{{ entry.item.name }}<span v-if="entry.item.runningBlocked" class="daily-running-tag">需先关闭软件</span></label>
               <span class="daily-size">{{ formatBytes(entry.item.bytes) }}</span>
               <FileActionMenu v-if="entry.item.path" :context="entry.item.name">
                 <button type="button" :disabled="busy" @click="locatePath(entry.item.path)">位置</button>
@@ -1291,7 +1374,7 @@ watch(() => props.drive, () => {
               <div v-if="isBundleOpen(entry.key)" class="daily-bundle-children">
                 <div v-for="row in entry.items" :key="row.key" class="daily-row daily-bundle-child" :class="{ picked: optionalChecked(row) }">
                   <input :id="'daily-' + row.key" class="daily-check" type="checkbox" :checked="optionalChecked(row)" :disabled="busy" @change="toggleOptional(row)" />
-                  <label class="daily-name" :for="'daily-' + row.key" :title="row.path || row.name">{{ row.name }}</label>
+                  <label class="daily-name" :for="'daily-' + row.key" :title="row.path || row.name">{{ row.name }}<span v-if="row.runningBlocked" class="daily-running-tag">需先关闭软件</span></label>
                   <span class="daily-size">{{ formatBytes(row.bytes) }}</span>
                   <FileActionMenu v-if="row.path" :context="row.name">
                     <button type="button" :disabled="busy" @click="locatePath(row.path)">位置</button>
@@ -1308,7 +1391,7 @@ watch(() => props.drive, () => {
         </button>
       </section>
 
-      <section v-if="keepRows.length" class="daily-group daily-group-keep" aria-labelledby="daily-keep-title">
+      <section v-if="keepRows.length" v-show="dailyTabActive === 'keep'" class="daily-group daily-group-keep" aria-labelledby="daily-keep-title">
         <header class="daily-group-head">
           <h2 id="daily-keep-title">保留</h2>
           <span class="daily-group-meta">{{ keepRows.length }} 类 · {{ formatBytes(sectionBytes('keep')) }}</span>
@@ -1330,6 +1413,24 @@ watch(() => props.drive, () => {
         </button>
       </section>
 
+      <section v-if="oldInstallerResult?.rows?.length || oldInstallerNote || oldInstallerResult?.truncated" class="daily-note" aria-label="旧安装包">
+        <details v-if="oldInstallerResult?.rows?.length">
+          <summary>旧安装包（{{ oldInstallerResult.rows.length }} 项）</summary>
+          <p>仅选中确认内容相同的额外副本；每组保留一份。单份、名称相同但内容不同的安装包不会清理。</p>
+          <ul>
+            <li v-for="row in oldInstallerResult.rows" :key="row.id">
+              <label>
+                <input v-model="oldInstallerIds" type="checkbox" :value="row.id" :disabled="!row.duplicate || oldInstallerRecycling">
+                {{ row.name }} · {{ row.product }} · {{ formatBytes(row.bytes) }}
+                <small>{{ row.duplicate ? `保留：${row.keepName}` : '保留' }}</small>
+              </label>
+            </li>
+          </ul>
+          <button class="quiet-action" type="button" :disabled="!oldInstallerIds.length || busy || oldInstallerRecycling" @click="recycleOldInstallers">移入回收站（{{ oldInstallerIds.length }}）</button>
+        </details>
+        <p v-if="oldInstallerResult?.truncated">这次只检查了部分旧安装包，未确认的不会清理。</p>
+        <p v-if="oldInstallerNote" aria-live="polite">{{ oldInstallerNote }}</p>
+      </section>
       <p v-if="!source" class="daily-empty">还没有可清理的内容，点「重新审查」看看。</p>
     </section>
 
@@ -1346,7 +1447,7 @@ watch(() => props.drive, () => {
 
       <footer class="daily-bar">
         <p v-if="cleaning" class="daily-selection daily-progress-text">
-          <span class="daily-progress-count">{{ cancellingCleanup ? '正在停止' : '正在清理' }} <b>{{ cleanupProgress.completed }}</b> / <b>{{ cleanupProgress.total || selectedCount }}</b> 个文件</span>
+          <span class="daily-progress-count">{{ cancellingCleanup ? '正在停止' : (cleanupProgress.phaseLabel ? cleanupProgress.phaseLabel.replace(/…$/, '') : '正在清理') }} <b>{{ cleanupProgress.completed }}</b> / <b>{{ cleanupProgress.total || selectedFileCount }}</b> 个文件</span>
           <span class="daily-progress-name" :title="cleanupProgress.name">{{ cleanupProgress.name }}</span>
         </p>
         <p v-else class="daily-selection">
@@ -1393,12 +1494,17 @@ watch(() => props.drive, () => {
 
     <el-dialog v-model="ignoreOpen" title="忽略清单" width="min(760px, 94vw)" append-to-body>
       <p v-if="ignoreNotice" class="ignore-notice">{{ ignoreNotice }}</p>
-      <p v-if="!exclusions.length">还没有忽略任何项目。</p>
+      <p v-if="!exclusions.length" class="ignore-empty">还没有忽略任何项目。</p>
+      <template v-else>
+        <p class="ignore-lead">这些位置你选择了不再推荐；点「恢复显示」后会重新出现在清单里。</p>
+        <div v-if="exclusionTabs.length > 1" class="daily-segment" role="tablist" aria-label="忽略项分类">
+          <button v-for="tab in exclusionTabs" :key="tab.key" type="button" role="tab" class="daily-segment-btn" :class="{ 'is-active': exclusionTabActive === tab.key }" :aria-selected="exclusionTabActive === tab.key" @click="exclusionTab = tab.key; exclusionPage = 1">{{ tab.label }}（{{ tab.count }}）</button>
+        </div>
+      </template>
       <div v-for="item in visibleExclusions" :key="item.groupId || item.path" class="exclusion-row">
         <div class="exclusion-main">
-          <strong class="exclusion-name">{{ item.groupName || item.path }}</strong>
-          <p v-if="item.groupName" class="exclusion-path">{{ item.path }}</p>
-          <p class="exclusion-note">{{ item.groupName ? `这是${item.groupName}，删了也只是下次用到时重新生成；你选择不再推荐它。` : '这个位置你选择不再推荐；恢复后会重新出现在列表里。' }}</p>
+          <strong class="exclusion-name" :title="item.groupName || item.path">{{ item.groupName || item.path }}</strong>
+          <p v-if="item.groupName" class="exclusion-path" :title="item.path">{{ item.path }}</p>
         </div>
         <div class="exclusion-actions">
           <el-button size="small" :disabled="exclusionsBusy" @click="locatePath(item.path)">位置</el-button>
@@ -1410,23 +1516,42 @@ watch(() => props.drive, () => {
         aria-label="忽略清单分页" @current-change="exclusionPage = $event" />
     </el-dialog>
 
-    <el-dialog v-model="aiDiscoverOpen" title="AI 发现更多缓存" width="min(680px, 94vw)" append-to-body @closed="cancelAiDiscovery">
+    <el-dialog v-model="aiDiscoverOpen" title="AI 发现垃圾" width="min(680px, 94vw)" append-to-body @closed="cancelAiDiscovery">
       <p class="ai-discover-lead">
-        只扫描 AppData 下未被内置规则覆盖的标准缓存目录（≥ 15 MB），脱敏后交由当前 AI 助手（<b>{{ aiProviderName }}</b>）审核。所有新发现均经本地敏感路径硬门禁核验，且只归入「可选」、默认不勾选、移入回收站。
+        本机扫描补查软件缓存、旧诊断文件和下载目录里的旧安装包。可另选具体项目查看可重建产物。只把脱敏摘要交给 <b>{{ aiProviderName }}</b>，不发送文件内容；只有符合条件的缓存能加入「可选」。
       </p>
-      <div class="ai-discover-bar">
-        <select v-model="aiSelectedProvider" class="ai-provider-select" aria-label="选择用于发现缓存的 AI 助手" :disabled="aiDiscoverBusy || aiDiscoverSaving" @change="onAiProviderChange">
+      <div v-if="customAiRules.length" class="daily-segment" role="tablist" aria-label="AI 发现垃圾视图">
+        <button type="button" role="tab" class="daily-segment-btn" :class="{ 'is-active': aiPane === 'discover' }" :aria-selected="aiPane === 'discover'" @click="aiPane = 'discover'">发现新缓存</button>
+        <button type="button" role="tab" class="daily-segment-btn" :class="{ 'is-active': aiPane === 'saved' }" :aria-selected="aiPane === 'saved'" @click="aiPane = 'saved'">已加入规则（{{ customAiRules.length }}）</button>
+      </div>
+      <div v-show="aiPane === 'discover' || !customAiRules.length" class="ai-discover-bar">
+        <select v-model="aiSelectedProvider" class="ai-provider-select" aria-label="选择用于发现垃圾的 AI 助手" :disabled="aiDiscoverBusy || aiDiscoverSaving" @change="onAiProviderChange">
           <option v-for="choice in AI_PROVIDER_CHOICES" :key="choice.id" :value="choice.id">{{ choice.name }}</option>
         </select>
-        <el-button type="primary" size="small" :loading="aiDiscoverBusy" :disabled="aiDiscoverSaving" @click="startAiCacheDiscovery">
+        <el-button type="primary" size="small" :loading="aiDiscoverBusy" :disabled="aiDiscoverSaving" @click="startAiCacheDiscovery()">
           {{ aiDiscoverBusy ? '正在扫描并由 AI 审核…' : '扫描本机并让 AI 审核' }}
         </el-button>
+        <el-button size="small" :disabled="aiDiscoverBusy || aiDiscoverSaving" @click="startAiCacheDiscovery(true)">选择项目目录检查</el-button>
         <el-button v-if="aiDiscoverBusy" size="small" @click="cancelAiDiscovery">取消</el-button>
       </div>
-      <p v-if="aiDiscoverError" class="ai-discover-error" role="alert">{{ aiDiscoverError }}</p>
-      <div v-if="aiDiscoverResult" class="ai-discover-results">
-        <p v-if="!aiDiscoverResult.candidatesScanned" class="ai-discover-empty">
-          本机暂未发现其他需要补充的标准软件缓存目录（现有规则已覆盖主要缓存）。
+      <p v-if="aiDiscoverError" v-show="aiPane === 'discover' || !customAiRules.length" class="ai-discover-error" role="alert">{{ aiDiscoverError }}</p>
+      <div v-if="aiDiscoverResult" v-show="aiPane === 'discover' || !customAiRules.length" class="ai-discover-results">
+        <p v-if="aiDiscoverResult.reviewWarning" class="ai-discover-error" role="alert">{{ aiDiscoverResult.reviewWarning }}</p>
+        <p v-if="aiDiscoverResult.partial" class="ai-discover-empty">这次只核查了部分项目，未确认的内容不列为可清理项。</p>
+        <section v-if="aiDiscoverResult.diagnostics?.length" class="ai-saved-section" aria-label="只读候选">
+          <h3>{{ aiDiscoverResult.projectOnly ? '项目产物候选' : '旧诊断文件与安装包' }}（只供查看）</h3>
+          <div v-for="item in aiDiscoverResult.diagnostics" :key="item.id" class="ai-saved-row">
+            <div class="ai-saved-main">
+              <strong>{{ item.name || (item.kind === 'crash-dump' ? '旧崩溃转储' : '旧轮转日志') }} · {{ item.partial ? '至少 ' : '' }}{{ formatBytes(item.bytes) }}<template v-if="item.fileCount"> · {{ item.fileCount }} 个文件</template></strong>
+              <span v-if="item.directory">{{ item.directory }}</span>
+              <span v-if="item.kind === 'old-installer'">已核实为旧安装包，本次未确认有重复副本。找不到替代来源时请保留。</span>
+              <span v-else>{{ item.detail || (item.kind === 'crash-dump' ? '记录应用崩溃时的状态，仍在排障请保留。' : '记录应用过去的运行情况，排查历史问题时仍可能有用。') }}</span>
+              <span v-if="item.priority === 'review'">AI 建议优先查看，不代表可以删除。</span>
+            </div>
+          </div>
+        </section>
+        <p v-if="!aiDiscoverResult.candidatesScanned && !aiDiscoverResult.diagnostics?.length" class="ai-discover-empty">
+          在本次扫描范围内，没有找到符合条件的新候选。
         </p>
         <template v-else-if="aiDiscoverResult.approved.length">
           <p class="ai-discover-summary">
@@ -1452,11 +1577,11 @@ watch(() => props.drive, () => {
             </el-button>
           </div>
         </template>
-        <p v-else class="ai-discover-empty">
+        <p v-else-if="aiDiscoverResult.candidatesScanned && !aiDiscoverResult.reviewWarning" class="ai-discover-empty">
           本地筛选了 {{ aiDiscoverResult.candidatesScanned }} 处候选目录，经 AI 与安全规则审查后均不建议加入日常清理。
         </p>
       </div>
-      <div v-if="customAiRules.length" class="ai-saved-section">
+      <div v-if="customAiRules.length" v-show="aiPane === 'saved'" class="ai-saved-section ai-pane-saved">
         <h3>已加入的 AI 缓存规则（{{ customAiRules.length }} 项）</h3>
         <div v-for="rule in customAiRules" :key="rule.id" class="ai-saved-row">
           <div class="ai-saved-main">
@@ -2225,4 +2350,29 @@ button:focus-visible {
 <style scoped>
 .ai-provider-select{min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);font-size:12px}
 @media(max-height:740px){.daily-visual :deep(.collect-art){transform:none;height:150px;margin:0 0 14px}.daily-visual :deep(.graphic-value){font-size:32px}}
+</style>
+
+<style scoped>
+.daily-summary{margin:4px 0 0;font-size:12px;color:var(--muted)}
+.daily-workbench{align-items:stretch;margin-top:22px}.daily-visual{align-self:center}.daily-list-pane{align-self:stretch;justify-content:flex-start}
+.daily-list-toolbar{padding-bottom:12px}
+.daily-segment{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;align-self:flex-start;padding:3px;border-radius:10px;background:var(--fill,#eef1f6);margin:0 0 10px;flex-shrink:0}
+.daily-segment-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:7px 18px;border-radius:7.5px;cursor:pointer;white-space:nowrap;transition:background-color .16s cubic-bezier(0.22,1,0.36,1),color .16s cubic-bezier(0.22,1,0.36,1),box-shadow .16s cubic-bezier(0.22,1,0.36,1)}
+.daily-segment-btn:hover{color:var(--text)}
+.daily-segment-btn.is-active{background:#ffffff;color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.08),0 0 0 .5px rgba(15,23,42,.06)}
+.daily-segment-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.daily-groups .daily-group-head{display:none}
+.daily-row,.daily-row.keep{padding-block:14px;row-gap:8px}
+.daily-running-tag{display:inline-flex;align-items:center;margin-left:8px;padding:1px 7px;border-radius:999px;background:#fff4e2;color:#a85d00;font-size:11px;font-weight:500;vertical-align:1px;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.daily-segment-btn{transition:none}}
+</style>
+
+<style scoped>
+.ignore-lead{margin:0 0 12px;font-size:12.5px;color:var(--muted);line-height:1.65}
+.ignore-empty{color:var(--muted);font-size:13px}
+.exclusion-row:first-of-type{border-top:0}
+.exclusion-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal}
+.ai-pane-saved{margin-top:0;padding-top:0;border-top:0}
+.ai-pane-saved h3{display:none}
+.ai-discover-bar{flex-wrap:wrap}
 </style>

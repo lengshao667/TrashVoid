@@ -3,6 +3,7 @@ const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
 const { collectCleanupEntries } = require('./scanner')
 const { localReviewReason } = require('./cleanup-semantic-guard')
 const { isDailyCleanupCandidate } = require('./daily-cleanup-policy')
+const { canRecycleWhileRunning } = require('./cleanup-engine')
 
 const AUDIT_VERSION = 2
 const MIN_ITEM_BYTES = 2 * 1024 * 1024
@@ -41,6 +42,7 @@ function auditGroups(measured, labelCounts = null) {
       items: rows.map(item => ({ id: item.id, name: displayName(item, group.key === 'caution', shared), path: item.root,
         bytes: item.bytes, fileCount: item.fileCount, partial: item.partial, ruleId: item.ruleId,
         appName: item.ruleTestedProduct || '',
+        runningBlocked: Boolean((item.softwareRunning && !canRecycleWhileRunning(item.ruleId)) || item.servicesRunning),
         category: item.ruleCategory, operation: item.cleanupOperation, what: item.what || '',
         result: item.result || '', summary: item.plainSummary || '' })) }
   })

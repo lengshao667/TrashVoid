@@ -35,3 +35,17 @@ test('Completion replaces a pending update without sending older progress later'
   assert.deepEqual(received, [0, 10])
   progress.close()
 })
+
+test('Phase transitions flush immediately and preparing total never completes at 100%', () => {
+  const received = [], progress = createCleanupProgress(value => received.push({ ...value }))
+  progress.update({ completed: 0, total: 20, phase: 'preparing', percent: 0 })
+  progress.update({ completed: 20, total: 20, phase: 'preparing', percent: 55 })
+  assert.equal(received.length, 1)
+  progress.update({ completed: 10, total: 20, phase: 'moving', percent: 75 })
+  assert.equal(received.length, 2)
+  assert.equal(received[1].phase, 'moving')
+  progress.update({ completed: 20, total: 20, phase: 'moving', percent: 100 })
+  assert.equal(received.length, 3)
+  assert.equal(received[2].percent, 100)
+  progress.close()
+})

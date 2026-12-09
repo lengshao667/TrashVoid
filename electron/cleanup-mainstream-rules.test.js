@@ -9,12 +9,13 @@ test('mainstream domestic, dev, browser and Windows rules load with strict tieri
   const byId = new Map(rules.map(rule => [rule.id, rule]))
 
   // Windows safe rules stay compatible with Windows 11 10.0.26300+
-  for (const id of ['windows.temp', 'windows.user-temp', 'windows.local-temp', 'windows.thumbnail-cache', 'windows.directx-shader-cache', 'windows.inet-cache']) {
+  for (const id of ['windows.temp', 'windows.user-temp', 'windows.local-temp', 'windows.directx-shader-cache', 'windows.inet-cache']) {
     const rule = byId.get(id)
     assert.ok(rule, id)
     assert.equal(rule.risk, 'safe', id)
     assert.equal(rule.compatibility.maxVersion, '10.0.29999', id)
   }
+  assert.equal(byId.get('windows.thumbnail-cache'), undefined, 'Explorer thumbcache is intentionally excluded to prevent live Explorer icon/overlay glitches')
 
   // Domestic apps, update caches, logs, and dev caches are strictly caution with process/service gates
   for (const id of [
@@ -22,6 +23,14 @@ test('mainstream domestic, dev, browser and Windows rules load with strict tieri
     'baidu-netdisk.update-cache', 'jianying.effect-cache', 'jianying.downloader-cache',
     'tencent.wechat-logs', 'tencent.wxwork-logs', 'tencent.wemeet-logs',
     'electron.download-cache', 'electron-builder.download-cache', 'pnpm.metadata-cache',
+    'go.build-cache', 'poetry.download-cache', 'bun.download-cache', 'composer.download-cache',
+    'cursor.web-cache', 'windsurf.web-cache', 'claude.web-cache', 'obsidian.web-cache',
+    'figma.web-cache', 'postman.web-cache', 'slack.web-cache', 'github-desktop.web-cache',
+    'epic.web-cache', 'epic.web-cache-4430', 'battlenet.browser-cache', 'riot.web-cache',
+    'baidu-netdisk.web-cache', 'quark-cloud-drive.web-cache', 'adrive.web-cache',
+    'wxwork.desktop-web-cache', 'jianying.prerender-cache', 'jianying.image-cache',
+    'kook.web-cache', 'coze.web-cache', 'lenovo-pcmanager.web-cache',
+    'spotify.data-cache', 'qqmusic.web-cache',
     'vscode.cached-data', 'vscode.crash-reports',
     'jetbrains.ide-cache', 'jetbrains.ide-logs', 'android-studio.ide-cache', 'android-studio.ide-logs'
   ]) {

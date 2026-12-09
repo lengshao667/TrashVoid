@@ -40,7 +40,8 @@ const actionNote = computed(() => props.deleteMode === 'direct'
 </template>
 
 <style scoped>
-.cleanup-celebrate-card {
+.cleanup-celebrate-card button { pointer-events: auto; }
+.cleanup-celebrate-card { pointer-events: none;
   position: fixed;
   right: 28px;
   top: 24px;

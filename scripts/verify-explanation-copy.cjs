@@ -55,7 +55,7 @@ async function main() {
       assert.doesNotMatch(text, /清理结论/)
       assert.match(text, /不能直接清理/)
       assert.doesNotMatch(text, /处理建议：|请通过系统功能管理/)
-      assert.ok(await (await fileMenu(page, row)).getByRole('button', { name: '删除（移入回收站）', exact: true }).isDisabled())
+      assert.equal(await (await fileMenu(page, row)).getByRole('button', { name: '删除（移入回收站）', exact: true }).count(), 0)
       await page.keyboard.press('Escape')
     }
     await page.screenshot({ path: path.join(output, 'large-1180.png'), fullPage: true })

@@ -4,6 +4,8 @@ const { DatabaseSync } = require('node:sqlite')
 
 const MB = 1024 ** 2
 const DAY = 86400000
+const SNAPSHOT_BATCH_SIZE = 200
+const SNAPSHOT_FLUSH_KEY = Symbol.for('trashvoid.diskMonitorSnapshotFlush')
 const normalized = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
 const inside = (target, root) => normalized(target) === normalized(root) || normalized(target).startsWith(normalized(root).replace(/[\\/]$/, '') + path.sep)
 function insideMatcher(roots) {
@@ -54,7 +56,7 @@ function openMonitorDatabase(filename, { readOnly = false } = {}) {
     // Additive and nullable so the previous version can still open these records.
     // Never guess an old event's identity from a newer same-name file.
     if (!readOnly && !hasEventIdentity(db)) db.exec('ALTER TABLE events ADD COLUMN file_key TEXT;')
-    if (!readOnly) db.exec('PRAGMA temp_store=FILE; PRAGMA cache_size=-8192;')
+    if (!readOnly) db.exec('PRAGMA synchronous=NORMAL; PRAGMA temp_store=FILE; PRAGMA cache_size=-32768;')
     db.function('full_path', (folder, name) => path.join(folder, name))
     return db
   } catch (error) { db.close(); throw error }
@@ -77,18 +79,39 @@ function stateOf(db) {
 
 function beginSnapshot(db) {
   db.exec(`CREATE TEMP TABLE next_files(key TEXT PRIMARY KEY,folder INTEGER NOT NULL,name TEXT NOT NULL,bytes INTEGER NOT NULL) WITHOUT ROWID;
-    CREATE INDEX next_path ON next_files(folder,name);
     BEGIN IMMEDIATE;`)
   const folderIds = new Map()
+  for (const row of db.prepare('SELECT id,path FROM folders').all()) folderIds.set(row.path, row.id)
   const addFolder = db.prepare('INSERT OR IGNORE INTO folders(path) VALUES(?)')
   const getFolder = db.prepare('SELECT id FROM folders WHERE path=?')
-  const insert = db.prepare('INSERT OR IGNORE INTO next_files VALUES(?,?,?,?)')
-  return (target, bytes, identity) => {
-    const folder = path.dirname(target)
-    let id = folderIds.get(folder)
-    if (id == null) { addFolder.run(folder); id = getFolder.get(folder).id; folderIds.set(folder, id) }
-    insert.run(identity, id, path.basename(target), bytes)
+  const batchInsert = db.prepare('INSERT OR IGNORE INTO next_files VALUES ' + Array(SNAPSHOT_BATCH_SIZE).fill('(?,?,?,?)').join(','))
+  const singleInsert = db.prepare('INSERT OR IGNORE INTO next_files VALUES(?,?,?,?)')
+  const pending = []
+  let lastFolder = '', lastFolderId = null
+  const flush = () => {
+    if (!pending.length) return
+    if (pending.length === SNAPSHOT_BATCH_SIZE * 4) batchInsert.run(...pending)
+    else for (let offset = 0; offset < pending.length; offset += 4) singleInsert.run(pending[offset], pending[offset + 1], pending[offset + 2], pending[offset + 3])
+    pending.length = 0
   }
+  db[SNAPSHOT_FLUSH_KEY] = flush
+  const resolveFolder = folder => {
+    let id = folder === lastFolder ? lastFolderId : folderIds.get(folder)
+    if (id == null) { addFolder.run(folder); id = getFolder.get(folder).id; folderIds.set(folder, id) }
+    lastFolder = folder; lastFolderId = id
+    return id
+  }
+  const entryById = (id, name, bytes, identity) => {
+    pending.push(identity, id, name, bytes)
+    if (pending.length === SNAPSHOT_BATCH_SIZE * 4) flush()
+  }
+  const entry = (folder, name, bytes, identity) => entryById(resolveFolder(folder), name, bytes, identity)
+  const record = (target, bytes, identity) => entry(path.dirname(target), path.basename(target), bytes, identity)
+  record.resolveFolder = resolveFolder
+  record.entryById = entryById
+  record.entry = entry
+  record.flush = flush
+  return record
 }
 
 function selectSparseMatches(db, signal, isCancelled) {
@@ -108,8 +131,13 @@ function selectSparseMatches(db, signal, isCancelled) {
 
 function finishSnapshot(db, { root, rootIdentity, at = Date.now(), usedBytes = null, uncertain = [], signal, isCancelled = () => false }) {
   validateState({ root, rootIdentity, at, uncertain }, '本次磁盘检查记录不完整，未保存，原记录已保留。')
+  db[SNAPSHOT_FLUSH_KEY]?.()
+  delete db[SNAPSHOT_FLUSH_KEY]
   const previous = stateOf(db)
   const baseline = !previous || previous.rootIdentity !== rootIdentity
+  const sparse = selectSparseMatches(db, signal, isCancelled)
+  // Build next_path only when needed (uncertain preservation or non-sparse full path matching).
+  if (!baseline && (!sparse || uncertain.length)) db.exec('CREATE INDEX IF NOT EXISTS next_path ON next_files(folder,name);')
   const currentUnknown = coverageChecker(uncertain)
   const unknown = coverageChecker([...uncertain, ...(previous?.uncertain || [])])
   // Build stored paths in SQLite so a large comparison does not allocate a JS
@@ -137,32 +165,43 @@ function finishSnapshot(db, { root, rootIdentity, at = Date.now(), usedBytes = n
   if (!baseline) {
     // Match stable identities first, then replacement files at the same path. Renaming
     // a file cannot manufacture an equally large "download" and "deletion".
-    const sparse = selectSparseMatches(db, signal, isCancelled)
     const insertPaths = hasUncertainty ? 'INSERT OR IGNORE' : 'INSERT'
     db.exec(`CREATE TEMP TABLE matches(old_key TEXT PRIMARY KEY,new_key TEXT NOT NULL UNIQUE);
-      ${sparse ? `${insertPaths} INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.folder=old.folder AND n.name=old.name
-        WHERE NOT EXISTS(SELECT 1 FROM next_files same WHERE same.key=old.key)
-          AND NOT EXISTS(SELECT 1 FROM files same WHERE same.key=n.key);` : `INSERT INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.key=old.key;
+      ${sparse ? `WITH old_u AS MATERIALIZED (
+        SELECT old.key,old.folder,old.name FROM files old WHERE NOT EXISTS(SELECT 1 FROM next_files same WHERE same.key=old.key)
+      ), new_u AS MATERIALIZED (
+        SELECT n.key,n.folder,n.name FROM next_files n WHERE NOT EXISTS(SELECT 1 FROM files same WHERE same.key=n.key)
+      ) ${insertPaths} INTO matches SELECT old_u.key,new_u.key FROM old_u JOIN new_u ON new_u.folder=old_u.folder AND new_u.name=old_u.name;` : `INSERT INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.key=old.key;
       ${insertPaths} INTO matches SELECT old.key,n.key FROM files old JOIN next_files n ON n.folder=old.folder AND n.name=old.name
         WHERE NOT EXISTS(SELECT 1 FROM matches m WHERE m.old_key=old.key)
           AND NOT EXISTS(SELECT 1 FROM matches m WHERE m.new_key=n.key);`}`)
     const changed = 'n.bytes!=COALESCE(old.bytes,0)'
     const known = (uncertain.length || previous.uncertain?.length) ? `CASE WHEN ${changed} THEN known_change(${nextPath}) ELSE 0 END=1` : changed
-    db.prepare(`INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
-      SELECT ?,?,CASE WHEN f.path=? THEN ${nextPath} ELSE f.path END,f.path=?,${nextPath},
-        COALESCE(old.bytes,0),n.bytes,MAX(0,n.bytes-COALESCE(old.bytes,0)),MAX(0,COALESCE(old.bytes,0)-n.bytes),1,n.key
-      FROM next_files n JOIN folders f ON f.id=n.folder LEFT JOIN matches m ON m.new_key=n.key LEFT JOIN files old ON old.key=${sparse ? 'COALESCE(m.old_key,n.key)' : 'm.old_key'}
-      WHERE ${known}`)
+    db.prepare(`WITH diff AS MATERIALIZED (
+      SELECT n.folder,n.name,n.bytes,n.key,COALESCE(old.bytes,0) AS old_bytes
+      FROM next_files n LEFT JOIN matches m ON m.new_key=n.key LEFT JOIN files old ON old.key=${sparse ? 'COALESCE(m.old_key,n.key)' : 'm.old_key'}
+      WHERE n.bytes!=COALESCE(old.bytes,0)
+    ) INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
+      SELECT ?,?,CASE WHEN f.path=? THEN rtrim(f.path,'\\/')||'${path.sep}'||d.name ELSE f.path END,f.path=?,rtrim(f.path,'\\/')||'${path.sep}'||d.name,
+        d.old_bytes,d.bytes,MAX(0,d.bytes-d.old_bytes),MAX(0,d.old_bytes-d.bytes),1,d.key
+      FROM diff d JOIN folders f ON f.id=d.folder
+      WHERE ${(uncertain.length || previous.uncertain?.length) ? `known_change(rtrim(f.path,'\\/')||'${path.sep}'||d.name)=1` : '1'}`)
       .run(check.lastInsertRowid, at, root, root)
     const deleted = sparse ? 'm.old_key IS NULL AND n.key IS NULL AND old.bytes>0' : 'm.old_key IS NULL AND old.bytes>0'
-    const deletedKnown = (uncertain.length || previous.uncertain?.length) ? `CASE WHEN ${deleted} THEN known_change(${oldPath}) ELSE 0 END=1` : deleted
-    db.prepare(`INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
-      SELECT ?,?,CASE WHEN f.path=? THEN ${oldPath} ELSE f.path END,f.path=?,${oldPath},old.bytes,0,0,old.bytes,0,old.key
-      FROM files old JOIN folders f ON f.id=old.folder LEFT JOIN matches m ON m.old_key=old.key ${sparse ? 'LEFT JOIN next_files n ON n.key=old.key' : ''} WHERE ${deletedKnown}`)
+    db.prepare(`WITH gone AS MATERIALIZED (
+      SELECT old.folder,old.name,old.bytes,old.key
+      FROM files old LEFT JOIN matches m ON m.old_key=old.key ${sparse ? 'LEFT JOIN next_files n ON n.key=old.key' : ''}
+      WHERE ${deleted}
+    ) INSERT INTO events(check_id,at,group_path,is_file,path,before_bytes,after_bytes,added,removed,present_after,file_key)
+      SELECT ?,?,CASE WHEN f.path=? THEN rtrim(f.path,'\\/')||'${path.sep}'||g.name ELSE f.path END,f.path=?,rtrim(f.path,'\\/')||'${path.sep}'||g.name,g.bytes,0,0,g.bytes,0,g.key
+      FROM gone g JOIN folders f ON f.id=g.folder
+      WHERE ${(uncertain.length || previous.uncertain?.length) ? `known_change(rtrim(f.path,'\\/')||'${path.sep}'||g.name)=1` : '1'}`)
       .run(check.lastInsertRowid, at, root, root)
   }
   if (signal?.aborted || isCancelled()) throw Error('磁盘检查已停止，原记录未改变。')
-  db.exec('DELETE FROM files; INSERT INTO files SELECT * FROM next_files;')
+  if (baseline) db.exec('DELETE FROM files; INSERT INTO files SELECT * FROM next_files;')
+  else db.exec(`DELETE FROM files WHERE NOT EXISTS(SELECT 1 FROM next_files n WHERE n.key=files.key AND n.folder=files.folder AND n.name=files.name AND n.bytes=files.bytes);
+    INSERT OR REPLACE INTO files SELECT n.* FROM next_files n WHERE NOT EXISTS(SELECT 1 FROM files f WHERE f.key=n.key AND f.folder=n.folder AND f.name=n.name AND f.bytes=n.bytes);`)
   db.prepare('DELETE FROM events WHERE at<?').run(at - 30 * DAY)
   const limited = db.prepare('SELECT COUNT(*) count FROM events').get().count > 200000
   db.prepare('DELETE FROM events WHERE id IN(SELECT id FROM events ORDER BY id DESC LIMIT -1 OFFSET 200000)').run()

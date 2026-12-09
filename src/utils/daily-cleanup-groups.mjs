@@ -31,7 +31,11 @@ const DEV_DOWNLOAD_RULE_IDS = new Set([
   'pip.http-cache',
   'yarn.download-cache',
   'uv.download-cache',
-  'nuget.download-cache'
+  'nuget.download-cache',
+  'go.build-cache',
+  'poetry.download-cache',
+  'bun.download-cache',
+  'composer.download-cache'
 ])
 
 const FAMILY_RULES = [
@@ -54,7 +58,22 @@ const FAMILY_RULES = [
   ['codex.', () => ({ id: 'codex', label: 'Codex 客户端缓存' })],
   ['trae.', () => ({ id: 'trae', label: 'TRAE 客户端缓存' })],
   ['wechat-devtools.', () => ({ id: 'wechat-devtools', label: '微信开发者工具缓存' })],
-  ['netease.music.', () => ({ id: 'netease-music', label: '网易云音乐缓存' })]
+  ['netease.music.', () => ({ id: 'netease-music', label: '网易云音乐缓存' })],
+  ['cursor.', () => ({ id: 'cursor', label: 'Cursor 界面缓存' })],
+  ['windsurf.', () => ({ id: 'windsurf', label: 'Windsurf 界面缓存' })],
+  ['claude.', () => ({ id: 'claude', label: 'Claude Desktop 缓存' })],
+  ['obsidian.', () => ({ id: 'obsidian', label: 'Obsidian 界面缓存' })],
+  ['figma.', () => ({ id: 'figma', label: 'Figma 界面缓存' })],
+  ['postman.', () => ({ id: 'postman', label: 'Postman 界面缓存' })],
+  ['slack.', () => ({ id: 'slack', label: 'Slack 界面缓存' })],
+  ['github-desktop.', () => ({ id: 'github-desktop', label: 'GitHub Desktop 缓存' })],
+  ['epic.', () => ({ id: 'epic', label: 'Epic Games 启动器缓存' })],
+  ['baidu-netdisk.', () => ({ id: 'baidu-netdisk', label: '百度网盘缓存' })],
+  ['quark-cloud-drive.', () => ({ id: 'quark-cloud-drive', label: '夸克网盘缓存' })],
+  ['adrive.', () => ({ id: 'adrive', label: '阿里云盘缓存' })],
+  ['kook.', () => ({ id: 'kook', label: 'KOOK 语音缓存' })],
+  ['coze.', () => ({ id: 'coze', label: 'Coze 扣子缓存' })],
+  ['lenovo-pcmanager.', () => ({ id: 'lenovo-pcmanager', label: '联想电脑管家缓存' })]
 ]
 
 export function isDailyCleanupRule(item) {

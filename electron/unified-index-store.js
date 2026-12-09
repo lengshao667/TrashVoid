@@ -22,7 +22,9 @@ const identityBinding = value => {
   if (number < 0n || number > 18446744073709551615n) return String(value)
   const buffer = Buffer.alloc(8); buffer.writeBigUInt64LE(number); return buffer
 }
-const identityText = value => value instanceof Uint8Array && value.length === 8 ? String(Buffer.from(value).readBigUInt64LE()) : String(value ?? 0)
+const identityText = value => value instanceof Uint8Array && value.length === 8
+  ? String(new DataView(value.buffer, value.byteOffset, 8).getBigUint64(0, true))
+  : String(value ?? 0)
 const milliseconds = value => Number(BigInt(value) / 1000000n) + Number(BigInt(value) % 1000000n) / 1e6
 const stamp = stat => [String(stat.dev), String(stat.ino), String(ns(stat, 'birthtime'))].join(':')
 
@@ -46,7 +48,10 @@ function openIndex(filename, { create = false, readOnly = !create } = {}) {
         CREATE TABLE issues(path TEXT PRIMARY KEY,code TEXT NOT NULL);
         PRAGMA user_version=1;`)
       db.prepare('INSERT INTO meta VALUES(?,?)').run('kind', 'TV-unified-index-v1')
-    } else if (db.prepare("SELECT value FROM meta WHERE key='kind'").get()?.value !== 'TV-unified-index-v1' || db.prepare('PRAGMA user_version').get().user_version !== 1) throw Error('扫描记录格式无法识别，原文件已保留。')
+    } else {
+      if (readOnly) db.exec('PRAGMA cache_size=-65536; PRAGMA mmap_size=268435456;')
+      if (db.prepare("SELECT value FROM meta WHERE key='kind'").get()?.value !== 'TV-unified-index-v1' || db.prepare('PRAGMA user_version').get().user_version !== 1) throw Error('扫描记录格式无法识别，原文件已保留。')
+    }
     return db
   } catch (error) { db.close(); throw error }
 }
@@ -61,6 +66,7 @@ function indexWriter(filename, { append = false, incrementalLinks = false } = {}
   const updateFolder = db.prepare('UPDATE folders SET mtime=?,ctime=?,birth=?,dev=?,ino=? WHERE id=?')
   const insertFiles = 'INSERT OR REPLACE INTO files(folder,name,bytes,mtime,ctime,birth,dev,ino,links) VALUES'
   const addFile = db.prepare(insertFiles + '(?,?,?,?,?,?,?,?,?)')
+  const addIssue = db.prepare('INSERT OR REPLACE INTO issues VALUES(?,?)')
   const batchSize = 200, pendingFiles = []
   const addFileBatch = append ? null : db.prepare(insertFiles + Array(batchSize).fill('(?,?,?,?,?,?,?,?,?)').join(','))
   let operations = 0, transaction = false, repairSeenFolder, repairIssue
@@ -130,7 +136,7 @@ function indexWriter(filename, { append = false, incrementalLinks = false } = {}
       else { pendingFiles.push(...values); if (pendingFiles.length === batchSize * 9) flushFiles() }
       if (changedLink && String(stat.ino) !== '0') changedLink.run(values[6], values[7])
     },
-    issue(target, code) { begin(); const resolved = path.resolve(target); db.prepare('INSERT OR REPLACE INTO issues VALUES(?,?)').run(resolved, String(code)); if (repairIssue) repairIssue.run(resolved) },
+    issue(target, code) { begin(); const resolved = path.resolve(target); addIssue.run(resolved, String(code)); if (repairIssue) repairIssue.run(resolved) },
     clearIssues(target, recursive = true) { begin(); const prefix = path.resolve(target).replace(/[\\/]$/, '') + path.sep; if (recursive) db.prepare('DELETE FROM issues WHERE path=? OR substr(path,1,?)=?').run(path.resolve(target), prefix.length, prefix); else db.prepare('DELETE FROM issues WHERE path=?').run(path.resolve(target)) },
     removeFile(target) { begin(); flushFiles(); const parent = folderId.get(path.dirname(path.resolve(target))); if (parent) db.prepare('DELETE FROM files WHERE folder=? AND name=?').run(parent.id, path.basename(target)) },
     remove(target) {
@@ -192,8 +198,20 @@ function indexReader(filename) {
   const versionStatement = db.prepare('PRAGMA data_version')
   let fileByIdStatement
   let countVersion = null
+  let rootCoversAllFolders = null
   const counts = new Map()
   const dataVersion = () => versionStatement.get().data_version
+  function coversAllFolders(version = dataVersion()) {
+    if (version !== countVersion) { counts.clear(); rootCoversAllFolders = null; countVersion = version }
+    if (rootCoversAllFolders === null) {
+      const value = state.root.replace(/[\\/]$/, ''), prefix = value + path.sep
+      const end = value + String.fromCharCode(path.sep.charCodeAt(0) + 1)
+      const outside = db.prepare('SELECT 1 FROM folders WHERE NOT (path=? OR (path>=? AND path<?)) LIMIT 1').get(state.root, prefix, end)
+      if (dataVersion() === version) rootCoversAllFolders = !outside
+      else return !outside
+    }
+    return rootCoversAllFolders
+  }
   function folder(target) {
     const exact = db.prepare('SELECT id,path,dev,ino FROM folders WHERE path=?').get(path.resolve(target))
     if (exact || process.platform !== 'win32') return exact
@@ -222,14 +240,39 @@ function indexReader(filename) {
     const from = options.folderFirst === true ? 'folders d CROSS JOIN files f ON f.folder=d.id' : 'files f JOIN folders d ON d.id=f.folder'
     for (const row of db.prepare(`SELECT ${columns} FROM ${from} WHERE ${where.sql} ORDER BY f.id`).iterate(...where.args)) yield publicFile(row)
   }
-  function *monitorFiles(target = state.root) {
+  function assertTimestampValue(value) {
+    if (typeof value === 'bigint') return
+    if (typeof value === 'string') { BigInt(value); return }
+    throw Error('文件时间格式无效。')
+  }
+  function monitorIdentity(row, directory) {
+    const ino = identityText(row.ino)
+    return ino !== '0' ? `${row.dev}:${ino}:${row.birth}` : 'path:' + path.join(directory, row.name).toLowerCase()
+  }
+  function monitorEntry(folderId, directory, row) {
+    assertTimestampValue(row.mtime); assertTimestampValue(row.ctime)
+    return { folderId, directory, name: row.name, bytes: Number(row.bytes), identity: monitorIdentity(row, directory) }
+  }
+  function *monitorFolderEntries(target = state.root) {
     const where = selection(target)
-    const query = `SELECT f.name,f.bytes,CAST(f.mtime AS TEXT) AS mtime,CAST(f.ctime AS TEXT) AS ctime,CAST(f.birth AS TEXT) AS birth,f.dev,f.ino,d.path AS directory FROM files f JOIN folders d ON d.id=f.folder WHERE ${where.sql} ORDER BY f.id`
-    for (const row of db.prepare(query).iterate(...where.args)) {
-      // Keep the full reader's malformed-time rejection without constructing display timestamps.
-      BigInt(row.mtime); BigInt(row.ctime)
-      const targetPath = path.join(row.directory, row.name), ino = identityText(row.ino)
-      yield { path: targetPath, bytes: Number(row.bytes), identity: ino !== '0' ? `${row.dev}:${ino}:${row.birth}` : 'path:' + targetPath.toLowerCase() }
+    if (key(target) === key(state.root) && where.sql.startsWith('(d.path=? OR')) {
+      const folders = new Map()
+      for (const folderRow of db.prepare('SELECT id,path FROM folders').all()) folders.set(Number(folderRow.id), folderRow.path)
+      const statement = db.prepare('SELECT folder,name,bytes,mtime,ctime,birth,dev,ino FROM files ORDER BY id')
+      statement.setReadBigInts(true)
+      for (const row of statement.iterate()) {
+        const folderId = Number(row.folder), directory = folders.get(folderId)
+        if (directory != null) yield monitorEntry(folderId, directory, row)
+      }
+      return
+    }
+    const statement = db.prepare(`SELECT f.folder,d.path AS directory,f.name,f.bytes,f.mtime,f.ctime,f.birth,f.dev,f.ino FROM files f JOIN folders d ON d.id=f.folder WHERE ${where.sql} ORDER BY f.id`)
+    statement.setReadBigInts(true)
+    for (const row of statement.iterate(...where.args)) yield monitorEntry(Number(row.folder), row.directory, row)
+  }
+  function *monitorFiles(target = state.root) {
+    for (const entry of monitorFolderEntries(target)) {
+      yield { path: path.join(entry.directory, entry.name), bytes: entry.bytes, identity: entry.identity }
     }
   }
   function file(target) {
@@ -277,8 +320,37 @@ function indexReader(filename) {
   function filesByIdentity(id) {
     return db.prepare(`SELECT ${columns} FROM files f JOIN folders d ON d.id=f.folder WHERE f.ino=?`).all(identityBinding(id)).map(publicFile)
   }
+  const BUILTIN_CAPACITY_FILES = Symbol.for('trashvoid.builtinCapacityFiles')
   function *capacityFolders() { yield *db.prepare('SELECT id,parent,path,CAST(mtime AS TEXT) AS mtime FROM folders ORDER BY id').iterate() }
   function *capacityFiles(rootFolderId) { yield *db.prepare('SELECT id,folder,name,bytes,links,CASE WHEN folder=? THEN CAST(mtime AS TEXT) END AS rootMtime,CASE WHEN links>1 THEN dev END AS dev,CASE WHEN links>1 THEN ino END AS ino FROM files ORDER BY id').iterate(rootFolderId ?? null) }
+  capacityFiles[BUILTIN_CAPACITY_FILES] = true
+  let capacityStatements
+  function capacityOps() {
+    if (!capacityStatements) {
+      const colon = process.platform === 'win32' ? " OR instr(name,':')>0" : ''
+      capacityStatements = {
+        bounds: db.prepare('SELECT min(id) AS minId,max(id) AS maxId FROM files'),
+        nextBound: db.prepare('SELECT id FROM files WHERE id>? ORDER BY id LIMIT 1 OFFSET ?'),
+        invalid: db.prepare(`SELECT folder,name,bytes FROM files WHERE id>? AND id<=? AND (typeof(bytes) NOT IN ('integer','real') OR bytes<0 OR name IN ('','.','..') OR instr(name,'/')>0 OR instr(name,char(92))>0 OR instr(name,char(0))>0${colon}) LIMIT 1`),
+        singleLink: db.prepare('SELECT folder,count(*) AS n,sum(bytes) AS b FROM files WHERE id>? AND id<=? AND links<=1 GROUP BY folder'),
+        multiLink: db.prepare('SELECT id,folder,name,bytes,links,dev,ino FROM files WHERE id>? AND id<=? AND links>1 ORDER BY id'),
+        rootFiles: db.prepare('SELECT id,name,bytes,CAST(mtime AS TEXT) AS mtime FROM files WHERE folder=? AND id>? AND id<=? ORDER BY id'),
+        largestAll: db.prepare('SELECT id,folder,name,bytes,links FROM files ORDER BY bytes DESC,id ASC'),
+        largestBounded: db.prepare('SELECT id,folder,name,bytes,links FROM files WHERE id<=? ORDER BY bytes DESC,id ASC')
+      }
+    }
+    return capacityStatements
+  }
+  const capacityBounds = () => capacityOps().bounds.get()
+  const capacityNextBound = (afterId, offset) => capacityOps().nextBound.get(afterId, offset)?.id ?? null
+  const capacityInvalidRow = (afterId, endId) => capacityOps().invalid.get(afterId, endId)
+  const capacitySingleLinkRange = (afterId, endId) => capacityOps().singleLink.all(afterId, endId)
+  const capacityMultiLinkRange = (afterId, endId) => capacityOps().multiLink.all(afterId, endId)
+  const capacityRootFilesRange = (folderId, afterId, endId) => capacityOps().rootFiles.all(folderId, afterId, endId)
+  function *capacityLargestFiles(maxId = null) {
+    const ops = capacityOps()
+    yield *(maxId == null ? ops.largestAll.iterate() : ops.largestBounded.iterate(maxId))
+  }
   let capacityDetails
   function capacityFileDetails(id) {
     capacityDetails ||= db.prepare('SELECT CAST(mtime AS TEXT) AS mtime,CAST(ctime AS TEXT) AS ctime,dev,ino FROM files WHERE id=?')
@@ -298,8 +370,39 @@ function indexReader(filename) {
     const needle = String(query).toLowerCase()
     const size = Math.max(200, Math.min(20000, Math.floor(Number(batch)) || 4000))
     const exact = file(target)
-    const range = exact ? { sql: 'd.path=? AND f.name=?', args: [path.dirname(exact.path), exact.name] } : scope(target)
     const needsSeparator = needle.includes(path.sep)
+    if (!exact && key(target) === key(state.root) && coversAllFolders()) {
+      let matchedFolders = null, folderPrefixes = null
+      if (needle) {
+        matchedFolders = new Set()
+        if (needsSeparator) folderPrefixes = new Map()
+        for (const row of db.prepare('SELECT id,k FROM folders').iterate()) {
+          const prefix = row.k.endsWith(path.sep) ? row.k : row.k + path.sep
+          if (prefix.includes(needle)) matchedFolders.add(row.id)
+          else if (needsSeparator) folderPrefixes.set(row.id, prefix)
+        }
+      }
+      const statement = db.prepare(`SELECT ${needle ? 'id,bytes,folder,name' : 'id,bytes'} FROM files WHERE id>? ORDER BY id LIMIT ${size}`)
+      let cursor = 0, scanned = 0
+      for (;;) {
+        const rows = statement.all(cursor)
+        if (!rows.length) return
+        cursor = rows[rows.length - 1].id
+        for (const row of rows) {
+          if (needle && !matchedFolders.has(row.folder)) {
+            const lowerName = row.name.toLowerCase()
+            if (needsSeparator) {
+              const prefix = folderPrefixes.get(row.folder)
+              if (prefix === undefined || !(prefix + lowerName).includes(needle)) continue
+            } else if (!lowerName.includes(needle)) continue
+          }
+          yield { id: row.id, bytes: row.bytes, scanned: cursor }
+        }
+        scanned += rows.length
+        if (yieldProgress) yield { batchComplete: true, scanned }
+      }
+    }
+    const range = exact ? { sql: 'd.path=? AND f.name=?', args: [path.dirname(exact.path), exact.name] } : scope(target)
     const statement = db.prepare(`SELECT ${needle ? 'f.id,f.bytes,f.folder,d.k AS folderKey,f.name' : 'f.id,f.bytes'} FROM files f JOIN folders d ON d.id=f.folder WHERE ${range.sql} AND f.id>? ORDER BY f.id LIMIT ${size}`)
     const folderCache = needle ? new Map() : null
     let cursor = 0, scanned = 0
@@ -327,15 +430,85 @@ function indexReader(filename) {
       if (yieldProgress) yield { batchComplete: true, scanned }
     }
   }
+  function searchEmptyQueryMinBytes(target = state.root, minBytes = 0) {
+    if (!(minBytes > 0) || file(target) || key(target) !== key(state.root) || !coversAllFolders()) return null
+    const total = db.prepare('SELECT count(*) AS n FROM files').get().n
+    const rows = db.prepare('SELECT id,bytes FROM files WHERE bytes>=?').iterate(minBytes)
+    return { total, rows }
+  }
+  function searchByFtsIds(target = state.root, { fileIds = [], folderIds = [] } = {}) {
+    if (file(target)) return null
+    const wholeRoot = key(target) === key(state.root) && coversAllFolders()
+    let allowedFolders = null
+    if (!wholeRoot) {
+      const range = scope(target)
+      allowedFolders = new Set(db.prepare(`SELECT d.id FROM folders d WHERE ${range.sql}`).all(...range.args).map(r => r.id))
+    }
+    const seen = new Set()
+    const matched = []
+    if (folderIds.length) {
+      const filteredFolders = allowedFolders ? folderIds.filter(id => allowedFolders.has(id)) : folderIds
+      for (let i = 0; i < filteredFolders.length; i += 500) {
+        const chunk = filteredFolders.slice(i, i + 500)
+        const stmt = db.prepare(`SELECT id, bytes FROM files WHERE folder IN (${chunk.map(() => '?').join(',')})`)
+        for (const row of stmt.all(...chunk)) {
+          if (!seen.has(row.id)) { seen.add(row.id); matched.push(row) }
+        }
+      }
+    }
+    if (fileIds.length) {
+      const remaining = seen.size ? fileIds.filter(id => !seen.has(id)) : fileIds
+      for (let i = 0; i < remaining.length; i += 500) {
+        const chunk = remaining.slice(i, i + 500)
+        const stmt = db.prepare(`SELECT id, folder, bytes FROM files WHERE id IN (${chunk.map(() => '?').join(',')})`)
+        for (const row of stmt.all(...chunk)) {
+          if (allowedFolders && !allowedFolders.has(row.folder)) continue
+          if (!seen.has(row.id)) { seen.add(row.id); matched.push({ id: row.id, bytes: row.bytes }) }
+        }
+      }
+    }
+    const total = Number(state.files) || db.prepare('SELECT count(*) AS n FROM files').get().n
+    return { total, rows: matched }
+  }
   function page(target = state.root, options = {}) {
     db.exec('BEGIN')
     let success = false
     try {
-    const where = selection(target, options)
+    const queryText = String(options.query || '')
+    const lo = Math.max(0, Math.floor(options.minBytes ?? 0))
+    const hi = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(options.maxBytes ?? Number.MAX_SAFE_INTEGER))
     const offset = Math.max(0, Number.isSafeInteger(options.offset) ? options.offset : 0)
     const limit = Math.max(1, Math.min(200, Number.isSafeInteger(options.limit) ? options.limit : 50))
-    const version = dataVersion(), countKey = JSON.stringify([where.sql, where.args])
-    if (version !== countVersion) { counts.clear(); countVersion = version }
+    const version = dataVersion()
+    const wholeRootFast = !queryText && key(target) === key(state.root) && !file(target) && coversAllFolders(version)
+    if (wholeRootFast) {
+      const unbounded = lo <= 0 && hi >= Number.MAX_SAFE_INTEGER
+      const countKey = JSON.stringify(['root-fast', lo, hi])
+      let total = counts.get(countKey)
+      if (total === undefined) {
+        total = unbounded
+          ? db.prepare('SELECT count(*) AS n FROM files').get().n
+          : db.prepare('SELECT count(*) AS n FROM files WHERE bytes>=? AND bytes<=?').get(lo, hi).n
+        if (dataVersion() === version) {
+          if (counts.size >= 32) counts.clear()
+          counts.set(countKey, total)
+        }
+      }
+      const take = Math.min(limit, Math.max(0, total - offset))
+      if (!take) { success = true; return { items: [], total, offset, limit } }
+      const reverse = offset > total / 2
+      const order = reverse ? 'bytes ASC,id DESC' : 'bytes DESC,id'
+      const skip = reverse ? total - offset - take : offset
+      const sql = unbounded
+        ? `WITH chosen AS MATERIALIZED (SELECT id,bytes FROM files ORDER BY ${order} LIMIT ? OFFSET ?) SELECT ${columns} FROM chosen c JOIN files f ON f.id=c.id JOIN folders d ON d.id=f.folder ORDER BY c.bytes DESC,c.id`
+        : `WITH chosen AS MATERIALIZED (SELECT id,bytes FROM files WHERE bytes>=? AND bytes<=? ORDER BY ${order} LIMIT ? OFFSET ?) SELECT ${columns} FROM chosen c JOIN files f ON f.id=c.id JOIN folders d ON d.id=f.folder ORDER BY c.bytes DESC,c.id`
+      const items = db.prepare(sql).all(...(unbounded ? [take, skip] : [lo, hi, take, skip])).map(publicFile)
+      success = true
+      return { items, total, offset, limit }
+    }
+    const where = selection(target, options)
+    const countKey = JSON.stringify([where.sql, where.args])
+    if (version !== countVersion) { counts.clear(); rootCoversAllFolders = null; countVersion = version }
     let total = counts.get(countKey)
     if (total === undefined) {
       total = db.prepare(`SELECT count(*) AS n FROM files f JOIN folders d ON d.id=f.folder WHERE ${where.sql}`).get(...where.args).n
@@ -357,6 +530,16 @@ function indexReader(filename) {
   function nextPage(target, { offset, limit, afterBytes, afterId, total }) {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
       !Number.isSafeInteger(afterBytes) || afterBytes < 0 || !Number.isSafeInteger(afterId) || afterId < 1 || !Number.isSafeInteger(total) || total < 0) throw Error('分页位置无效。')
+    if (key(target) === key(state.root) && !file(target) && coversAllFolders()) {
+      const items = db.prepare(`WITH chosen AS MATERIALIZED (
+        SELECT id,bytes FROM files WHERE bytes=? AND id>?
+        UNION ALL
+        SELECT id,bytes FROM files WHERE bytes>=0 AND bytes<?
+        ORDER BY 2 DESC,1 LIMIT ?
+      ) SELECT ${columns} FROM chosen c JOIN files f ON f.id=c.id JOIN folders d ON d.id=f.folder ORDER BY c.bytes DESC,c.id`)
+        .all(afterBytes, afterId, afterBytes, limit).map(publicFile)
+      return { items, total, offset, limit }
+    }
     const range = scope(target)
     const items = db.prepare(`WITH chosen AS MATERIALIZED (
       SELECT f.id,f.bytes FROM files f JOIN folders d ON d.id=f.folder WHERE ${range.sql} AND f.bytes=? AND f.id>?
@@ -370,6 +553,16 @@ function indexReader(filename) {
   function previousPage(target, { offset, limit, beforeBytes, beforeId, total }) {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
       !Number.isSafeInteger(beforeBytes) || beforeBytes < 0 || !Number.isSafeInteger(beforeId) || beforeId < 1 || !Number.isSafeInteger(total) || total < 0) throw Error('分页位置无效。')
+    if (key(target) === key(state.root) && !file(target) && coversAllFolders()) {
+      const items = db.prepare(`WITH chosen AS MATERIALIZED (
+        SELECT id,bytes FROM files WHERE bytes=? AND id<?
+        UNION ALL
+        SELECT id,bytes FROM files WHERE bytes>? AND bytes<=?
+        ORDER BY 2 ASC,1 DESC LIMIT ?
+      ) SELECT ${columns} FROM chosen c JOIN files f ON f.id=c.id JOIN folders d ON d.id=f.folder ORDER BY c.bytes DESC,c.id`)
+        .all(beforeBytes, beforeId, beforeBytes, Number.MAX_SAFE_INTEGER, limit).map(publicFile)
+      return { items, total, offset, limit }
+    }
     const range = scope(target)
     const items = db.prepare(`WITH chosen AS MATERIALIZED (
       SELECT f.id,f.bytes FROM files f JOIN folders d ON d.id=f.folder WHERE ${range.sql} AND f.bytes=? AND f.id<?
@@ -510,7 +703,7 @@ function indexReader(filename) {
       return flags
     } catch (error) { db.exec('ROLLBACK'); throw error }
   }
-  return { state, files, monitorFiles, file, fileById, filesByIds, pathsByIds, folderByIdentity, filesByIdentity, capacityFolders, capacityFiles, capacityFileDetails, references, referenceSelection: selection, searchFiles, page, nextPage, previousPage,
+  return { state, files, monitorFiles, monitorFolderEntries, file, fileById, filesByIds, pathsByIds, folderByIdentity, filesByIdentity, capacityFolders, capacityFiles, capacityFileDetails, capacityBounds, capacityNextBound, capacityInvalidRow, capacitySingleLinkRange, capacityMultiLinkRange, capacityRootFilesRange, capacityLargestFiles, references, referenceSelection: selection, referenceScope: scope, searchFiles, searchEmptyQueryMinBytes, searchByFtsIds, page, nextPage, previousPage,
     dataVersion,
     children, capacityDirectoryFiles, measure, stat, directoryFlags, issues: () => db.prepare('SELECT path,code FROM issues ORDER BY path').all(), close: () => { readerClosed = true; if (capacityOrder) capacityOrder.cancelled = true; db.close() } }
 }

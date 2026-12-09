@@ -440,3 +440,26 @@ test('A locked record after an OS removal cannot keep serving a vanished file', 
   assert.equal(await index.read(f.root, reader => reader.file(target)), null)
   assert.equal(scans, 2, 'only a freshly revalidated generation can serve new consumers after a failed update')
 })
+
+test('Whole-root page fast-path matches filtered ordering and falls back safely if out-of-root rows exist', async t => {
+  const f = await fixture(t), filename = path.join(f.base, 'fast-page.sqlite')
+  const { indexWriter } = require('./unified-index-store')
+  const stat = { size: 10n, dev: 1n, ino: 1n, nlink: 1n, mtimeNs: 1n, ctimeNs: 1n, birthtimeNs: 1n }
+  const writer = indexWriter(filename)
+  const insideDir = writer.directory(f.root, stat)
+  const outsideDir = writer.directory(path.join(f.base, 'outside'), stat)
+  for (let i = 0; i < 6; i++) writer.file(path.join(f.root, `in-${i}.bin`), { ...stat, size: BigInt(10 + i), ino: BigInt(i + 2) }, insideDir)
+  writer.file(path.join(f.base, 'outside', 'huge.bin'), { ...stat, size: 9999n, ino: 100n }, outsideDir)
+  writer.finish({ root: f.root, files: 6, partial: false })
+  const reader = indexReader(filename)
+  try {
+    const page = reader.page(f.root, { offset: 0, limit: 10 })
+    assert.equal(page.total, 6)
+    assert.equal(page.items.length, 6)
+    assert.ok(page.items.every(item => item.path.startsWith(f.root)))
+    const next = reader.nextPage(f.root, { offset: 2, limit: 2, total: 6, afterBytes: page.items[1].bytes, afterId: Number(page.items[1].id) })
+    assert.deepEqual(next.items, page.items.slice(2, 4))
+    const prev = reader.previousPage(f.root, { offset: 0, limit: 2, total: 6, beforeBytes: next.items[0].bytes, beforeId: Number(next.items[0].id) })
+    assert.deepEqual(prev.items, page.items.slice(0, 2))
+  } finally { reader.close() }
+})

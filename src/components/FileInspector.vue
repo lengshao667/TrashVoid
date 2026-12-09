@@ -36,6 +36,8 @@ function itemSize(item) {
   }
   const bytes = item.folderBytes ?? item.folderOverview?.bytes
   if (bytes == null) return '文件夹 · 大小未统计'
+  const subdirs = item.folderOverview?.folderCount || 0
+  if (bytes === 0 && subdirs > 0) return `含 ${subdirs} 个子目录 · 当前层无直接文件`
   const partial = item.folderBytesPartial ?? item.folderOverview?.partial
   return `${size(bytes)} · 当前层${partial ? '至少' : ''}`
 }

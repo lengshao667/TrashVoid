@@ -373,3 +373,27 @@ test('Large file pages preserve ties and random offsets, and reject a changed sn
   await assert.rejects(session.getPage(target), /变化/)
   await session.dispose(); assert.equal(session.isLive(), false)
 })
+
+test('SQLite aggregation validates malformed stored names/sizes and deduplicates large hardlink candidates', async t => {
+  const { root, filename } = await fixture(t), stat = await fs.lstat(root, { bigint: true })
+  const writer = indexWriter(filename), rootId = writer.directory(root, stat)
+  const shared = { ...stat, size: 50000n, nlink: 2n, dev: 1n, ino: 9001n }
+  writer.file(path.join(root, 'big-a.bin'), shared, rootId)
+  writer.file(path.join(root, 'big-b.bin'), shared, rootId)
+  writer.file(path.join(root, 'other.bin'), { ...stat, size: 20000n, nlink: 1n, dev: 1n, ino: 9002n }, rootId)
+  writer.finish({ root, rootIdentity: stamp(stat), files: 3, partial: false })
+  const reader = indexReader(filename); resources.get(t).push(() => reader.close())
+  const summary = await scanIndexedCapacity(reader, root, { storageProbe: probe })
+  assert.equal(summary.bytes, 70000)
+  assert.equal(summary.duplicateLinks, 1)
+  assert.deepEqual(summary.largeCandidates.map(c => [c.name, c.bytes]), [['big-a.bin', 50000], ['other.bin', 20000]])
+  assert.equal(summary.candidateStats.observedFiles, 2)
+
+  const badDb = require('./unified-index-store').openIndex(filename, { readOnly: false })
+  try { badDb.prepare('UPDATE files SET name=? WHERE id=1').run('..\\escape.bin') } finally { badDb.close() }
+  await assert.rejects(scanIndexedCapacity(reader, root, { storageProbe: probe }), /超出所属目录/)
+
+  const negDb = require('./unified-index-store').openIndex(filename, { readOnly: false })
+  try { negDb.prepare('UPDATE files SET name=?,bytes=-1 WHERE id=1').run('valid.bin') } finally { negDb.close() }
+  await assert.rejects(scanIndexedCapacity(reader, root, { storageProbe: probe }), /大小记录无效/)
+})

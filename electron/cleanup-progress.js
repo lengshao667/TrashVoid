@@ -1,5 +1,5 @@
 function createCleanupProgress(send) {
-  let started = false, pending, timer, closed = false
+  let started = false, lastPhase = null, pending, timer, closed = false
   function flush() {
     clearTimeout(timer); timer = undefined
     if (!pending) return
@@ -10,7 +10,12 @@ function createCleanupProgress(send) {
     update(value) {
       if (closed) return
       pending = value
-      if (!started || (value.total > 0 && value.completed >= value.total)) {
+      const phaseChanged = Boolean(value.phase && value.phase !== lastPhase)
+      if (value.phase) lastPhase = value.phase
+      const isComplete = value.percent != null
+        ? value.percent >= 100
+        : (value.total > 0 && value.completed >= value.total)
+      if (!started || phaseChanged || isComplete) {
         started = true; flush(); return
       }
       if (!timer) timer = setTimeout(flush, 120)

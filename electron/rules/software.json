@@ -976,6 +976,1128 @@
           "%APPDATA%\\Tencent\\QQ\\Msg2.0"
         ]
       }
+    },
+    {
+      "id": "cursor.web-cache",
+      "revision": 1,
+      "label": "Cursor 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Cursor\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Cursor.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Cursor 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Cursor 时会按需重新加载。",
+      "plainSummary": "这是 Cursor 的界面缓存，建议关闭 Cursor 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "Cursor Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.cursor.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Cursor",
+        "versionRange": "Windows 桌面版（Cursor\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Cursor\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Cursor\\User\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "cursor.code-cache",
+      "revision": 1,
+      "label": "Cursor 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Cursor\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Cursor.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Cursor 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Cursor 时会按需重新编译。",
+      "plainSummary": "这是 Cursor 的脚本编译缓存，建议关闭 Cursor 后清理，不影响个人数据。",
+      "source": {
+        "name": "Cursor Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.cursor.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Cursor",
+        "versionRange": "Windows 桌面版（Cursor\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Cursor\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Cursor\\User\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "cursor.gpu-cache",
+      "revision": 1,
+      "label": "Cursor 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Cursor\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Cursor.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Cursor 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Cursor 时会自动重新生成。",
+      "plainSummary": "这是 Cursor 的界面图形缓存，建议关闭 Cursor 后清理，不影响个人数据。",
+      "source": {
+        "name": "Cursor Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.cursor.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Cursor",
+        "versionRange": "Windows 桌面版（Cursor\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Cursor\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Cursor\\User\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "windsurf.web-cache",
+      "revision": 1,
+      "label": "Windsurf 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Windsurf\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Windsurf.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Windsurf 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Windsurf 时会按需重新加载。",
+      "plainSummary": "这是 Windsurf 的界面缓存，建议关闭 Windsurf 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "Windsurf Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://windsurf.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windsurf",
+        "versionRange": "Windows 桌面版（Windsurf\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Windsurf\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Windsurf\\User\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "windsurf.code-cache",
+      "revision": 1,
+      "label": "Windsurf 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Windsurf\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Windsurf.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Windsurf 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Windsurf 时会按需重新编译。",
+      "plainSummary": "这是 Windsurf 的脚本编译缓存，建议关闭 Windsurf 后清理，不影响个人数据。",
+      "source": {
+        "name": "Windsurf Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://windsurf.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windsurf",
+        "versionRange": "Windows 桌面版（Windsurf\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Windsurf\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Windsurf\\User\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "windsurf.gpu-cache",
+      "revision": 1,
+      "label": "Windsurf 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Windsurf\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Windsurf.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Windsurf 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Windsurf 时会自动重新生成。",
+      "plainSummary": "这是 Windsurf 的界面图形缓存，建议关闭 Windsurf 后清理，不影响个人数据。",
+      "source": {
+        "name": "Windsurf Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://windsurf.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Windsurf",
+        "versionRange": "Windows 桌面版（Windsurf\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Windsurf\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Windsurf\\User\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "claude.web-cache",
+      "revision": 1,
+      "label": "Claude Desktop 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Claude\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Claude.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Claude Desktop 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Claude Desktop 时会按需重新加载。",
+      "plainSummary": "这是 Claude Desktop 的界面缓存，建议关闭 Claude Desktop 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "Claude Desktop Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://claude.ai/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Claude Desktop",
+        "versionRange": "Windows 桌面版（Claude\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Claude\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Claude\\claude_desktop_config.json"
+        ]
+      }
+    },
+    {
+      "id": "claude.code-cache",
+      "revision": 1,
+      "label": "Claude Desktop 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Claude\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Claude.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Claude Desktop 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Claude Desktop 时会按需重新编译。",
+      "plainSummary": "这是 Claude Desktop 的脚本编译缓存，建议关闭 Claude Desktop 后清理，不影响个人数据。",
+      "source": {
+        "name": "Claude Desktop Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://claude.ai/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Claude Desktop",
+        "versionRange": "Windows 桌面版（Claude\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Claude\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Claude\\claude_desktop_config.json"
+        ]
+      }
+    },
+    {
+      "id": "claude.gpu-cache",
+      "revision": 1,
+      "label": "Claude Desktop 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Claude\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Claude.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Claude Desktop 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Claude Desktop 时会自动重新生成。",
+      "plainSummary": "这是 Claude Desktop 的界面图形缓存，建议关闭 Claude Desktop 后清理，不影响个人数据。",
+      "source": {
+        "name": "Claude Desktop Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://claude.ai/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Claude Desktop",
+        "versionRange": "Windows 桌面版（Claude\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Claude\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Claude\\claude_desktop_config.json"
+        ]
+      }
+    },
+    {
+      "id": "obsidian.web-cache",
+      "revision": 1,
+      "label": "Obsidian 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\obsidian\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Obsidian.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Obsidian 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Obsidian 时会按需重新加载。",
+      "plainSummary": "这是 Obsidian 的界面缓存，建议关闭 Obsidian 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "Obsidian Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://obsidian.md/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Obsidian",
+        "versionRange": "Windows 桌面版（obsidian\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\obsidian\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\obsidian\\obsidian.json"
+        ]
+      }
+    },
+    {
+      "id": "obsidian.code-cache",
+      "revision": 1,
+      "label": "Obsidian 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\obsidian\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Obsidian.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Obsidian 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Obsidian 时会按需重新编译。",
+      "plainSummary": "这是 Obsidian 的脚本编译缓存，建议关闭 Obsidian 后清理，不影响个人数据。",
+      "source": {
+        "name": "Obsidian Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://obsidian.md/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Obsidian",
+        "versionRange": "Windows 桌面版（obsidian\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\obsidian\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\obsidian\\obsidian.json"
+        ]
+      }
+    },
+    {
+      "id": "obsidian.gpu-cache",
+      "revision": 1,
+      "label": "Obsidian 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\obsidian\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Obsidian.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Obsidian 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Obsidian 时会自动重新生成。",
+      "plainSummary": "这是 Obsidian 的界面图形缓存，建议关闭 Obsidian 后清理，不影响个人数据。",
+      "source": {
+        "name": "Obsidian Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://obsidian.md/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Obsidian",
+        "versionRange": "Windows 桌面版（obsidian\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\obsidian\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\obsidian\\obsidian.json"
+        ]
+      }
+    },
+    {
+      "id": "figma.web-cache",
+      "revision": 1,
+      "label": "Figma 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Figma\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Figma.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Figma 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Figma 时会按需重新加载。",
+      "plainSummary": "这是 Figma 的界面缓存，建议关闭 Figma 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "Figma Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.figma.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Figma",
+        "versionRange": "Windows 桌面版（Figma\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Figma\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Figma\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "figma.code-cache",
+      "revision": 1,
+      "label": "Figma 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Figma\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Figma.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Figma 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Figma 时会按需重新编译。",
+      "plainSummary": "这是 Figma 的脚本编译缓存，建议关闭 Figma 后清理，不影响个人数据。",
+      "source": {
+        "name": "Figma Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.figma.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Figma",
+        "versionRange": "Windows 桌面版（Figma\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Figma\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Figma\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "figma.gpu-cache",
+      "revision": 1,
+      "label": "Figma 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Figma\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Figma.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Figma 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Figma 时会自动重新生成。",
+      "plainSummary": "这是 Figma 的界面图形缓存，建议关闭 Figma 后清理，不影响个人数据。",
+      "source": {
+        "name": "Figma Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.figma.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Figma",
+        "versionRange": "Windows 桌面版（Figma\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Figma\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Figma\\settings.json"
+        ]
+      }
+    },
+    {
+      "id": "postman.web-cache",
+      "revision": 1,
+      "label": "Postman 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Postman\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Postman.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Postman 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Postman 时会按需重新加载。",
+      "plainSummary": "这是 Postman 的界面缓存，建议关闭 Postman 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "Postman Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.postman.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Postman",
+        "versionRange": "Windows 桌面版（Postman\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Postman\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Postman\\IndexedDB\\postman.ldb"
+        ]
+      }
+    },
+    {
+      "id": "postman.code-cache",
+      "revision": 1,
+      "label": "Postman 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Postman\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Postman.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Postman 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Postman 时会按需重新编译。",
+      "plainSummary": "这是 Postman 的脚本编译缓存，建议关闭 Postman 后清理，不影响个人数据。",
+      "source": {
+        "name": "Postman Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.postman.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Postman",
+        "versionRange": "Windows 桌面版（Postman\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Postman\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Postman\\IndexedDB\\postman.ldb"
+        ]
+      }
+    },
+    {
+      "id": "postman.gpu-cache",
+      "revision": 1,
+      "label": "Postman 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Postman\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Postman.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Postman 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Postman 时会自动重新生成。",
+      "plainSummary": "这是 Postman 的界面图形缓存，建议关闭 Postman 后清理，不影响个人数据。",
+      "source": {
+        "name": "Postman Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.postman.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Postman",
+        "versionRange": "Windows 桌面版（Postman\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Postman\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Postman\\IndexedDB\\postman.ldb"
+        ]
+      }
+    },
+    {
+      "id": "slack.web-cache",
+      "revision": 1,
+      "label": "Slack 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Slack\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "slack.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Slack 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Slack 时会按需重新加载。",
+      "plainSummary": "这是 Slack 的界面缓存，建议关闭 Slack 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "Slack Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://slack.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Slack",
+        "versionRange": "Windows 桌面版（Slack\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Slack\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Slack\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "slack.code-cache",
+      "revision": 1,
+      "label": "Slack 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Slack\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "slack.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Slack 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Slack 时会按需重新编译。",
+      "plainSummary": "这是 Slack 的脚本编译缓存，建议关闭 Slack 后清理，不影响个人数据。",
+      "source": {
+        "name": "Slack Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://slack.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Slack",
+        "versionRange": "Windows 桌面版（Slack\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Slack\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Slack\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "slack.gpu-cache",
+      "revision": 1,
+      "label": "Slack 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Slack\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "slack.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Slack 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Slack 时会自动重新生成。",
+      "plainSummary": "这是 Slack 的界面图形缓存，建议关闭 Slack 后清理，不影响个人数据。",
+      "source": {
+        "name": "Slack Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://slack.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Slack",
+        "versionRange": "Windows 桌面版（Slack\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Slack\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Slack\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "github-desktop.web-cache",
+      "revision": 1,
+      "label": "GitHub Desktop 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\GitHub Desktop\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "GitHubDesktop.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "GitHub Desktop 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 GitHub Desktop 时会按需重新加载。",
+      "plainSummary": "这是 GitHub Desktop 的界面缓存，建议关闭 GitHub Desktop 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "本机安装的 GitHub Desktop 目录结构核对（%APPDATA%\\GitHub Desktop）",
+        "url": "https://desktop.github.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "GitHub Desktop",
+        "versionRange": "Windows 桌面版（GitHub Desktop\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\GitHub Desktop\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\GitHub Desktop\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "github-desktop.code-cache",
+      "revision": 1,
+      "label": "GitHub Desktop 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\GitHub Desktop\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "GitHubDesktop.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "GitHub Desktop 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 GitHub Desktop 时会按需重新编译。",
+      "plainSummary": "这是 GitHub Desktop 的脚本编译缓存，建议关闭 GitHub Desktop 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的 GitHub Desktop 目录结构核对（%APPDATA%\\GitHub Desktop）",
+        "url": "https://desktop.github.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "GitHub Desktop",
+        "versionRange": "Windows 桌面版（GitHub Desktop\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\GitHub Desktop\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\GitHub Desktop\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "github-desktop.gpu-cache",
+      "revision": 1,
+      "label": "GitHub Desktop 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\GitHub Desktop\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "GitHubDesktop.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "GitHub Desktop 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 GitHub Desktop 时会自动重新生成。",
+      "plainSummary": "这是 GitHub Desktop 的界面图形缓存，建议关闭 GitHub Desktop 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的 GitHub Desktop 目录结构核对（%APPDATA%\\GitHub Desktop）",
+        "url": "https://desktop.github.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "GitHub Desktop",
+        "versionRange": "Windows 桌面版（GitHub Desktop\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\GitHub Desktop\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\GitHub Desktop\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "epic.web-cache",
+      "revision": 1,
+      "label": "Epic Games 网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "EpicGamesLauncher.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Epic Games 启动器商城与社区页面保存的网页缓存。",
+      "result": "不影响已安装的游戏、存档和账号，重新打开启动器时会重新加载商城页面。",
+      "plainSummary": "这是 Epic Games 启动器的商城网页缓存，关闭启动器后可清理，不影响游戏和存档。",
+      "source": {
+        "name": "Epic Games 官方清理启动器网页缓存指南",
+        "url": "https://www.epicgames.com/help/en-US/c-Category_EpicGamesStore/c-EpicGamesStore_LauncherSupport/how-do-i-clear-the-launcher-cache-on-pc-a000086197",
+        "license": "TrashVoid rule; Epic Games support referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Epic Games Launcher",
+        "versionRange": "Saved\\webcache 目录布局",
+        "method": "官方文档路径核对、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache\\Cache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\Windows\\GameUserSettings.ini"
+        ]
+      }
+    },
+    {
+      "id": "epic.web-cache-4430",
+      "revision": 1,
+      "label": "Epic Games 网页缓存（4430）",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache_4430",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "EpicGamesLauncher.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "新版 Epic Games 启动器商城与页面保存的 CEF 网页缓存。",
+      "result": "不影响已安装的游戏、存档和账号，重新打开启动器时会重新加载商城页面。",
+      "plainSummary": "这是新版 Epic Games 启动器的网页缓存，关闭启动器后可清理，不影响游戏和存档。",
+      "source": {
+        "name": "Epic Games 官方清理启动器网页缓存指南",
+        "url": "https://www.epicgames.com/help/en-US/c-Category_EpicGamesStore/c-EpicGamesStore_LauncherSupport/how-do-i-clear-the-launcher-cache-on-pc-a000086197",
+        "license": "TrashVoid rule; Epic Games support referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Epic Games Launcher",
+        "versionRange": "Saved\\webcache_4430 目录布局",
+        "method": "官方文档路径核对、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache_4430\\Cache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Config\\Windows\\GameUserSettings.ini"
+        ]
+      }
+    },
+    {
+      "id": "battlenet.browser-cache",
+      "revision": 1,
+      "label": "战网客户端网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Battle.net\\BrowserCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Battle.net.exe",
+        "Agent.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "暴雪战网桌面客户端加载新闻、商城与社区页面保存的网页缓存。",
+      "result": "不影响已安装的游戏本体、存档和登录配置，重新打开战网后会重新加载页面。",
+      "plainSummary": "这是战网客户端的网页缓存，关闭战网后可清理，不影响游戏文件。",
+      "source": {
+        "name": "Blizzard Support：删除战网缓存文件说明",
+        "url": "https://us.battle.net/support/en/article/34721",
+        "license": "TrashVoid rule; Blizzard support referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Battle.net",
+        "versionRange": "Windows 桌面版（BrowserCache）",
+        "method": "官方文档路径核对、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Battle.net\\BrowserCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Battle.net\\Battle.net.config"
+        ]
+      }
+    },
+    {
+      "id": "riot.web-cache",
+      "revision": 1,
+      "label": "拳头客户端网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Riot Games\\Riot Client\\Data\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "RiotClientServices.exe",
+        "RiotClientUx.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Riot Client 启动器加载游戏资讯与商店页面保存的本地缓存。",
+      "result": "不影响已安装的游戏与账号配置，下次启动时会重新加载页面资源。",
+      "plainSummary": "这是拳头客户端的网页缓存，关闭客户端后可清理，不影响游戏本体。",
+      "source": {
+        "name": "Riot Games 客户端缓存目录结构核对",
+        "url": "https://www.riotgames.com/",
+        "license": "TrashVoid rule; verified client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Riot Client",
+        "versionRange": "Windows 客户端（Data\\Cache）",
+        "method": "正反路径样本核对、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Riot Games\\Riot Client\\Data\\Cache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Riot Games\\Riot Client\\Config\\RiotClientSettings.yaml"
+        ]
+      }
     }
   ]
 }

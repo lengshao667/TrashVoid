@@ -510,3 +510,39 @@ test('A skipped file keeps its original bytes on disk', async t => {
   assert.equal(result.results[0].status, 'skipped')
   assert.equal(await fsp.readFile(items[0].path, 'utf8'), 'cache')
 })
+
+test('Multi-directory validation and bundled recycle emit monotonic preparing and moving stage progress', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'tv-cleanup-stage-progress-'))
+  t.after(() => fsp.rm(root, { recursive: true, force: true }))
+  const { fileIdentity, statTimeMs } = require('./file-operation-guard')
+  const { recycleQueuedFiles } = require('./recycle-bundle')
+  const stagingBase = path.join(root, 'staging')
+  const items = []
+  for (let d = 0; d < 4; d++) {
+    const dir = path.join(root, 'rule', `sub-${d}`)
+    await fsp.mkdir(dir, { recursive: true })
+    for (let f = 0; f < 5; f++) {
+      const target = path.join(dir, `file-${f}.tmp`)
+      await fsp.writeFile(target, 'cached-bytes')
+      const stat = await fsp.lstat(target, { bigint: true })
+      items.push({ id: `${d}-${f}`, name: `file-${f}.tmp`, path: target, ruleRoot: path.join(root, 'rule'),
+        risk: 'safe', type: 'cache', itemKind: 'file', bytes: Number(stat.size), mtimeMs: statTimeMs(stat), fileIdentity: fileIdentity(stat) })
+    }
+  }
+  const stages = [], itemEvents = []
+  const result = await trashSafeItems(items, async () => assert.fail('single recycle fallback must not run'), entry => itemEvents.push(entry), {
+    onStageProgress: event => stages.push(event),
+    bundleRecycle: (queued, opts) => recycleQueuedFiles(queued, {
+      stagingBase,
+      recycleDirectory: async candidate => { await fsp.rm(candidate.path, { recursive: true, force: true }); return 'recycled' },
+      recycleBatch: async chunk => chunk.map(() => 'recycled'),
+      onProgress: opts?.onProgress
+    })
+  })
+  assert.equal(result.count, 20)
+  assert.equal(itemEvents.length, 20)
+  assert.ok(stages.some(e => e.phase === 'preparing' && e.completed > 0 && e.completed <= 20 && e.percent >= 20 && e.percent <= 55))
+  assert.ok(stages.some(e => e.phase === 'moving' && e.percent > 55 && e.percent <= 95))
+  assert.equal(itemEvents.at(-1).percent, 100)
+  for (let i = 1; i < stages.length; i++) assert.ok(stages[i].percent >= stages[i - 1].percent, 'preparing/moving stage percent must be monotonic')
+})

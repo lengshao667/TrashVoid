@@ -1,4 +1,5 @@
 const fs = require('node:fs/promises')
+const path = require('node:path')
 const { openMonitorDatabase, beginSnapshot, finishSnapshot, insideMatcher } = require('./disk-monitor-store')
 
 async function scanIndexedMonitor(index, options) {
@@ -23,17 +24,50 @@ async function compareIndexedSnapshot({ snapshot, root, database, excluded = [],
     let files = 0, processed = 0, directories = snapshot.state.directories
     const totalFiles = Number(snapshot.state.files) || 0
     // The record database changes on every scan. It is app bookkeeping, not user growth.
-    const internalRecords = require('node:path').dirname(snapshot.filename)
-    const excludedPath = insideMatcher([internalRecords, ...excluded])
-    for (const row of reader.monitorFiles(root)) {
+    const internalRecords = path.dirname(snapshot.filename)
+    const excludedList = [internalRecords, ...excluded]
+    const excludedPath = insideMatcher(excludedList)
+    const normalizePath = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
+    const excludedAncestors = new Set()
+    for (const target of excludedList) {
+      let cursor = path.dirname(normalizePath(target))
+      while (cursor) {
+        excludedAncestors.add(cursor)
+        const parent = path.dirname(cursor)
+        if (parent === cursor) break
+        cursor = parent
+      }
+    }
+    const folderDecision = new Map()
+    const folderTargetId = new Map()
+    let lastProgress = 0
+    for (const row of reader.monitorFolderEntries(root)) {
       check()
       processed++
-      if (!excludedPath(row.path)) { record(row.path, row.bytes, row.identity); files++ }
-      if (processed % 256 === 0) {
-        onProgress({ phase: '正在比较上次记录', files, directories, workDone: processed, workTotal: totalFiles, unreadable: unknown.length })
+      let mode = folderDecision.get(row.folderId)
+      if (mode === undefined) {
+        mode = excludedPath(row.directory) ? 2 : excludedAncestors.has(normalizePath(row.directory)) ? 1 : 0
+        folderDecision.set(row.folderId, mode)
+      }
+      if (mode === 0 || (mode === 1 && !excludedPath(path.join(row.directory, row.name)))) {
+        let dstId = folderTargetId.get(row.folderId)
+        if (dstId === undefined) {
+          dstId = record.resolveFolder(row.directory)
+          folderTargetId.set(row.folderId, dstId)
+        }
+        record.entryById(dstId, row.name, row.bytes, row.identity)
+        files++
+      }
+      if (processed === 256 || processed % 4096 === 0) {
+        const now = Date.now()
+        if (processed === 256 || now - lastProgress >= 80) {
+          lastProgress = now
+          onProgress({ phase: '正在比较上次记录', files, directories, workDone: processed, workTotal: totalFiles, unreadable: unknown.length })
+        }
         await new Promise(resolve => setImmediate(resolve))
       }
     }
+    record.flush()
     check()
     let usedBytes = null
     try { const stat = await fs.statfs(root); usedBytes = Math.max(0, (Number(stat.blocks) - Number(stat.bavail)) * Number(stat.bsize)) } catch {}

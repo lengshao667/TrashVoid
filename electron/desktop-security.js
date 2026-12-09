@@ -85,12 +85,13 @@ function secureWindow(window, { trustedPage, openExternal }) {
   window.webContents.session.setPermissionCheckHandler(() => false)
 }
 
-function lockGuiInstance(app, { scheduled = false, window, restoreWindow }) {
+function lockGuiInstance(app, { scheduled = false, backgroundArgument, window, restoreWindow }) {
   // Task Scheduler launches a separate, windowless operation; leave its existing behaviour
   // intact. This lock prevents multiple interactive TV windows from running concurrently.
   if (scheduled) return true
   if (!app.requestSingleInstanceLock()) { app.quit(); return false }
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, args) => {
+    if (backgroundArgument && args?.includes(backgroundArgument)) return
     const current = window()
     if (!current || current.isDestroyed()) { restoreWindow?.(); return }
     if (current.isMinimized()) current.restore()

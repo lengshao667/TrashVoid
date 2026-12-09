@@ -7,7 +7,7 @@ const { inside, key } = require('./unified-index-store')
 const { scanScopes } = require('./scoped-index-scan')
 const { createScanTaskQueue } = require('./scan-task-queue')
 
-function createScopedRuntime({ directory, legacyDirectory, readerProfileDirectory, storageRoots = () => [], onProgress = () => {}, onBackgroundError = () => {}, scan = workerScan,
+function createScopedRuntime({ directory, legacyDirectory, readerProfileDirectory, derivedCacheDirectory, storageRoots = () => [], onProgress = () => {}, onBackgroundError = () => {}, scan = workerScan,
   changeJournalFactory = () => require('./windows-change-journal').createChangeJournal() } = {}) {
   const context = new AsyncLocalStorage(), records = new Map(), analyses = new Map(), tasks = new Map(), latestTasks = new Map()
   let backgroundUpdates = Promise.resolve(), backgroundCount = 0
@@ -23,7 +23,8 @@ function createScopedRuntime({ directory, legacyDirectory, readerProfileDirector
     phase: value.state === 'waiting' ? '等待当前扫描结束' : value.state === 'finished' ? '范围分析已结束' : value.state === 'stopped' ? '本次检查已停止' : value.state === 'failed' ? '本次检查未完成' : '正在检查所选范围' }) })
   const location = () => typeof directory === 'function' ? directory() : directory
   const legacyLocation = () => typeof legacyDirectory === 'function' ? legacyDirectory() : legacyDirectory
-  const excludedLocations = () => [location(), legacyLocation(), typeof readerProfileDirectory === 'function' ? readerProfileDirectory() : readerProfileDirectory].filter(Boolean).map(value => path.resolve(value))
+  const derivedCacheLocation = () => typeof derivedCacheDirectory === 'function' ? derivedCacheDirectory() : derivedCacheDirectory
+  const excludedLocations = () => [location(), legacyLocation(), typeof readerProfileDirectory === 'function' ? readerProfileDirectory() : readerProfileDirectory, derivedCacheLocation()].filter(Boolean).map(value => path.resolve(value))
   const recordName = /^(?:(?:snapshot|analysis)-[a-f0-9-]{36}\.sqlite|volume-[a-f0-9]{24}\.json)$/
   async function plainDirectory(target) {
     if (!path.isAbsolute(target || '') || path.dirname(target) === target) throw Error('范围记录目录无效。')
@@ -224,6 +225,7 @@ function createScopedRuntime({ directory, legacyDirectory, readerProfileDirector
     })
   }
   const service = { scopeManaged: true, run, permissionPlan, retryPermissions,
+    derivedCacheDir: () => derivedCacheLocation() || '',
     rootFor: target => current(target).root,
     roots: () => { const task = context.getStore(); return task ? [...task.scopes] : [] },
     ensure: async root => current(root).snapshot,

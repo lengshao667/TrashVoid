@@ -14,6 +14,7 @@ Add-Type -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Xml.dl
 using System;
 using System.IO;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Threading.Tasks;
 using System.Text;
 using System.Runtime.Serialization.Json;
@@ -77,13 +78,19 @@ public static class TvStorageAttributeProbe {
   }
   public static TvStorageAttributeRow[] Read(string[] targets) {
     var rows = new TvStorageAttributeRow[targets.Length];
+    // Per-call deduplication of ancestor directories and drive types only; never cached across calls.
+    var driveNet = targets.Length > 1 ? new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase) : null;
+    var dirAttrs = targets.Length > 1 ? new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase) : null;
     Parallel.For(0, targets.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i => {
       var row = new TvStorageAttributeRow(); rows[i] = row;
       try {
         var ancestors = new List<string>();
         string current = Path.GetFullPath(targets[i]);
-        var drive = new DriveInfo(Path.GetPathRoot(current));
-        if (drive.DriveType == DriveType.Network) { row.state = "network"; return; }
+        string root = Path.GetPathRoot(current);
+        bool isNet = driveNet != null
+          ? driveNet.GetOrAdd(root, r => new DriveInfo(r).DriveType == DriveType.Network)
+          : new DriveInfo(root).DriveType == DriveType.Network;
+        if (isNet) { row.state = "network"; return; }
         while (!String.IsNullOrEmpty(current)) {
           ancestors.Add(current);
           string parent = Path.GetDirectoryName(current);
@@ -91,9 +98,18 @@ public static class TvStorageAttributeProbe {
           current = parent;
         }
         for (int j = ancestors.Count - 1; j >= 0; j--) {
-          row.attributes = (int)File.GetAttributes(ancestors[j]);
-          if ((row.attributes & 0x541000) != 0) { row.state = "offline"; break; }
-          if ((row.attributes & 0x400) != 0) { row.state = "reparse"; break; }
+          int attr;
+          if (j > 0 && dirAttrs != null) {
+            if (!dirAttrs.TryGetValue(ancestors[j], out attr)) {
+              attr = (int)File.GetAttributes(ancestors[j]);
+              dirAttrs.TryAdd(ancestors[j], attr);
+            }
+          } else {
+            attr = (int)File.GetAttributes(ancestors[j]);
+          }
+          row.attributes = attr;
+          if ((attr & 0x541000) != 0) { row.state = "offline"; break; }
+          if ((attr & 0x400) != 0) { row.state = "reparse"; break; }
         }
       } catch (Exception error) {
         while (error.InnerException != null) error = error.InnerException;
@@ -159,7 +175,7 @@ function startHelper() {
     }
     if (!requests.size) {
       referenceHelper(false)
-      idleTimer = setTimeout(() => stopHelper(new Error('文件属性检查已结束。')), 5000)
+      idleTimer = setTimeout(() => stopHelper(new Error('文件属性检查已结束。')), 60000)
       idleTimer.unref()
     }
   })
@@ -251,6 +267,16 @@ async function inspectStoragePaths(targets, { reader = readWindowsPathStates } =
   return results
 }
 
+function warmupStorageProbe() {
+  if (process.platform !== 'win32') return
+  clearTimeout(idleTimer)
+  startHelper()
+  if (!requests.size) {
+    referenceHelper(false)
+    idleTimer = setTimeout(() => stopHelper(new Error('文件属性检查已结束。')), 60000)
+    idleTimer.unref()
+  }
+}
 const readWindowsSiblingStates = paths => readWindowsPathStates(paths, { siblings: true })
-module.exports = { inspectStoragePath, inspectStoragePaths, assertLocalStoragePath, storageFailure, readWindowsPathStates, readWindowsSiblingStates, stateDecision,
+module.exports = { inspectStoragePath, inspectStoragePaths, assertLocalStoragePath, storageFailure, readWindowsPathStates, readWindowsSiblingStates, stateDecision, warmupStorageProbe,
   closeStorageProbe: () => stopHelper(new Error('文件属性检查已结束。')) }

@@ -32,43 +32,26 @@ window.tipOpened=0;createApp({render:()=>h(View,{focusTip:true,onTipOpened:()=>w
     await page.goto('http://127.0.0.1:'+server.httpServer.address().port)
     await revealWorkspaceTools(page)
     await page.locator('.workspace-nav-links').getByRole('button',{name:'更多',exact:true}).click()
-    await page.locator('.tip-board').first().waitFor()
-    assert.equal(await page.locator('.tip-board').count(),3)
-    assert.equal(await page.locator('.tip-board[open]').count(),0)
-    assert.equal(await page.locator('.more-tip').count(),15)
-    assert.equal(await page.locator('.more-tip[open]').count(),0)
-    await page.getByRole('button',{name:'冷门技巧',exact:true}).click()
-    assert.equal(await page.evaluate(()=>document.activeElement.id),'more-tips-title')
-    assert.equal(await page.locator('.tip-board[open]').count(),0)
-    await page.screenshot({path:path.join(output,'more-overview.png')})
-
-    // Capture Steam board open with 1 tip expanded for clean visual preview
-    const steamBoard=page.locator('.tip-board[data-board="steam"]')
-    await steamBoard.locator(':scope > summary').click()
-    assert.equal(await steamBoard.locator('.more-tip').count(),3)
-    await steamBoard.locator('.more-tip[data-tip="steam-leftover-cleanup"] > summary').click()
-    await page.screenshot({path:path.join(output,'more-steam-open.png')})
-
-    // Capture Windows board open with 1 tip expanded
-    const winBoard=page.locator('.tip-board[data-board="windows"]')
-    await steamBoard.locator(':scope > summary').click()
-    await winBoard.locator(':scope > summary').click()
-    await winBoard.locator('.more-tip[data-tip="windows-update-cleanup"] > summary').click()
-    await page.screenshot({path:path.join(output,'more-windows-open.png')})
-
-    // Expand all boards and all tips to verify every copy invariant, link, and responsive fit
-    await winBoard.locator('.more-tip[data-tip="windows-update-cleanup"] > summary').click()
-    await page.locator('.tip-board[data-board="software"] > summary').click()
-    await steamBoard.locator(':scope > summary').click()
-    const tips=await page.locator('.more-tip').all()
-    assert.match(await tips[0].locator(':scope > summary').innerText(),/清理 Windows 更新留下的旧文件.*简单/s)
-    for(const tip of tips){
-      if(!(await tip.evaluate(el=>el.open))) await tip.locator(':scope > summary').click()
+    await page.locator('.more-segment [role=tab]').first().waitFor()
+    assert.equal(await page.locator('.more-segment [role=tab]').count(),3)
+    const boards = [/^Windows/, /^常用软件/, /^Steam 游戏/]
+    async function openBoard(name) {
+      await page.locator('.more-segment').getByRole('tab', { name }).click()
+      assert.equal(await page.locator('.more-segment').getByRole('tab', { name }).getAttribute('aria-selected'), 'true')
+      for (const tip of await page.locator('.more-tip').all()) {
+        if (!(await tip.evaluate(el => el.open))) await tip.locator(':scope > summary').click()
+      }
     }
-    assert.equal(await page.locator('.tip-steps li:visible').count(),45)
-    assert.equal(await page.locator('.tip-steps li img').count(),0)
-    for(const tip of tips) assert.ok(await tip.locator('.tip-path-arrow').count())
-    assert.equal(await page.locator('.tip-steps li').count(),45)
+    let stepCount = 0
+    for (const [index, name] of boards.entries()) {
+      await openBoard(name)
+      stepCount += await page.locator('.tip-steps li:visible').count()
+      assert.equal(await page.locator('.tip-steps img').count(), 0)
+      for (const tip of await page.locator('.more-tip').all()) assert.ok(await tip.locator('.tip-path-arrow').count())
+      await page.screenshot({path:path.join(output,'tips-board-'+index+'.png')})
+    }
+    assert.equal(stepCount, 45)
+    await openBoard(boards[0])
 
     const update=page.locator('.more-tip[data-tip="windows-update-cleanup"]')
     assert.match(await update.innerText(),/旧更新文件.*升级前的整套系统.*取消其他选项.*只勾选.*确认不需要回到旧系统.*保留系统回退.*别手删/s)
@@ -77,17 +60,20 @@ window.tipOpened=0;createApp({render:()=>h(View,{focusTip:true,onTipOpened:()=>w
     const merge=page.locator('.more-tip[data-tip="merge-partitions"]')
     assert.match(await merge.innerText(),/说白了.*未分配.*扩展卷.*加给 C 盘/s)
     assert.match(await merge.innerText(),/不能直接加.*别删分区或格式化/s)
+    await openBoard(boards[1])
     const wechat=page.locator('.more-tip[data-tip="wechat-move"]')
     assert.match(await wechat.innerText(),/微信和 QQ.*存储位置.*文件管理.*实际界面/s)
     assert.match(await wechat.innerText(),/没确认前不要删.*只改位置不会腾出空间.*别直接剪切或覆盖/s)
     assert.equal(await wechat.getByRole('button',{name:'腾讯：微信官方帮助（非移盘教程）',exact:true}).count(),1)
     assert.equal(await wechat.getByRole('button',{name:'腾讯：QQ 官方帮助（非移盘教程）',exact:true}).count(),1)
+    await openBoard(boards[0])
     assert.equal(await page.locator('.more-tip[data-tip="windows-default-save"]').count(),1)
     assert.equal(await page.locator('.more-tip[data-tip="move-store-apps"]').count(),1)
     assert.equal(await page.locator('.more-tip[data-tip="onedrive-files-on-demand"]').count(),1)
     assert.equal(await page.locator('.more-tip[data-tip="disable-hibernation"]').count(),1)
     assert.equal(await page.locator('.more-tip[data-tip="delivery-optimization"]').count(),1)
     assert.equal(await page.locator('.more-tip[data-tip="old-driver-packages"]').count(),1)
+    await openBoard(boards[2])
     assert.equal(await page.locator('.more-tip[data-tip="steam-move-games"]').count(),1)
     assert.equal(await page.locator('.more-tip[data-tip="steam-leftover-cleanup"]').count(),1)
     assert.equal(await page.locator('.more-tip[data-tip="steam-workshop-cleanup"]').count(),1)
@@ -119,7 +105,10 @@ window.tipOpened=0;createApp({render:()=>h(View,{focusTip:true,onTipOpened:()=>w
     }
     await page.setViewportSize({width:1180,height:900})
     const links=page.locator('.tip-links button')
-    for(const link of await links.all())await link.click()
+    for (const name of boards) {
+      await openBoard(name)
+      for (const link of await links.all()) await link.click()
+    }
     const opened=await page.evaluate(()=>window.tipLinks)
     assert.equal(opened.length,22)
     assert.ok(opened.every(url=>url.startsWith('https://')))
@@ -136,7 +125,7 @@ window.tipOpened=0;createApp({render:()=>h(View,{focusTip:true,onTipOpened:()=>w
     assert.ok(opened.every(url=>['support.google.com','support.microsoft.com','learn.microsoft.com','kf.qq.com','help.steampowered.com','steamcommunity.com'].includes(new URL(url).hostname)))
     assert.ok(!opened.some(url=>url.includes('190425ZFBzqa')))
     await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/__tips-lazy')
-    await page.locator('.tip-board[data-board="windows"][open]').waitFor()
+    await page.locator('.tip-board-panel[data-board="windows"]').waitFor()
     await page.locator('.more-tip[data-tip="windows-update-cleanup"][open]').waitFor()
     assert.equal(await page.evaluate(()=>window.tipOpened),1,'delayed page mount opens the requested tip and its parent board once')
     assert.deepEqual(errors,[])

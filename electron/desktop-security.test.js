@@ -86,7 +86,9 @@ test('A second interactive process exits; the first window is restored and focus
   assert.equal(lockGuiInstance(app, { window: () => null }), false); assert.equal(quit, 1)
   app.requestSingleInstanceLock = () => true
   const window = { isDestroyed: () => false, isMinimized: () => true, focus: () => focus++, restore: () => restore++, show: () => show++ }
-  assert.equal(lockGuiInstance(app, { window: () => window }), true)
-  app.emit('second-instance'); assert.equal(focus, 1); assert.equal(restore, 1); assert.equal(show, 1)
+  assert.equal(lockGuiInstance(app, { backgroundArgument: '--startup-tray', window: () => window }), true)
+  app.emit('second-instance', {}, ['TrashVoid.exe', '--startup-tray'])
+  assert.equal(show, 0, 'a duplicate Windows login launch must not show a window')
+  app.emit('second-instance', {}, ['TrashVoid.exe']); assert.equal(focus, 1); assert.equal(restore, 1); assert.equal(show, 1)
   assert.equal(lockGuiInstance(app, { scheduled: true, window: () => null }), true)
 })

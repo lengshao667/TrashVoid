@@ -412,3 +412,26 @@ test('Duplicate summary reports total occupancy and selective deletePaths remove
   // Cannot include keeper or protected copy in deletePaths.
   await assert.rejects(result.execute(result.groups[0].id, files[0], async () => {}, { ...context, deletePaths: [files[0]] }), /保留/)
 })
+
+test('Async appsPromise context protects installed apps and multi-scope snapshots find cross-root duplicates', async t => {
+  const fixtureParent = path.resolve(__dirname, '../build')
+  const base = await fs.mkdtemp(path.join(fixtureParent, 'tv-duplicate-multiscope-'))
+  const rootA = path.join(base, 'drive-a'), rootB = path.join(base, 'drive-b'), appDir = path.join(rootA, 'VendorApp')
+  await fs.mkdir(appDir, { recursive: true }); await fs.mkdir(rootB, { recursive: true })
+  const body = Buffer.alloc(300 * 1024, 77)
+  const fileA = path.join(appDir, 'copy.tmp'), fileB = path.join(rootB, 'copy.tmp')
+  await fs.writeFile(fileA, body); await fs.writeFile(fileB, body)
+  const index = createUnifiedIndex({ directory: path.join(base, 'records'), scan: (target, filename) => buildIndex(target, filename, { probe: async () => ({ allowed: true }) }) })
+  configureUnifiedRuntime(index)
+  t.after(async () => { configureUnifiedRuntime(null); await index.dispose(); assert.equal(path.dirname(base), fixtureParent); await fs.rm(base, { recursive: true, force: true }) })
+  await index.ensure(rootA); await index.ensure(rootB)
+  const result = await require('./indexed-duplicates').findIndexedDuplicates([rootA, rootB], {
+    context: { appsPromise: new Promise(resolve => setTimeout(() => resolve([{ name: 'VendorApp', location: appDir }]), 15)), exclusions: [] }
+  })
+  try {
+    assert.equal(result.total, 1)
+    assert.equal(result.groups[0].count, 2)
+    assert.equal(result.groups[0].protectedCount, 1)
+    assert.equal(result.groups[0].protectedKeepPath, fileA)
+  } finally { await result.dispose() }
+})

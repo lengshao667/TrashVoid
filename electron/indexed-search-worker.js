@@ -12,18 +12,49 @@ function run() {
       writer.scope(index + 1, snapshot)
       let lastBeat = Date.now()
       try {
-        for (const row of reader.searchFiles(target, { query: workerData.query, batch: 16000, yieldProgress: true })) {
-          if (row.batchComplete) {
-            checked = previous + row.scanned
-            if (Date.now() - lastBeat >= 200) {
-              lastBeat = Date.now()
-              parentPort.postMessage({ type: 'progress', value: { checked, found, workDone: row.scanned, workTotal: total, phase: '正在搜索文件', items: [] } })
-            }
-            continue
+        const fast = !workerData.query && workerData.minBytes > 0 && reader.searchEmptyQueryMinBytes ? reader.searchEmptyQueryMinBytes(target, workerData.minBytes) : null
+        let ftsFast = null
+        if (!fast && workerData.cacheDir && workerData.query && reader.searchByFtsIds) {
+          const { ftsPathForSnapshot, snapshotStamp, canUseFtsQuery, queryFtsCache } = require('./search-fts-cache')
+          if (canUseFtsQuery(workerData.query)) {
+            const stamp = snapshotStamp(snapshot.filename, reader.dataVersion())
+            const cacheFile = ftsPathForSnapshot(workerData.cacheDir, snapshot.filename)
+            const hits = queryFtsCache(cacheFile, stamp, workerData.query)
+            if (hits) ftsFast = reader.searchByFtsIds(target, hits)
           }
-          found++
-          if (row.bytes < workerData.minBytes) { filteredBySize++; continue }
-          writer.add(index + 1, row.id, row.bytes)
+        }
+        if (fast) {
+          let matched = 0
+          for (const row of fast.rows) {
+            matched++
+            writer.add(index + 1, row.id, row.bytes)
+          }
+          checked = previous + fast.total
+          found += fast.total
+          filteredBySize += Math.max(0, fast.total - matched)
+          parentPort.postMessage({ type: 'progress', value: { checked, found, workDone: fast.total, workTotal: total, phase: '正在搜索文件', items: [] } })
+        } else if (ftsFast) {
+          for (const row of ftsFast.rows) {
+            found++
+            if (row.bytes < workerData.minBytes) { filteredBySize++; continue }
+            writer.add(index + 1, row.id, row.bytes)
+          }
+          checked = previous + ftsFast.total
+          parentPort.postMessage({ type: 'progress', value: { checked, found, workDone: ftsFast.total, workTotal: total, phase: '正在搜索文件', items: [] } })
+        } else {
+          for (const row of reader.searchFiles(target, { query: workerData.query, batch: 16000, yieldProgress: true })) {
+            if (row.batchComplete) {
+              checked = previous + row.scanned
+              if (Date.now() - lastBeat >= 200) {
+                lastBeat = Date.now()
+                parentPort.postMessage({ type: 'progress', value: { checked, found, workDone: row.scanned, workTotal: total, phase: '正在搜索文件', items: [] } })
+              }
+              continue
+            }
+            found++
+            if (row.bytes < workerData.minBytes) { filteredBySize++; continue }
+            writer.add(index + 1, row.id, row.bytes)
+          }
         }
       } finally { reader.close() }
     }

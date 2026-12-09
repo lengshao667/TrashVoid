@@ -345,6 +345,14 @@ test('strict ownership includes hidden components and never accepts a partial or
   await assert.rejects(adapter.registeredApps(), /access denied/)
 })
 
+test('Persistent Windows owners query returns live installations across consecutive calls', { skip: process.platform !== 'win32' }, async () => {
+  const adapter = createWindowsResidueAdapter()
+  const first = await adapter.registeredApps()
+  const second = await adapter.registeredApps()
+  assert.ok(Array.isArray(first) && first.length > 0)
+  assert.equal(second.length, first.length)
+})
+
 test('PowerShell helper parses and rejects unsafe registry scopes without running any registry operations', { skip: process.platform !== 'win32' }, async () => {
   const file = path.join(__dirname, 'windows-residue.ps1').replaceAll("'", "''")
   const script = `$tokens=$null; $errors=$null

@@ -72,18 +72,37 @@ function alertPlacement(workArea, size = { width: 420, height: 214 }, margin = 1
   }
 }
 
+const LOGIN_STARTUP_NAME = 'com.trashvoid.app'
+const LOGIN_TRAY_ARGUMENT = '--startup-tray'
+
+function ownLoginItem(app, executable) {
+  const { launchItems } = app.getLoginItemSettings({ path: executable, args: [LOGIN_TRAY_ARGUMENT] })
+  return launchItems.find(item => item.scope === 'user' && item.name.toLowerCase() === LOGIN_STARTUP_NAME &&
+    item.path.toLowerCase() === executable.toLowerCase())
+}
+
+function migrateLoginStartup(app, { available, executable }) {
+  if (!available) return
+  const item = ownLoginItem(app, executable)
+  if (item?.args.length === 0) {
+    app.setLoginItemSettings({ name: LOGIN_STARTUP_NAME, path: executable, args: [LOGIN_TRAY_ARGUMENT],
+      openAtLogin: true, enabled: item.enabled === true })
+  }
+}
+
 function loginStartupSettings(app, { available, executable }, enabled) {
   if (!available) {
     if (arguments.length === 3) throw new Error('请在已安装的 Windows 版中设置开机启动。')
     return { available: false, enabled: false }
   }
-  const options = { path: executable, args: [] }
   if (arguments.length === 3) {
     if (typeof enabled !== 'boolean') throw new Error('开机启动设置无效。')
-    app.setLoginItemSettings({ ...options, openAtLogin: enabled })
+    app.setLoginItemSettings({ name: LOGIN_STARTUP_NAME, path: executable, args: [LOGIN_TRAY_ARGUMENT], openAtLogin: enabled })
   }
-  return { available: true, enabled: app.getLoginItemSettings(options).openAtLogin === true }
+  const item = ownLoginItem(app, executable)
+  return { available: true, enabled: item?.enabled === true &&
+    (item.args.length === 0 || item.args.length === 1 && item.args[0] === LOGIN_TRAY_ARGUMENT) }
 }
 
 module.exports = {
-  alertPlacement, loadAlertSettings, saveAlertSettings, spaceAlertStatus, normalizeDrive, loginStartupSettings, DEFAULTS }
+  alertPlacement, loadAlertSettings, saveAlertSettings, spaceAlertStatus, normalizeDrive, loginStartupSettings, migrateLoginStartup, LOGIN_TRAY_ARGUMENT, DEFAULTS }

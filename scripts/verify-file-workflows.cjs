@@ -176,7 +176,7 @@ createApp({render:()=>mode==='local'?h(View,{path:target.value}):mode==='residue
     }
     const { page, bar, errors } = await fixture('large')
     const protectedMenu = await fileMenu(page, page.locator('.large-file-entry').filter({ hasText: 'protected.sys' }))
-    assert.ok(await protectedMenu.getByRole('button', { name: '删除（移入回收站）', exact: true }).isDisabled())
+    assert.equal(await protectedMenu.getByRole('button', { name: '删除（移入回收站）', exact: true }).count(), 0)
     await page.keyboard.press('Escape')
     await page.evaluate(() => { window.workflowFixture.aiEnabled = true })
     const dialog = await aiRecognition(page, bar)

@@ -8,9 +8,9 @@ test('The guide gives a recommended order and puts the optional tool pages befor
   assert.deepEqual(steps[0].routes.map(route => route.entry), ['日常清理','应用和卸载残留','更多 → 冷门技巧'])
   assert.match(steps[0].text, /删除或卸载前请自己确认/)
   assert.ok(steps.every(step => step.text.length <= (step.target === "settings" ? 180 : 120)))
-  assert.match(steps.find(step => step.target === 'scan').text, /AI 发现缓存/)
+  assert.match(steps.find(step => step.target === 'scan').text, /AI 发现垃圾/)
   assert.match(steps.find(step => step.target === 'more').text, /开机启动项.*Windows.*Steam.*微信.*QQ/)
-  assert.match(steps.find(step => step.target === 'settings').text, /AI 发现缓存/)
+  assert.match(steps.find(step => step.target === 'settings').text, /AI 发现垃圾/)
   assert.deepEqual(steps.filter(step => step.tool).map(step => step.title), steps.find(step => step.target === 'tools').routes.map(route => route.entry))
 })
 test('The manual guide launcher only exists in More and not in settings', async () => {

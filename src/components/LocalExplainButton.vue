@@ -5,16 +5,22 @@ import ScanProgress from './ScanProgress.vue'
 import { locatePath } from '../utils/file-actions.mjs'
 import { actionError } from '../utils/file-action-copy.mjs'
 import { formatBytes } from '../utils/space-summary.mjs'
-const props = defineProps({ path: { type: String, default: '' }, applicationId: { type: String, default: '' }, label: { type: String, default: '识别' }, disabled: Boolean, category: { type: Object, default: null } })
+const props = defineProps({ path: { type: String, default: '' }, applicationId: { type: String, default: '' }, label: { type: String, default: '识别' }, disabled: Boolean, category: { type: Object, default: null }, bytes: { type: Number, default: null }, bytesPartial: Boolean, sizeUnknown: Boolean })
 defineOptions({ inheritAttrs: false })
 const visible = ref(false), busy = ref(false), item = ref(null), error = ref('')
 let revision = 0, alive = true
 const size = computed(() => {
   if (props.category) return formatBytes(props.category.bytes)
   if (!item.value || item.value.kind === 'application') return ''
+  if (props.bytes != null && !props.sizeUnknown) {
+    return (props.bytesPartial ? '至少 ' : '') + formatBytes(props.bytes)
+  }
   if (item.value.kind === 'folder') {
     const bytes = item.value.folderBytes ?? item.value.folderOverview?.bytes
-    return bytes == null ? '文件夹 · 大小未统计' : formatBytes(bytes) + ' · 当前层' + (item.value.folderBytesPartial || item.value.folderOverview?.partial ? '至少' : '')
+    const subdirs = item.value.folderOverview?.folderCount || 0
+    if (bytes == null) return '文件夹 · 大小未统计'
+    if (bytes === 0 && subdirs > 0) return `含 ${subdirs} 个子目录`
+    return formatBytes(bytes) + ' · 当前层' + (item.value.folderBytesPartial || item.value.folderOverview?.partial ? '至少' : '')
   }
   return item.value.bytes == null ? '文件 · 大小未知' : formatBytes(item.value.bytes)
 })

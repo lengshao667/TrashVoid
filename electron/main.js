@@ -59,7 +59,7 @@ const trustedPage = createPageTrust({ indexFile: path.join(__dirname, '../dist/i
 const trustedIpcMain = guardedIpc(rawIpcMain, { window: () => mainWindow, trustedPage, beforeHandle: async channel => {
   if (quitBarrier.closing() && !channel.startsWith('trashvoid:cancel-')) throw Error('TV 正在结束检查并退出，不会开始新的操作。')
   if (channel.startsWith('trashvoid:cancel-')) return
-  if (/^trashvoid:(?:open-reference|assistant-recognize|discover-ai-caches|list-custom-cleanup-rules)$/.test(channel)) return
+  if (/^trashvoid:(?:open-reference|assistant-recognize|discover-ai-caches|cancel-ai-cache-discovery|discover-ai-leftovers|cancel-ai-leftovers|list-custom-cleanup-rules|prepare-cleanup)$/.test(channel)) return
   try { await refreshStorageRoots({ force: /^trashvoid:(?:trash-|audit-cleanup$|cleanup(?:-indexed)?$|clean-uninstall-residue)/.test(channel) }) }
   catch { throw new Error('暂时无法核对同步盘和网络盘位置，请稍后重试；不会处理文件。') }
 } })
@@ -106,6 +106,7 @@ const unifiedStates = new Map()
 const indexedCleanupPlans = new Map(), indexedCleanupResults = new Map()
 const unifiedIndex = createScopedRuntime({ directory: () => path.join(app.getPath('userData'), 'scoped-records'), legacyDirectory: () => path.join(app.getPath('userData'), 'scan-records'), storageRoots,
   readerProfileDirectory: () => path.join(app.getPath('userData'), 'reader-profiles'),
+  derivedCacheDirectory: () => path.join(app.getPath('userData'), 'derived-cache'),
   onBackgroundError: () => { if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send('trashvoid:cleanup-record-error') },
   onProgress: value => {
     unifiedStates.set(value.root, value)
@@ -252,8 +253,8 @@ async function showSpaceAlertCard(status, { test = false } = {}) {
   }
   return true
 }
-function noteSpaceAlertProblem(error) {
-  const line = `${new Date().toISOString()} card failed: ${error && (error.stack || error.message || error)}
+function noteSpaceAlertProblem(error, label = 'card failed') {
+  const line = `${new Date().toISOString()} ${label}: ${error && (error.stack || error.message || error)}
 `
   try { fsSync.appendFileSync(path.join(app.getPath('userData'), 'space-alert.log'), line) } catch {}
 }
@@ -325,6 +326,9 @@ ipcMain.handle('trashvoid:clear-scan-records', async (_event, all) => {
   // the space the settings page reports.
   const legacyRecords = path.join(app.getPath('userData'), 'scan-records')
   await fs.rm(legacyRecords, { recursive: true, force: true }).catch(error => { if (all === true) throw error })
+  require('./search-fts-cache').stopAllFtsBuilds()
+  const derivedCache = path.join(app.getPath('userData'), 'derived-cache')
+  await fs.rm(derivedCache, { recursive: true, force: true }).catch(() => {})
   await clearScanCache()
   if (all === true) {
     await auditCache.clear()
@@ -348,6 +352,7 @@ const {
   captureRecycleBinState,
   findNewRecycleItems,
   restoreRecycleBinItems,
+  restoreRecycleBundleEntry,
   isRecycleManifestValid,
 } = require('./advanced-tools')
 const { listUserSoftware, readWindowsArchitecture } = require('./software-catalog')
@@ -545,7 +550,7 @@ async function capacityResponse(event, result, disk, session) {
   }
 }
 
-ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, root: selectedRoot, scanId }) => {
+ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, root: selectedRoot, scanId, reuse }) => {
   const revision = fileStateRevision
   const root = await selectedScanRoot(selectedRoot, require('./scanner').normalizeDriveLetter(drive))
   if (revision !== fileStateRevision) throw Error('文件已变化，请重新统计。')
@@ -565,14 +570,12 @@ ipcMain.handle('trashvoid:scan-capacity', async (event, { drive, root: selectedR
         event.sender.send('trashvoid:capacity-progress', { ...progress, scanId })
       }
     }
-    const installedSoftware = await waitForTask(() => ensureInstalledSoftwareIndex(), session.controller.signal)
-    if (session.controller.signal.aborted) throw new Error('统计已停止。')
-    return await unifiedIndex.run({ label: '空间统计', owner: event.sender.id, root, scopes: [root], signal: session.controller.signal, onProgress: sendProgress }, async (indexed, taskSignal) => {
+    return await unifiedIndex.run({ label: '空间统计', owner: event.sender.id, root, scopes: [root], reuse: reuse === true, signal: session.controller.signal, onProgress: sendProgress }, async (indexed, taskSignal) => {
       const release = unifiedIndex.retain(indexed)
       session.release = release
       try {
     session.handle = createCapacitySession(root, { signal: taskSignal, onProgress: sendProgress,
-      workerData: { indexFilename: indexed.filename, installedSoftware, storageRoots: storageRoots() } })
+      workerData: { indexFilename: indexed.filename, cacheDir: unifiedIndex.derivedCacheDir(), installedSoftware: [], storageRoots: storageRoots() } })
     const result = await session.handle.result
     if (taskSignal.aborted || result.cancelled) {
       await session.handle.dispose()
@@ -646,7 +649,7 @@ const assistantRecognition = require('./assistant-recognition').createAssistantR
 })
 ipcMain.handle('trashvoid:assistant-recognize', (event, { requestId, target, providerId, customPort } = {}) =>
   assistantRecognition.recognize(event.sender.id, requestId, async () => {
-    if (target?.kind === 'test') return { kind: 'test' }
+    if (target?.kind === 'test') return { kind: 'test', pairingId: target.pairingId }
     if (target?.kind === 'category') return {
       kind: 'category', name: String(target.name || '').slice(0, 150), description: String(target.description || '').slice(0, 500)
     }
@@ -664,12 +667,18 @@ ipcMain.handle('trashvoid:assistant-recognize', (event, { requestId, target, pro
 ipcMain.handle('trashvoid:cancel-assistant-recognition', (event, requestId) => {
   if (typeof requestId === 'string') assistantRecognition.cancel(event.sender.id, requestId)
 })
+ipcMain.handle('trashvoid:pick-custom-assistant-port', (_event, preferred) => {
+  const port = Number.isInteger(preferred) && preferred >= 1024 && preferred <= 65535 ? preferred : undefined
+  return require('./custom-assistant').pickAvailableCustomPort(port)
+})
 const { loadCleanupRules, configureCustomCleanupRules, getCustomCleanupRules } = require('./cleanup-rule-engine')
 const { readCustomCleanupRules, saveCustomCleanupRules, removeCustomCleanupRule } = require('./custom-cleanup-rules')
-const { scanLocalCacheCandidates, buildCacheDiscoveryPrompt, parseAndValidateAiDiscoveryReply } = require('./ai-cache-discovery')
+const { scanLocalCacheCandidates, buildCacheDiscoveryPrompt, parseAndValidateAiDiscoveryReply, extractJsonArray } = require('./ai-cache-discovery')
+const { scanDiagnosticCandidates, diagnosticPromptLines, prioritizeDiagnostics } = require('./ai-junk-diagnostics')
+const { scanProjectArtifacts } = require('./project-artifact-preview')
 const aiDiscoveryScans = new Map()
 const aiDiscoveryProposals = new Map()
-ipcMain.handle('trashvoid:discover-ai-caches', async (event, { requestId, providerId = 'codex', customPort } = {}) => {
+ipcMain.handle('trashvoid:discover-ai-caches', async (event, { requestId, providerId = 'codex', customPort, projectOnly = false } = {}) => {
   if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)) throw new Error('发现请求无效。')
   const ownerKey = `cache-discovery:${event.sender.id}`
   const prev = aiDiscoveryScans.get(ownerKey)
@@ -680,29 +689,62 @@ ipcMain.handle('trashvoid:discover-ai-caches', async (event, { requestId, provid
     const existingRules = loadCleanupRules()
     let installedApps = []
     try { installedApps = require('./installed-software-index').installedSoftwareLocations() || [] } catch {}
-    const candidates = await scanLocalCacheCandidates({
+    let project = null
+    if (projectOnly === true) {
+      const selection = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+        title: '选择要检查的项目根目录', properties: ['openDirectory']
+      })
+      controller.signal.throwIfAborted()
+      if (selection.canceled || selection.filePaths.length !== 1 || event.sender.isDestroyed()) return null
+      project = await scanProjectArtifacts(selection.filePaths[0], {
+        exclusions: await listCleanupExclusions(app.getPath('userData')), signal: controller.signal
+      })
+    }
+    const candidates = project ? [] : await scanLocalCacheCandidates({
       existingRules,
       installedApps,
       signal: controller.signal
     })
+    const localDiagnostics = project ? [] : await scanDiagnosticCandidates({
+      installedApps,
+      exclusions: await listCleanupExclusions(app.getPath('userData')),
+      signal: controller.signal
+    })
+    const installerPreview = project ? null : await oldInstallerCleanup.preview(controller.signal).catch(() => ({ truncated: true, rows: [] }))
     controller.signal.throwIfAborted()
-    if (!candidates.length) {
-      aiDiscoveryProposals.delete(event.sender.id)
-      return { candidatesScanned: 0, approved: [], rejected: [], savedCount: getCustomCleanupRules().length }
+    const diagnostics = [...localDiagnostics, ...((project || installerPreview)?.rows || []).slice(0, 6).map((item, i) => ({ ...item, id: 'r' + (i + 1) }))]
+    const partial = Boolean(project?.partial || installerPreview?.truncated)
+    aiDiscoveryProposals.delete(event.sender.id)
+    if (!candidates.length && !diagnostics.length) {
+      return { candidatesScanned: 0, approved: [], rejected: [], projectOnly: Boolean(project), partial, savedCount: getCustomCleanupRules().length }
     }
-    const prompt = buildCacheDiscoveryPrompt(candidates)
-    const aiReply = await assistantRecognition.recognize(
-      ownerKey,
-      requestId,
-      async () => ({ kind: 'cache-discovery', prompt }),
-      providerId,
-      customPort
-    )
-    controller.signal.throwIfAborted()
-    const { approved, rejected } = parseAndValidateAiDiscoveryReply(aiReply?.text || '', candidates, existingRules)
+    const prompt = buildCacheDiscoveryPrompt(candidates, diagnosticPromptLines(diagnostics))
+    let approved = [], rejected = [], diagnosticRows = diagnostics, reviewWarning = ''
+    try {
+      const aiReply = await assistantRecognition.recognize(ownerKey, requestId,
+        async () => ({ kind: 'cache-discovery', prompt }), providerId, customPort)
+      controller.signal.throwIfAborted()
+      const answer = extractJsonArray(aiReply?.text || '')
+      if (!answer.ok) throw new Error('AI 返回的审查结果格式无法解析，请重试。')
+      // Each pipeline receives only its own locally generated IDs.
+      const diagnosticIds = new Set(diagnostics.map(item => item.id))
+      const cacheVerdicts = answer.items.filter(item => !diagnosticIds.has(item?.id))
+      const cacheReview = parseAndValidateAiDiscoveryReply(JSON.stringify(cacheVerdicts), candidates, existingRules)
+      approved = cacheReview.approved
+      rejected = cacheReview.rejected
+      diagnosticRows = prioritizeDiagnostics(diagnostics, answer.items)
+    } catch (error) {
+      controller.signal.throwIfAborted()
+      if (!diagnostics.length) throw error
+      reviewWarning = 'AI 未完成审核，以下仅显示本地发现的只读候选。可检查助手连接后重试。'
+    }
     aiDiscoveryProposals.set(event.sender.id, new Map(approved.map((item) => [item.ruleId, item.rule])))
     return {
       candidatesScanned: candidates.length,
+      diagnostics: diagnosticRows,
+      projectOnly: Boolean(project),
+      partial,
+      reviewWarning,
       approved: approved.map(({ rule, ...pub }) => pub),
       rejected,
       savedCount: getCustomCleanupRules().length
@@ -713,6 +755,58 @@ ipcMain.handle('trashvoid:discover-ai-caches', async (event, { requestId, provid
 })
 ipcMain.handle('trashvoid:cancel-ai-cache-discovery', (event, requestId) => {
   const ownerKey = `cache-discovery:${event.sender.id}`
+  const controller = aiDiscoveryScans.get(ownerKey)
+  if (controller) controller.abort()
+  if (typeof requestId === 'string') assistantRecognition.cancel(ownerKey, requestId)
+})
+ipcMain.handle('trashvoid:discover-ai-leftovers', async (event, { requestId, providerId = 'codex', customPort, drive } = {}) => {
+  if (typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)) throw new Error('识别请求无效。')
+  const ownerKey = `leftover-discovery:${event.sender.id}`
+  const prev = aiDiscoveryScans.get(ownerKey)
+  if (prev) prev.abort()
+  const controller = new AbortController()
+  aiDiscoveryScans.set(ownerKey, controller)
+  try {
+    const { scanUnknownLeftoverCandidates, buildLeftoverDiscoveryPrompt, parseAiLeftoverReply } = require('./ai-leftovers')
+    const [registered, packaged, exclusions, drivesList, history] = await Promise.all([
+      residueRegistry.registeredApps(),
+      listWindowsAppxApps(),
+      listCleanupExclusions(app.getPath('userData')),
+      listDrives().catch(() => []),
+      uninstallHistory.list().catch(() => ({ records: [], warnings: [] }))
+    ])
+    controller.signal.throwIfAborted()
+    const driveRoots = (drivesList || []).map(d => `${d.letter}\\`).filter(r => /^[a-z]:\\$/i.test(r))
+    const primaryRoot = await selectedScanRoot(undefined, drive ? require('./scanner').normalizeDriveLetter(drive) : undefined).catch(() => 'C:\\')
+    if (primaryRoot && !driveRoots.some(r => r.toLowerCase() === primaryRoot.toLowerCase())) driveRoots.unshift(primaryRoot)
+    const { candidates, totalMatched, partial } = await scanUnknownLeftoverCandidates({
+      registered: [...registered, ...packaged],
+      tracked: history.records || [],
+      exclusions,
+      drives: driveRoots,
+      signal: controller.signal
+    })
+    controller.signal.throwIfAborted()
+    if (!candidates.length) {
+      return { candidatesScanned: 0, totalMatched: 0, items: [], partial }
+    }
+    const prompt = buildLeftoverDiscoveryPrompt(candidates)
+    const aiReply = await assistantRecognition.recognize(ownerKey, requestId,
+      async () => ({ kind: 'leftover-discovery', prompt }), providerId, customPort)
+    controller.signal.throwIfAborted()
+    const items = parseAiLeftoverReply(aiReply?.text || '', candidates)
+    return {
+      candidatesScanned: candidates.length,
+      totalMatched,
+      items,
+      partial
+    }
+  } finally {
+    if (aiDiscoveryScans.get(ownerKey) === controller) aiDiscoveryScans.delete(ownerKey)
+  }
+})
+ipcMain.handle('trashvoid:cancel-ai-leftovers', (event, requestId) => {
+  const ownerKey = `leftover-discovery:${event.sender.id}`
   const controller = aiDiscoveryScans.get(ownerKey)
   if (controller) controller.abort()
   if (typeof requestId === 'string') assistantRecognition.cancel(ownerKey, requestId)
@@ -840,9 +934,10 @@ ipcMain.handle('trashvoid:search-local', async (event, { query, drive, options =
   const progress = value => {
     if (searches.get(event.sender.id) === session && !event.sender.isDestroyed()) event.sender.send('trashvoid:search-progress', value)
   }
+  ensureInstalledSoftwareIndex().catch(() => {})
   const result = await unifiedIndex.run({ label: '搜索', owner: event.sender.id, root, scopes, signal: session.controller.signal, reuse: true,
     onProgress: value => progress({ ...value, checked: value.files || 0, found: 0, items: [] }) }, (_snapshot, taskSignal) =>
-    searchLocal(roots, query, taskSignal, progress, options, { fileContext: async () => { await ensureInstalledSoftwareIndex(); return fileActionContext() } }))
+    searchLocal(roots, query, taskSignal, progress, options, { fileContext: fileActionContext }))
     .finally(() => { monitorForegroundTasks-- })
   if (searches.get(event.sender.id) !== session) { await result.dispose?.().catch(() => {}); throw Error('搜索已被新的操作替换。') }
   session.items = result.items; session.loadPage = result.loadPage; session.dispose = result.dispose
@@ -1019,7 +1114,7 @@ const dailyCleanupSignals = new Map()
 function handleDailyCleanup(channel, run) {
   ipcMain.handle(channel, async (event, options) => {
     const sender = event.sender, owner = sender.id, state = { cancelled: false }
-    const recycler = require('./batch-recycle').createBatchRecycler()
+    const recycler = require('./batch-recycle').getSharedBatchRecycler()
     const recycleBatch = async items => {
       fileOperations.assertHeld()
       const outcomes = await recycler.recycle(items)
@@ -1037,38 +1132,84 @@ function handleDailyCleanup(channel, run) {
       if (status !== 'recycled') throw Error('Windows 没有确认文件已移入回收站。')
     }
     const recycleDirectory = async candidate => (await recycleBatch([candidate]))[0]
+    const bundleRecycle = async (items, bundleOptions = {}) => {
+      fileOperations.assertHeld()
+      return require('./recycle-bundle').recycleQueuedFiles(items, {
+        recycleDirectory,
+        recycleBatch,
+        stagingBase: path.join(app.getPath('userData'), 'recycle-staging'),
+        shouldContinue: () => !state.cancelled && !sender.isDestroyed(),
+        onProgress: bundleOptions?.onProgress
+      })
+    }
     dailyCleanupSignals.set(owner, state)
-    try { return await run(event, options, () => !state.cancelled && !sender.isDestroyed(), { recycleBatch, recycleOne, recycleDirectory }) }
-    finally { dailyCleanupSignals.delete(owner); recycler.close() }
+    try { return await run(event, options, () => !state.cancelled && !sender.isDestroyed(), { recycleBatch, bundleRecycle, recycleOne, recycleDirectory }) }
+    finally { dailyCleanupSignals.delete(owner) }
   })
 }
+const oldInstallerCleanup = require('./old-installer-cleanup').createOldInstallerCleanup({
+  downloads: () => app.getPath('downloads'),
+  exclusions: () => listCleanupExclusions(app.getPath('userData'))
+})
+ipcMain.handle('trashvoid:scan-old-installers', (event, drive) => {
+  if (fileOperations.busy()) throw Error('请先完成当前文件操作。')
+  return oldInstallerCleanup.scan(event.sender, auditDrive(drive))
+})
+handleDailyCleanup('trashvoid:trash-old-installers', async (event, options, shouldContinue, recycler) => {
+  const result = await oldInstallerCleanup.trash(event.sender, options, recycler.recycleOne, shouldContinue)
+  if (result.count) await invalidateFileState()
+  return result
+})
+
 ipcMain.handle('trashvoid:cancel-daily-cleanup', event => {
   const state = dailyCleanupSignals.get(event.sender.id)
   if (!state) return false
   state.cancelled = true
   return true
 })
+ipcMain.handle('trashvoid:prepare-cleanup', () => {
+  require('./file-storage-state').warmupStorageProbe()
+  require('./batch-recycle').warmupBatchRecycler()
+  return true
+})
 handleDailyCleanup('trashvoid:audit-cleanup', async (event, { ids, deleteMode = 'recycle', auditToken } = {}, shouldContinue, recycler) => {
   const direct = deleteMode === 'direct'
+  require('./file-storage-state').warmupStorageProbe()
   await auditCache.cancel()
   const stored = await auditCache.read()
   if (!stored || auditToken !== stored.token) throw Error('审查结果已更新，请查看最新清单后再清理。')
+  const wanted = new Set(Array.isArray(ids) ? ids : [])
+  const selectedRows = (stored.items || []).filter(item => wanted.has(item.id))
+  const selectedRuleIds = new Set(selectedRows.map(item => item.ruleId).filter(Boolean))
+  const estimatedTotal = (stored.entries || []).filter(entry => wanted.has(entry.auditId)).length || selectedRows.length
+  const progress = createCleanupProgress(value => { if (!event.sender.isDestroyed()) event.sender.send('trashvoid:cleanup-progress', value) })
+  progress.update({ completed: 0, total: estimatedTotal, phase: 'preparing', phaseLabel: '正在核对规则与进程…', percent: 2 })
   const { buildCleanupRuleCandidates } = require('./cleanup-rule-engine')
   const { auditCleanup } = require('./audit-cleanup')
-  const { candidates } = await buildCleanupRuleCandidates({})
-  const result = await auditCleanup({
-    ids,
-    stored,
-    candidates,
-    shouldContinue,
-    deleteMode: direct ? 'direct' : 'recycle',
-    listExclusions: () => listCleanupExclusions(app.getPath('userData')),
-    trashItem: recycler.recycleOne,
-    recycleBatch: recycler.recycleBatch,
-    recycleDirectory: recycler.recycleDirectory,
-    deleteItem: (child, expectedIdentity) => deletePermanently(child, expectedIdentity),
-    onProgress: (value) => { if (!event.sender.isDestroyed()) event.sender.send('trashvoid:cleanup-progress', value) }
-  })
+  const [{ candidates, runningProcessNames, runningServiceNames }, exclusions] = await Promise.all([
+    buildCleanupRuleCandidates({ ruleIds: selectedRuleIds }),
+    listCleanupExclusions(app.getPath('userData'))
+  ])
+  let result
+  try {
+    result = await auditCleanup({
+      ids,
+      stored,
+      candidates,
+      exclusions,
+      runningProcessNames,
+      runningServiceNames,
+      shouldContinue,
+      deleteMode: direct ? 'direct' : 'recycle',
+      trashItem: recycler.recycleOne,
+      recycleBatch: recycler.recycleBatch,
+      bundleRecycle: recycler.bundleRecycle,
+      recycleDirectory: recycler.recycleDirectory,
+      deleteItem: (child, expectedIdentity) => deletePermanently(child, expectedIdentity),
+      onProgress: progress.update,
+      onStageProgress: progress.update
+    })
+  } finally { progress.close() }
   if (result.moved.length) {
     try { unifiedIndex.scheduleMissing(result.moved) } catch { unifiedIndex.invalidate() }
   }
@@ -1169,7 +1310,13 @@ const largeFileManager = createLargeFileManager({
     return null
   },
   listExclusions: () => listCleanupExclusions(app.getPath('userData')),
-  validateDeletion: validateSearchDeletion, trashItem: (target, expectedIdentity) => trashItem(target, { expectedIdentity }), onChanged: invalidateFileState
+  validateDeletion: validateSearchDeletion, trashItem: (target, expectedIdentity) => trashItem(target, { expectedIdentity }),
+  checkExists: async target => {
+    try { await fs.lstat(target); return true }
+    catch (error) { return error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR' }
+  },
+  onMissing: paths => unifiedIndex.scheduleMissing(paths),
+  onChanged: invalidateFileState
 })
 const derivedRecordTimer = setInterval(() => { expireDerivedRecords().catch(() => {}); autoMaintainRecords() }, 60000)
 derivedRecordTimer.unref()
@@ -1192,9 +1339,10 @@ ipcMain.handle('trashvoid:find-large-files', (event, input) => {
   }
   return runAdvancedScan(event, 'large', async signal => {
     const root = await selectedScanRoot(input?.root, require('./scanner').normalizeDriveLetter(drive))
-    return unifiedIndex.run({ label: '大文件', owner: event.sender.id, root, scopes: [root], signal, reuse: true,
+    ensureInstalledSoftwareIndex().catch(() => {})
+    residueRegistry.warmupOwners?.()
+    return unifiedIndex.run({ label: '大文件', owner: event.sender.id, root, scopes: [root], signal, reuse: input?.refresh !== true,
       onProgress: value => { if (!event.sender.isDestroyed()) event.sender.send('trashvoid:analysis-progress', { feature: 'large', phase: value?.phase, files: value?.files, directories: value?.directories, percent: value?.percent }) } }, async (_snapshot, taskSignal) => {
-      await ensureInstalledSoftwareIndex()
       return largeFileManager.find(drive, event.sender.id, { signal: taskSignal, roots: [root], refresh: input?.refresh === true })
     })
   })
@@ -1206,12 +1354,14 @@ ipcMain.handle('trashvoid:find-duplicates', (event, input) => runAdvancedScan(ev
   unifiedIndex.startManual()
   const drive = typeof input === 'string' ? input : input?.drive
   const root = await selectedScanRoot(input?.root, require('./scanner').normalizeDriveLetter(drive))
-  const [apps, exclusions] = await Promise.all([residueRegistry.registeredApps(), listCleanupExclusions(app.getPath('userData'))])
+  const appsPromise = residueRegistry.registeredApps()
+  const exclusions = await listCleanupExclusions(app.getPath('userData'))
   const checkedExclusions = prepareIgnoredExclusions(exclusions)
   const result = await unifiedIndex.run({ label: '重复文件', owner: event.sender.id, root, scopes: [root], signal, reuse: true,
     onProgress: value => { if (!event.sender.isDestroyed()) event.sender.send('trashvoid:analysis-progress', { feature: 'duplicates', phase: value?.phase, files: value?.files, directories: value?.directories, percent: value?.percent }) } }, (_snapshot, taskSignal) =>
-    findDuplicates(drive, { roots: [root], signal: taskSignal, context: { apps, exclusions: checkedExclusions },
+    findDuplicates(drive, { roots: [root], signal: taskSignal, context: { appsPromise, exclusions: checkedExclusions },
       onProgress: value => { if (!event.sender.isDestroyed()) event.sender.send('trashvoid:analysis-progress', { feature: 'duplicates', ...value }) } }))
+  const apps = Object.freeze([...await appsPromise])
   if (signal.aborted) {
     if (result.dispose) disposeInBackground(Promise.resolve().then(() => result.dispose()))
     throw new Error('扫描已停止。')
@@ -1403,6 +1553,16 @@ ipcMain.handle('trashvoid:uninstall-residue-history', async () => {
   if (history.records.length > 100) history.warnings.push('当前显示最近 100 次卸载记录，较早的记录仍保留在本机。')
   return { records: history.records.slice(0, 100).map(record => ({ ...publicHistory(record), installed: registered ? historyInstalled(record.record, registered) : null })), warnings: history.warnings }
 })
+ipcMain.handle('trashvoid:find-residue-registry-clues', (event) => runAdvancedScan(event, 'residue-registry', async signal => {
+  if (residueManager.busy()) throw new Error('请先完成当前残留操作。')
+  const [snapshot, installed, packaged, history, exclusions] = await Promise.all([
+    residueRegistry.registryClues(signal), residueRegistry.registeredApps(), listWindowsAppxApps(),
+    uninstallHistory.list(), listCleanupExclusions(app.getPath('userData'))
+  ])
+  return require('./registry-residue-clues').classifyRegistryClues(snapshot, {
+    registered: [...installed, ...packaged], tracked: history.records, exclusions, signal
+  })
+}))
 ipcMain.handle('trashvoid:inspect-uninstall-history', (event, id) => runAdvancedScan(event, 'residue', async signal => {
   if (residueManager.busy()) throw new Error('残留清理或恢复正在进行，请稍后再检查。')
   const record = await uninstallHistory.read(id)
@@ -1415,21 +1575,70 @@ ipcMain.handle('trashvoid:clean-uninstall-residue', (event, { token, ids } = {})
 }))
 ipcMain.handle('trashvoid:uninstall-recovery-history', () => residueManager.history())
 ipcMain.handle('trashvoid:restore-uninstall-residue', (_event, id) => residueManager.restore(id))
-ipcMain.handle('trashvoid:get-recycle-bin-info', async (_event, retentionDays) => {
+const recycleBundleManifests = new Map()
+ipcMain.handle('trashvoid:get-recycle-bin-info', async (event, retentionDays) => {
   const snapshot = await getRecycleBinSnapshot(retentionDays)
-  const { items, cutoffMs, ...info } = snapshot
+  const { items, bundles = [], ordinary = [], cutoffMs, ...info } = snapshot
+  const now = Date.now()
   for (const [existingToken, manifest] of recycleManifests) {
-    if (manifest.expiresAt < Date.now()) recycleManifests.delete(existingToken)
+    if (manifest.expiresAt < now) recycleManifests.delete(existingToken)
+  }
+  for (const [existingToken, manifest] of recycleBundleManifests) {
+    if (manifest.expiresAt < now) recycleBundleManifests.delete(existingToken)
   }
   const token = items.length > 0 ? randomUUID() : null
   if (token) {
     recycleManifests.set(token, {
-      expiresAt: Date.now() + 10 * 60 * 1000,
+      expiresAt: now + 10 * 60 * 1000,
       retentionDays: snapshot.retentionDays,
       items
     })
   }
-  return { ...info, token }
+  const restoreToken = bundles.length || ordinary.length ? randomUUID() : null
+  if (restoreToken) {
+    recycleBundleManifests.set(restoreToken, {
+      ownerId: event.sender.id,
+      expiresAt: now + 15 * 60 * 1000,
+      byId: new Map(bundles.map(bundle => [bundle.id, bundle])),
+      ordinaryById: new Map(ordinary.map(item => [item.id, item]))
+    })
+  }
+  const publicBundles = bundles.map(({ id, category, fileCount, bytes, drive, createdAt, deletedAtMs }) => ({
+    id, category, fileCount, bytes, drive, createdAt, deletedAtMs
+  }))
+  const ordinaryFiles = ordinary.map(({ id, originalPath, bytes, deletedAtMs }) => ({ id, name: path.basename(originalPath), originalPath, bytes, deletedAtMs }))
+  return { ...info, token, restoreToken, bundles: publicBundles, ordinaryFiles }
+})
+ipcMain.handle('trashvoid:restore-recycle-bundle', async (event, { token, bundleId } = {}) => {
+  const manifest = recycleBundleManifests.get(token)
+  if (!manifest || manifest.ownerId !== event.sender.id || manifest.expiresAt < Date.now()) {
+    if (token) recycleBundleManifests.delete(token)
+    return { count: 0, bytes: 0, conflicts: 0, failed: 0, remaining: 0, status: 'expired' }
+  }
+  const record = manifest.byId.get(bundleId)
+  if (!record) return { count: 0, bytes: 0, conflicts: 0, failed: 0, remaining: 0, status: 'missing' }
+  const result = await restoreRecycleBundleEntry(record, {
+    onProgress: progress => {
+      if (!event.sender.isDestroyed()) event.sender.send('trashvoid:recycle-restore-progress', { bundleId, ...progress })
+    }
+  })
+  if (result.remaining === 0) manifest.byId.delete(bundleId)
+  if (manifest.byId.size === 0 && manifest.ordinaryById.size === 0) recycleBundleManifests.delete(token)
+  if (result.count > 0) await invalidateFileState()
+  return result
+})
+ipcMain.handle('trashvoid:restore-recycle-file', async (event, { token, itemId } = {}) => {
+  const manifest = recycleBundleManifests.get(token)
+  if (!manifest || manifest.ownerId !== event.sender.id || manifest.expiresAt < Date.now()) return { status: 'expired' }
+  const record = manifest.ordinaryById.get(itemId)
+  if (!record) return { status: 'missing' }
+  const result = await restoreRecycleBinItems([record])
+  const status = result.results[0]?.status || 'error'
+  if (result.count) {
+    manifest.ordinaryById.delete(itemId)
+    await invalidateFileState()
+  }
+  return { count: result.count, status }
 })
 ipcMain.handle('trashvoid:empty-recycle-bin', async (event, payload = {}) => {
   const manifest = recycleManifests.get(payload.token)
@@ -1453,11 +1662,31 @@ ipcMain.handle('trashvoid:open-task-manager', () => {
   return true
 })
 ipcMain.handle('trashvoid:find-leftovers', (event, input = {}) => runAdvancedScan(event, 'leftovers', async signal => {
-  const root = await selectedScanRoot(input.root, input.drive ? require('./scanner').normalizeDriveLetter(input.drive) : undefined)
-  const [registered, packaged, exclusions] = await Promise.all([residueRegistry.registeredApps(), listWindowsAppxApps(), listCleanupExclusions(app.getPath('userData'))])
+  const deep = input.deep === true
+  const root = deep ? null : await selectedScanRoot(input.root, input.drive ? require('./scanner').normalizeDriveLetter(input.drive) : undefined)
+  const [registered, packaged, exclusions, drivesList] = await Promise.all([
+    residueRegistry.registeredApps(),
+    listWindowsAppxApps(),
+    listCleanupExclusions(app.getPath('userData')),
+    deep ? Promise.resolve([]) : listDrives().catch(() => [])
+  ])
   const history = await uninstallHistory.list().catch(() => ({ records: [], warnings: ['卸载记录未能读取；旧目录只供查看，未开放删除。'] }))
+  if (deep) {
+    const executable = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const { stdout } = await promisify(execFile)(executable, ['-NoProfile', '-NonInteractive', '-Command',
+      '[IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq [IO.DriveType]::Fixed -and $_.IsReady } | ForEach-Object { $_.Name }'],
+    { windowsHide: true, timeout: 8000, signal })
+    const roots = stdout.trim().split(/\r?\n/).map(line => line.trim()).filter(line => /^[a-z]:\\$/i.test(line))
+    if (!roots.length) throw new Error('没有找到可检查的本地固定磁盘。')
+    const result = await findHistoricalLeftovers({ registered: [...registered, ...packaged], tracked: history.records,
+      exclusions, roots, signal, deep: true, maxMs: Infinity, maxDirectories: Infinity, maxCandidates: Infinity })
+    return { ...result, warnings: [...history.warnings, ...result.warnings] }
+  }
+  const { multiDriveStandardRoots } = require('./historical-leftovers')
+  const fixedDriveRoots = (drivesList || []).map(d => `${d.letter}\\`).filter(r => /^[a-z]:\\$/i.test(r))
+  const combinedRoots = multiDriveStandardRoots([root], fixedDriveRoots)
   const result = await unifiedIndex.run({ label: '旧目录检查', owner: event.sender.id, root, scopes: [root], signal, reuse: true }, (_snapshot, taskSignal) =>
-    findHistoricalLeftovers({ registered: [...registered, ...packaged], tracked: history.records, exclusions, roots: [root], signal: taskSignal }))
+    findHistoricalLeftovers({ registered: [...registered, ...packaged], tracked: history.records, exclusions, roots: combinedRoots, signal: taskSignal }))
   return { ...result, warnings: [...history.warnings, ...result.warnings] }
 }))
 ipcMain.handle('trashvoid:trash-duplicates', async (event, { token, groupId, keepPath, deletePaths }) => {
@@ -1568,7 +1797,7 @@ ipcMain.handle('trashvoid:restore-last-cleanup', async (event, token) => {
     return { count: 0, failed: 0, results: [], status: 'expired' }
   }
   const result = await restoreRecycleBinItems(manifest.items)
-  const restoredIds = new Set(result.results.filter(item => ['restored', 'partial'].includes(item.status)).map(item => item.id))
+  const restoredIds = new Set(result.results.filter(item => ['restored', 'partial'].includes(item.status) && !item.remaining).map(item => item.id))
   manifest.items = manifest.items.filter(item => !restoredIds.has(item.id))
   if (!manifest.items.length) restoreManifests.delete(token)
   if (result.count) await invalidateFileState()
@@ -1628,17 +1857,19 @@ handleDailyCleanup('trashvoid:cleanup', async (event, { scanToken, itemIds, allo
   )
   const progress = createCleanupProgress(value => { if (!event.sender.isDestroyed()) event.sender.send('trashvoid:cleanup-progress', value) })
   try {
-    progress.update({ completed: 0, total: items.length, name: '', status: 'running' })
+    require('./file-storage-state').warmupStorageProbe()
+    progress.update({ completed: 0, total: items.length, name: '', status: 'running', phase: 'preparing', phaseLabel: '正在核对可清理文件…', percent: 2 })
     const result = await withDiskSpaceChange(items.map(item => item.root), () => trashReviewedItems(items, {
       trashSafeItems,
       trashItem: recycler.recycleOne,
       recycleBatch: recycler.recycleBatch,
+      bundleRecycle: recycler.bundleRecycle,
       recycleDirectory: recycler.recycleDirectory,
       deleteItem: (target, expectedIdentity) => deletePermanently(target, expectedIdentity),
       afterTrash: paths => unifiedIndex.scheduleMissing(paths),
       listRunningProcessNames,
       listRunningServiceNames
-    }, { allowCaution: allowCaution === true, deleteMode: direct ? 'direct' : 'recycle', onProgress: progress.update, exclusions, shouldContinue }), readDriveStatsAsync)
+    }, { allowCaution: allowCaution === true, deleteMode: direct ? 'direct' : 'recycle', onProgress: progress.update, onStageProgress: progress.update, exclusions, shouldContinue }), readDriveStatsAsync)
     await invalidateFileState()
     return {
       count: Number(result.count) || 0,
@@ -1689,25 +1920,28 @@ handleDailyCleanup('trashvoid:cleanup-indexed', async (event, { token, selection
   indexedCleanupPlans.delete(token)
   const progress = createCleanupProgress(value => { if (!event.sender.isDestroyed()) event.sender.send('trashvoid:cleanup-progress', value) })
   let result
+  require('./file-storage-state').warmupStorageProbe()
+  progress.update({ completed: 0, total: chosen.total, phase: 'preparing', phaseLabel: '正在核对规则与进程…', percent: 2 })
   const managedTemp = require('./managed-temp-recycle')
   const managedWorkspace = !direct && allowCaution && startupAvailable()
     ? await managedTemp.readManagedWorkspace(app.getPath('userData')) : null
+  const [exclusions, runningProcessNames, runningServiceNames] = await Promise.all([
+    listCleanupExclusions(app.getPath('userData')),
+    plan.rules.some(rule => rule.requiresSoftwareClosed) ? listRunningProcessNames() : Promise.resolve(undefined),
+    plan.rules.some(rule => rule.requiresServicesStopped)
+      ? listRunningServiceNames(plan.rules.flatMap(rule => rule.serviceNames || []))
+      : Promise.resolve(undefined)
+  ])
   try { result = await withDiskSpaceChange(plan.rules.map(rule => rule.root), () => deferCleanupIndexUpdate(unifiedIndex, afterTrash => executeCleanupPlan(plan.filename, plan.rules, selection, allowCaution === true, {
     onProgress: progress.update,
+    onStageProgress: progress.update,
     shouldContinue,
     deleteMode: direct ? 'direct' : 'recycle',
-    recycleCacheGroups: direct ? undefined : async items => {
-      const exclusions = await listCleanupExclusions(app.getPath('userData'))
-      const runningProcessNames = items.some(item => item.requiresSoftwareClosed) ? await listRunningProcessNames() : undefined
-      const directories = await require('./cache-directory-recycle').recycleCacheDirectories(items, {
-        allowCaution: allowCaution === true, exclusions, runningProcessNames, shouldContinue, recycleDirectory: recycler.recycleDirectory
-      })
-      afterTrash(directories.map(directory => directory.path))
-      return directories
-    },
+    batchSize: direct ? 4000 : 15000,
+    recycleCacheGroups: undefined,
     recycleDirectories: managedWorkspace ? async targets => {
       const directories = await managedTemp.recycleSelectedArtifacts({ workspace: managedWorkspace, targets, shouldContinue,
-        listExclusions: () => listCleanupExclusions(app.getPath('userData')), assertHeld: () => fileOperations.assertHeld() })
+        listExclusions: () => Promise.resolve(exclusions), assertHeld: () => fileOperations.assertHeld() })
       afterTrash(directories.map(directory => directory.path))
       return directories
     } : undefined,
@@ -1715,11 +1949,12 @@ handleDailyCleanup('trashvoid:cleanup-indexed', async (event, { token, selection
       trashSafeItems,
       trashItem: recycler.recycleOne,
       recycleBatch: recycler.recycleBatch,
+      bundleRecycle: recycler.bundleRecycle,
       deleteItem: (target, expectedIdentity) => deletePermanently(target, expectedIdentity),
       afterTrash,
       listRunningProcessNames,
       listRunningServiceNames
-    }, { ...options, deleteMode: direct ? 'direct' : 'recycle', shouldContinue, exclusions: await listCleanupExclusions(app.getPath('userData')) })
+    }, { ...options, deleteMode: direct ? 'direct' : 'recycle', shouldContinue, exclusions, runningProcessNames, runningServiceNames })
   }), { background: true }), readDriveStatsAsync) } finally { progress.close() }
   const resultsToken = result.persistenceFailed || !result.totalResults ? null : randomUUID()
   if (resultsToken) indexedCleanupResults.set(resultsToken, { filename: plan.filename, ownerId: event.sender.id, expiresAt: Date.now() + 30 * 60000 })
@@ -1755,6 +1990,9 @@ ipcMain.handle('trashvoid:cancel-scan', (_event, scanId) => {
 
 function createWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow
+  // Warm recognition only when the user opens the window. Scans can also load it on demand.
+  ensureInstalledSoftwareIndex().catch(() => {})
+  residueRegistry.warmupOwners?.()
   if (process.platform === 'win32') nativeTheme.themeSource = 'dark'
   const window = new BrowserWindow({
     width: 1180,
@@ -1861,6 +2099,7 @@ function notifyBusyClose() {
 }
 async function stopReadonlyTasks() {
   assistantRecognition.cancelAll()
+  require('./search-fts-cache').stopAllFtsBuilds()
   for (const controller of aiDiscoveryScans.values()) controller.abort()
   aiDiscoveryScans.clear()
   aiDiscoveryProposals.clear()
@@ -1886,7 +2125,10 @@ app.on('before-quit', event => {
     reminderTray = null
   }
 })
-app.on('will-quit', () => { clearInterval(derivedRecordTimer) })
+app.on('will-quit', () => {
+  clearInterval(derivedRecordTimer)
+  try { require('./batch-recycle').closeSharedBatchRecycler() } catch {}
+})
 async function recordScheduledRun(entry) {
   // Skipped and completed runs may arrive from different processes at once.
   for (let attempt = 0; ; attempt++) {
@@ -1901,7 +2143,8 @@ async function recordScheduledRun(entry) {
 }
 
 const isScheduledRun = process.argv.includes('--scheduled-monitor') || process.argv.includes('--scheduled-clean') || process.argv.includes('--scheduled-audit')
-if (!lockGuiInstance(app, { scheduled: isScheduledRun, window: () => mainWindow === closingMainWindow ? null : mainWindow, restoreWindow: showMainWindow })) {
+if (!lockGuiInstance(app, { scheduled: isScheduledRun, backgroundArgument: spaceAlert.LOGIN_TRAY_ARGUMENT,
+  window: () => mainWindow === closingMainWindow ? null : mainWindow, restoreWindow: showMainWindow })) {
   // No window and no file operation in a second interactive instance.
 } else app.whenReady().then(async () => {
   await initializeRuleUpdates(app.getPath('userData'), app.getVersion())
@@ -1910,10 +2153,6 @@ if (!lockGuiInstance(app, { scheduled: isScheduledRun, window: () => mainWindow 
     configureCustomCleanupRules(savedCustomRules)
   } catch {}
   try { setElevationPreference((await loadScanSettings(app.getPath('userData'))).elevated) } catch { setElevationPreference(true) }
-  // Warm the recognition index in the background. Reading Windows install records costs a
-  // subprocess round-trip, so it must never sit in front of the window or a scheduled run;
-  // every scan and inspector call already waits for it when the index is still empty.
-  if (!isScheduledRun) ensureInstalledSoftwareIndex().catch(() => {})
   if (process.argv.includes('--scheduled-monitor')) {
     const drive = process.argv[process.argv.indexOf('--scheduled-monitor') + 1]
     try {
@@ -1948,19 +2187,29 @@ if (!lockGuiInstance(app, { scheduled: isScheduledRun, window: () => mainWindow 
     return
   }
 
+  const startup = startupContext()
+  const loginTrayOnly = startup.available && process.argv.includes(spaceAlert.LOGIN_TRAY_ARGUMENT)
   guiInitialized = true
-  createWindow()
-  if (startupAvailable()) {
-    try { createReminderTray() } catch (error) { noteSpaceAlertProblem(error) }
+  if (startup.available) {
+    try { createReminderTray() } catch (error) { noteSpaceAlertProblem(error, 'tray startup failed') }
+    try { spaceAlert.migrateLoginStartup(app, startup) } catch (error) { noteSpaceAlertProblem(error, 'login registration migration failed') }
     startSpaceAlert()
   }
+  if (!loginTrayOnly) createWindow()
   // Only the installed copy may touch the real Windows task; delivery runs the app
   // from a temporary unpacked folder, which would otherwise point the task at itself.
   if (app.isPackaged && process.env.TV_DISABLE_SCHEDULE_MIGRATION !== '1' && trustedInstallation(process.execPath)) {
     migrateAuditSchedule({ userDataPath: app.getPath('userData'), appPath: app.getAppPath(), isPackaged: true })
-      .catch(error => dialog.showMessageBox({ type: 'error', title: '定期审查尚未启用', message: error.message, buttons: ['知道了'] }))
+      .catch(error => {
+        if (loginTrayOnly && (!mainWindow || mainWindow.isDestroyed())) {
+          noteSpaceAlertProblem(error, 'audit schedule migration failed')
+          return
+        }
+        return dialog.showMessageBox({ type: 'error', title: '定期审查尚未启用', message: error.message, buttons: ['知道了'] })
+      })
   }
   getDiskMonitor() // Creates the change-record service eagerly; it only scans on request.
+  setTimeout(() => { try { require('./batch-recycle').warmupBatchRecycler() } catch {} }, 4000).unref?.()
   setTimeout(autoMaintainRecords, 15000).unref?.()
   if (pendingWindowOpen) { pendingWindowOpen = false; showMainWindow() }
   app.on('activate', () => {

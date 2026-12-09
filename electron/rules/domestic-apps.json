@@ -8,15 +8,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Douyin\\Cache", "operation": "delete-children" },
-      "processNames": ["douyin.exe"],
+      "target": {
+        "template": "%APPDATA%\\Douyin\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "douyin.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "抖音电脑版加载页面与封面图片时保存的网页资源缓存。",
       "result": "不会删除账号、收藏或作品资料，关闭抖音后确认即可清理，再次打开时会按需重新加载。",
       "plainSummary": "这是抖音电脑版至少一天前的网页资源缓存；关闭抖音后确认可清理，不影响账号与收藏。",
-      "source": { "name": "Electron 官方 userData 与 Chromium 缓存目录说明（抖音本机目录核对）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "抖音电脑版", "versionRange": "AppData\\Roaming\\Douyin 标准 Electron 缓存布局", "method": "本机只读核对（Cache 约 290 MB）、正反路径样本、douyin.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Douyin\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\Douyin\\Local Storage\\leveldb\\CURRENT", "%APPDATA%\\Douyin\\Cookies"] }
+      "source": {
+        "name": "Electron 官方 userData 与 Chromium 缓存目录说明（抖音本机目录核对）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "抖音电脑版",
+        "versionRange": "AppData\\Roaming\\Douyin 标准 Electron 缓存布局",
+        "method": "本机只读核对（Cache 约 290 MB）、正反路径样本、douyin.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Douyin\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Douyin\\Local Storage\\leveldb\\CURRENT",
+          "%APPDATA%\\Douyin\\Cookies"
+        ]
+      }
     },
     {
       "id": "douyin.code-cache",
@@ -25,15 +49,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Douyin\\Code Cache", "operation": "delete-children" },
-      "processNames": ["douyin.exe"],
+      "target": {
+        "template": "%APPDATA%\\Douyin\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "douyin.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "抖音电脑版界面运行时保存的可重建脚本编译缓存。",
       "result": "不会删除账号、收藏和偏好设置，首次重新打开时可能重新编译部分界面脚本。",
       "plainSummary": "这是抖音电脑版至少一天前的脚本编译缓存；关闭抖音后确认可清理，不影响账号与设置。",
-      "source": { "name": "Electron 官方 userData 与 Chromium 缓存目录说明（抖音本机目录核对）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "抖音电脑版", "versionRange": "AppData\\Roaming\\Douyin 标准 Electron 缓存布局", "method": "本机只读核对（Code Cache 约 206 MB）、正反路径样本、douyin.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Douyin\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\Douyin\\Preferences", "%APPDATA%\\Douyin\\IndexedDB\\data"] }
+      "source": {
+        "name": "Electron 官方 userData 与 Chromium 缓存目录说明（抖音本机目录核对）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "抖音电脑版",
+        "versionRange": "AppData\\Roaming\\Douyin 标准 Electron 缓存布局",
+        "method": "本机只读核对（Code Cache 约 206 MB）、正反路径样本、douyin.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Douyin\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Douyin\\Preferences",
+          "%APPDATA%\\Douyin\\IndexedDB\\data"
+        ]
+      }
     },
     {
       "id": "douyin.gpu-cache",
@@ -42,15 +90,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Douyin\\GPUCache", "operation": "delete-children" },
-      "processNames": ["douyin.exe"],
+      "target": {
+        "template": "%APPDATA%\\Douyin\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "douyin.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "抖音电脑版界面图形渲染保存的可重建缓存。",
       "result": "不会删除账号、收藏和个人设置，再次启动时会自动重新生成。",
       "plainSummary": "这是抖音电脑版至少一天前的图形渲染缓存；关闭抖音后确认可清理，不影响账号与收藏。",
-      "source": { "name": "Electron 官方 userData 与 Chromium 缓存目录说明（抖音本机目录核对）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "抖音电脑版", "versionRange": "AppData\\Roaming\\Douyin 标准 Electron 缓存布局", "method": "本机只读核对、正反路径样本、douyin.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Douyin\\GPUCache\\data_0"], "negative": ["%APPDATA%\\Douyin\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Electron 官方 userData 与 Chromium 缓存目录说明（抖音本机目录核对）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "抖音电脑版",
+        "versionRange": "AppData\\Roaming\\Douyin 标准 Electron 缓存布局",
+        "method": "本机只读核对、正反路径样本、douyin.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Douyin\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Douyin\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "douyin.ttnet-cache",
@@ -59,15 +130,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\Douyin\\TTNetCache\\disk_cache", "operation": "delete-children" },
-      "processNames": ["douyin.exe"],
+      "target": {
+        "template": "%APPDATA%\\Douyin\\TTNetCache\\disk_cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "douyin.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "抖音电脑版 TTNet 网络层保存的临时磁盘缓存，不包含配置与账号信息。",
       "result": "不会触碰 TTNetCache 根目录下的 prefs 或配置文件，删除后看视频时会按需重新缓冲。",
       "plainSummary": "这是抖音电脑版至少一天前的网络磁盘缓存；关闭抖音后确认可清理，不碰配置与账号。",
-      "source": { "name": "抖音电脑版 TTNetCache\\disk_cache 子目录本机结构核对", "url": "https://www.douyin.com/", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "抖音电脑版", "versionRange": "TTNetCache\\disk_cache 精确子目录布局", "method": "本机只读核对（disk_cache 约 250 MB，排除 prefs/server.json/tt_net_config.config）、正反路径样本、douyin.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Douyin\\TTNetCache\\disk_cache\\entry_001"], "negative": ["%APPDATA%\\Douyin\\TTNetCache\\tt_net_config.config", "%APPDATA%\\Douyin\\TTNetCache\\prefs\\pref.json"] }
+      "source": {
+        "name": "抖音电脑版 TTNetCache\\disk_cache 子目录本机结构核对",
+        "url": "https://www.douyin.com/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "抖音电脑版",
+        "versionRange": "TTNetCache\\disk_cache 精确子目录布局",
+        "method": "本机只读核对（disk_cache 约 250 MB，排除 prefs/server.json/tt_net_config.config）、正反路径样本、douyin.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Douyin\\TTNetCache\\disk_cache\\entry_001"
+        ],
+        "negative": [
+          "%APPDATA%\\Douyin\\TTNetCache\\tt_net_config.config",
+          "%APPDATA%\\Douyin\\TTNetCache\\prefs\\pref.json"
+        ]
+      }
     },
     {
       "id": "baidu-netdisk.update-cache",
@@ -76,15 +171,40 @@
       "category": "update-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\baidu\\BaiduNetdisk\\AutoUpdate\\Download", "operation": "delete-children" },
-      "processNames": ["BaiduNetdisk.exe", "Autoupdate.exe"],
+      "target": {
+        "template": "%APPDATA%\\baidu\\BaiduNetdisk\\AutoUpdate\\Download",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "BaiduNetdisk.exe",
+        "Autoupdate.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "百度网盘自动更新器下载到本机的更新包缓存，不是你用网盘下载的个人文件。",
       "result": "不会影响百度网盘程序本体（Autoupdate.exe）和你的下载目录；下次更新时会按需重新下载。",
       "plainSummary": "这是百度网盘至少一天前的自动更新安装包缓存；关闭网盘后确认可清理，绝不碰下载文件。",
-      "source": { "name": "百度网盘客户端 AutoUpdate\\Download 目录本机核对", "url": "https://pan.baidu.com/", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "百度网盘 Windows 客户端", "versionRange": "AppData\\Roaming\\baidu\\BaiduNetdisk\\AutoUpdate\\Download 布局", "method": "本机只读核对（Download 约 770 MB，排除同级 Autoupdate.exe 与 BaiduNetdiskDownload）、正反路径样本、进程关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\baidu\\BaiduNetdisk\\AutoUpdate\\Download\\MainApp\\package.zip"], "negative": ["%APPDATA%\\baidu\\BaiduNetdisk\\AutoUpdate\\Autoupdate.exe", "%PROFILE%\\Downloads\\BaiduNetdiskDownload\\video.mp4"] }
+      "source": {
+        "name": "百度网盘客户端 AutoUpdate\\Download 目录本机核对",
+        "url": "https://pan.baidu.com/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "百度网盘 Windows 客户端",
+        "versionRange": "AppData\\Roaming\\baidu\\BaiduNetdisk\\AutoUpdate\\Download 布局",
+        "method": "本机只读核对（Download 约 770 MB，排除同级 Autoupdate.exe 与 BaiduNetdiskDownload）、正反路径样本、进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\baidu\\BaiduNetdisk\\AutoUpdate\\Download\\MainApp\\package.zip"
+        ],
+        "negative": [
+          "%APPDATA%\\baidu\\BaiduNetdisk\\AutoUpdate\\Autoupdate.exe",
+          "%PROFILE%\\Downloads\\BaiduNetdiskDownload\\video.mp4"
+        ]
+      }
     },
     {
       "id": "jianying.effect-cache",
@@ -93,15 +213,40 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\effect", "operation": "delete-children" },
-      "processNames": ["JianyingPro.exe", "VEDetector.exe"],
+      "target": {
+        "template": "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\effect",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "JianyingPro.exe",
+        "VEDetector.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "剪映专业版浏览与试用在线特效时缓存在本地的特效素材。",
       "result": "不会删除剪辑草稿、工程文件和导出视频；以后再次使用相同特效时会重新联网下载。",
       "plainSummary": "这是剪映专业版至少一天前的在线特效素材缓存；关闭剪映后确认可清理，不碰工程草稿。",
-      "source": { "name": "剪映专业版 User Data\\Cache\\effect 子目录本机核对", "url": "https://www.capcut.cn/", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "剪映专业版", "versionRange": "User Data\\Cache\\effect 子目录布局", "method": "本机只读核对（effect 约 135 MB，排除 ComponentStore/ressdk_db/草稿目录）、正反路径样本、进程关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\effect\\115534218\\effect.bin"], "negative": ["%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\draft\\draft_content.json", "%LOCALAPPDATA%\\JianyingPro\\User Data\\ComponentStore\\core.dll"] }
+      "source": {
+        "name": "剪映专业版 User Data\\Cache\\effect 子目录本机核对",
+        "url": "https://www.capcut.cn/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "剪映专业版",
+        "versionRange": "User Data\\Cache\\effect 子目录布局",
+        "method": "本机只读核对（effect 约 135 MB，排除 ComponentStore/ressdk_db/草稿目录）、正反路径样本、进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\effect\\115534218\\effect.bin"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\draft\\draft_content.json",
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\ComponentStore\\core.dll"
+        ]
+      }
     },
     {
       "id": "jianying.downloader-cache",
@@ -110,15 +255,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\DynamicDownloader", "operation": "delete-children" },
-      "processNames": ["JianyingPro.exe", "VEDetector.exe"],
+      "target": {
+        "template": "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\DynamicDownloader",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "JianyingPro.exe",
+        "VEDetector.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "剪映专业版动态下载器缓存的在线模型与图片素材。",
       "result": "不会删除本地草稿工程和导出成片；再次需要时软件会按需重新下载。",
       "plainSummary": "这是剪映专业版至少一天前的动态素材下载缓存；关闭剪映后确认可清理，不碰工程草稿。",
-      "source": { "name": "剪映专业版 User Data\\Cache\\DynamicDownloader 子目录本机核对", "url": "https://www.capcut.cn/", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "剪映专业版", "versionRange": "User Data\\Cache\\DynamicDownloader 子目录布局", "method": "本机只读核对（DynamicDownloader 约 33 MB）、正反路径样本、进程关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\DynamicDownloader\\model\\item.bin"], "negative": ["%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\draft\\draft_content.json"] }
+      "source": {
+        "name": "剪映专业版 User Data\\Cache\\DynamicDownloader 子目录本机核对",
+        "url": "https://www.capcut.cn/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "剪映专业版",
+        "versionRange": "User Data\\Cache\\DynamicDownloader 子目录布局",
+        "method": "本机只读核对（DynamicDownloader 约 33 MB）、正反路径样本、进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\DynamicDownloader\\model\\item.bin"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\draft\\draft_content.json"
+        ]
+      }
     },
     {
       "id": "tencent.wechat-logs",
@@ -127,15 +296,44 @@
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 168,
-      "target": { "template": "%APPDATA%\\Tencent\\xwechat\\log", "operation": "delete-matches", "includePatterns": ["*.xlog", "*.log"] },
-      "processNames": ["WeChat.exe", "Weixin.exe"],
+      "target": {
+        "template": "%APPDATA%\\Tencent\\xwechat\\log",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "*.xlog",
+          "*.log"
+        ]
+      },
+      "processNames": [
+        "WeChat.exe",
+        "Weixin.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "微信桌面版按日期记录的运行诊断日志文件（.xlog / .log）。",
       "result": "只清理至少一周前的日志文件，不碰聊天记录、图片文件、账号登录态或 mmap 索引。",
       "plainSummary": "这是微信桌面版至少一周前的运行诊断日志；关闭微信后确认可清理，绝不碰聊天记录。",
-      "source": { "name": "微信桌面版 xwechat\\log 日志命名本机核对", "url": "https://weixin.qq.com/", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "微信 Windows 桌面版", "versionRange": "xwechat\\log 按日滚动 .xlog 布局", "method": "本机只读核对（约 155 MB，排除 mm.mmap3 与所有聊天目录）、窄后缀白名单、7 天保留期、进程关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Tencent\\xwechat\\log\\mm_20261116.xlog"], "negative": ["%APPDATA%\\Tencent\\xwechat\\log\\mm.mmap3", "%PROFILE%\\Documents\\WeChat Files\\wxid\\Msg\\MSG0.db"] }
+      "source": {
+        "name": "微信桌面版 xwechat\\log 日志命名本机核对",
+        "url": "https://weixin.qq.com/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "微信 Windows 桌面版",
+        "versionRange": "xwechat\\log 按日滚动 .xlog 布局",
+        "method": "本机只读核对（约 155 MB，排除 mm.mmap3 与所有聊天目录）、窄后缀白名单、7 天保留期、进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Tencent\\xwechat\\log\\mm_20261116.xlog"
+        ],
+        "negative": [
+          "%APPDATA%\\Tencent\\xwechat\\log\\mm.mmap3",
+          "%PROFILE%\\Documents\\WeChat Files\\wxid\\Msg\\MSG0.db"
+        ]
+      }
     },
     {
       "id": "tencent.wxwork-logs",
@@ -144,15 +342,42 @@
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 168,
-      "target": { "template": "%APPDATA%\\Tencent\\WXWork\\Log", "operation": "delete-matches", "includePatterns": ["*.log"] },
-      "processNames": ["WXWork.exe"],
+      "target": {
+        "template": "%APPDATA%\\Tencent\\WXWork\\Log",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "*.log"
+        ]
+      },
+      "processNames": [
+        "WXWork.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "企业微信客户端按日期记录的加密运行日志文件。",
       "result": "只清理至少一周前的日志，不碰聊天记录、微盘文件、升级程序或账号资料。",
       "plainSummary": "这是企业微信至少一周前的运行诊断日志；关闭企业微信后确认可清理，不碰聊天与文件。",
-      "source": { "name": "企业微信 WXWork\\Log 目录本机核对", "url": "https://work.weixin.qq.com/", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "企业微信 Windows 客户端", "versionRange": "AppData\\Roaming\\Tencent\\WXWork\\Log 布局", "method": "本机只读核对（约 24 MB，仅匹配 .log）、7 天保留期、WXWork.exe 关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Tencent\\WXWork\\Log\\2026-11-13_encrypt.log"], "negative": ["%APPDATA%\\Tencent\\WXWork\\upgrade\\WXWork.exe", "%APPDATA%\\Tencent\\WXWork\\Log\\settings.json"] }
+      "source": {
+        "name": "企业微信 WXWork\\Log 目录本机核对",
+        "url": "https://work.weixin.qq.com/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "企业微信 Windows 客户端",
+        "versionRange": "AppData\\Roaming\\Tencent\\WXWork\\Log 布局",
+        "method": "本机只读核对（约 24 MB，仅匹配 .log）、7 天保留期、WXWork.exe 关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Tencent\\WXWork\\Log\\2026-11-13_encrypt.log"
+        ],
+        "negative": [
+          "%APPDATA%\\Tencent\\WXWork\\upgrade\\WXWork.exe",
+          "%APPDATA%\\Tencent\\WXWork\\Log\\settings.json"
+        ]
+      }
     },
     {
       "id": "tencent.wemeet-logs",
@@ -161,15 +386,43 @@
       "category": "diagnostic",
       "risk": "caution",
       "minAgeHours": 168,
-      "target": { "template": "%APPDATA%\\Tencent\\WeMeet\\Global\\Logs", "operation": "delete-matches", "includePatterns": ["*.log", "*.xlog"] },
-      "processNames": ["wemeetapp.exe"],
+      "target": {
+        "template": "%APPDATA%\\Tencent\\WeMeet\\Global\\Logs",
+        "operation": "delete-matches",
+        "includePatterns": [
+          "*.log",
+          "*.xlog"
+        ]
+      },
+      "processNames": [
+        "wemeetapp.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "腾讯会议记录的音视频与客户端诊断日志。",
       "result": "只清理至少一周前的日志，不碰录制视频、会议配置和账号登录信息。",
       "plainSummary": "这是腾讯会议至少一周前的诊断日志；关闭腾讯会议后确认可清理，不影响录制和配置。",
-      "source": { "name": "腾讯会议 Global\\Logs 目录本机核对", "url": "https://meeting.tencent.com/", "license": "TrashVoid rule; verified against a local installation" },
-      "tested": { "platform": "Windows 11 x64", "product": "腾讯会议 Windows 客户端", "versionRange": "AppData\\Roaming\\Tencent\\WeMeet\\Global\\Logs 布局", "method": "本机只读核对、仅匹配 .log/.xlog、7 天保留期、进程关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Tencent\\WeMeet\\Global\\Logs\\wemeet_20261101.log"], "negative": ["%APPDATA%\\Tencent\\WeMeet\\Global\\Database\\data.db", "%APPDATA%\\Tencent\\WeMeet\\Global\\Preferences\\pref.json"] }
+      "source": {
+        "name": "腾讯会议 Global\\Logs 目录本机核对",
+        "url": "https://meeting.tencent.com/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "腾讯会议 Windows 客户端",
+        "versionRange": "AppData\\Roaming\\Tencent\\WeMeet\\Global\\Logs 布局",
+        "method": "本机只读核对、仅匹配 .log/.xlog、7 天保留期、进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Tencent\\WeMeet\\Global\\Logs\\wemeet_20261101.log"
+        ],
+        "negative": [
+          "%APPDATA%\\Tencent\\WeMeet\\Global\\Database\\data.db",
+          "%APPDATA%\\Tencent\\WeMeet\\Global\\Preferences\\pref.json"
+        ]
+      }
     },
     {
       "id": "office.wef-cache",
@@ -178,15 +431,42 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\Microsoft\\Office\\16.0\\Wef", "operation": "delete-children" },
-      "processNames": ["WINWORD.EXE", "EXCEL.EXE", "POWERPNT.EXE", "OUTLOOK.EXE"],
+      "target": {
+        "template": "%LOCALAPPDATA%\\Microsoft\\Office\\16.0\\Wef",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "WINWORD.EXE",
+        "EXCEL.EXE",
+        "POWERPNT.EXE",
+        "OUTLOOK.EXE"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Microsoft Office 加载项（Web Extensions）保存的网页资源缓存。",
       "result": "不会删除任何 Word/Excel/PPT 文档或 Office 个人设置；微软官方排查加载项问题时也建议清空此目录。",
       "plainSummary": "这是 Microsoft Office 加载项的网页缓存；关闭 Office 后确认可清理，不影响文档与设置。",
-      "source": { "name": "Microsoft Learn：清除 Office 加载项缓存（Wef 目录）", "url": "https://learn.microsoft.com/en-us/office/dev/add-ins/testing/clear-cache", "license": "TrashVoid rule; Microsoft documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Microsoft Office 16.0 / Microsoft 365", "versionRange": "Office 2016 至 Microsoft 365 Wef 布局", "method": "微软官方文档路径核对、本机 Wef 目录只读核对、正反路径样本、Office 进程关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Microsoft\\Office\\16.0\\Wef\\cache.dat"], "negative": ["%PROFILE%\\Documents\\report.docx", "%APPDATA%\\Microsoft\\Templates\\Normal.dotm"] }
+      "source": {
+        "name": "Microsoft Learn：清除 Office 加载项缓存（Wef 目录）",
+        "url": "https://learn.microsoft.com/en-us/office/dev/add-ins/testing/clear-cache",
+        "license": "TrashVoid rule; Microsoft documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Microsoft Office 16.0 / Microsoft 365",
+        "versionRange": "Office 2016 至 Microsoft 365 Wef 布局",
+        "method": "微软官方文档路径核对、本机 Wef 目录只读核对、正反路径样本、Office 进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Microsoft\\Office\\16.0\\Wef\\cache.dat"
+        ],
+        "negative": [
+          "%PROFILE%\\Documents\\report.docx",
+          "%APPDATA%\\Microsoft\\Templates\\Normal.dotm"
+        ]
+      }
     },
     {
       "id": "bilibili.web-cache",
@@ -195,15 +475,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\bilibili\\Cache", "operation": "delete-children" },
-      "processNames": ["bilibili.exe"],
+      "target": {
+        "template": "%APPDATA%\\bilibili\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "bilibili.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "哔哩哔哩电脑客户端保存的网页封面与界面资源缓存。",
       "result": "不会删除离线缓存视频、收藏和登录状态，再次打开时会按需重新加载。",
       "plainSummary": "这是哔哩哔哩电脑端至少一天前的界面缓存；关闭客户端后确认可清理，不碰离线视频。",
-      "source": { "name": "Electron 官方 userData 缓存布局说明（哔哩哔哩桌面版）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "哔哩哔哩电脑客户端", "versionRange": "标准 Electron Cache 目录布局", "method": "正反路径样本、bilibili.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\bilibili\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\bilibili\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Electron 官方 userData 缓存布局说明（哔哩哔哩桌面版）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "哔哩哔哩电脑客户端",
+        "versionRange": "标准 Electron Cache 目录布局",
+        "method": "正反路径样本、bilibili.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\bilibili\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\bilibili\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "bilibili.code-cache",
@@ -212,15 +515,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\bilibili\\Code Cache", "operation": "delete-children" },
-      "processNames": ["bilibili.exe"],
+      "target": {
+        "template": "%APPDATA%\\bilibili\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "bilibili.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "哔哩哔哩电脑客户端保存的可重建脚本编译缓存。",
       "result": "不会删除离线视频、账号与设置，首次启动时会自动重新生成。",
       "plainSummary": "这是哔哩哔哩电脑端至少一天前的脚本缓存；关闭客户端后确认可清理，不影响离线视频。",
-      "source": { "name": "Electron 官方 userData 缓存布局说明（哔哩哔哩桌面版）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "哔哩哔哩电脑客户端", "versionRange": "标准 Electron Code Cache 目录布局", "method": "正反路径样本、bilibili.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\bilibili\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\bilibili\\Cookies"] }
+      "source": {
+        "name": "Electron 官方 userData 缓存布局说明（哔哩哔哩桌面版）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "哔哩哔哩电脑客户端",
+        "versionRange": "标准 Electron Code Cache 目录布局",
+        "method": "正反路径样本、bilibili.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\bilibili\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\bilibili\\Cookies"
+        ]
+      }
     },
     {
       "id": "bilibili.gpu-cache",
@@ -229,15 +555,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\bilibili\\GPUCache", "operation": "delete-children" },
-      "processNames": ["bilibili.exe"],
+      "target": {
+        "template": "%APPDATA%\\bilibili\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "bilibili.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "哔哩哔哩电脑客户端保存的图形渲染缓存。",
       "result": "不会删除离线视频与账号，再次启动时会自动重新生成。",
       "plainSummary": "这是哔哩哔哩电脑端至少一天前的图形缓存；关闭客户端后确认可清理，不影响离线视频。",
-      "source": { "name": "Electron 官方 userData 缓存布局说明（哔哩哔哩桌面版）", "url": "https://www.electronjs.org/docs/latest/api/app", "license": "TrashVoid rule; Electron documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "哔哩哔哩电脑客户端", "versionRange": "标准 Electron GPUCache 目录布局", "method": "正反路径样本、bilibili.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\bilibili\\GPUCache\\data_0"], "negative": ["%APPDATA%\\bilibili\\Preferences"] }
+      "source": {
+        "name": "Electron 官方 userData 缓存布局说明（哔哩哔哩桌面版）",
+        "url": "https://www.electronjs.org/docs/latest/api/app",
+        "license": "TrashVoid rule; Electron documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "哔哩哔哩电脑客户端",
+        "versionRange": "标准 Electron GPUCache 目录布局",
+        "method": "正反路径样本、bilibili.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\bilibili\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\bilibili\\Preferences"
+        ]
+      }
     },
     {
       "id": "dingtalk.web-cache",
@@ -246,15 +595,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\DingTalk\\Cache", "operation": "delete-children" },
-      "processNames": ["DingTalk.exe"],
+      "target": {
+        "template": "%APPDATA%\\DingTalk\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "DingTalk.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "钉钉桌面版保存的网页界面资源缓存。",
       "result": "不会删除聊天记录、已下载文件与账号登录态，重新打开时会按需加载。",
       "plainSummary": "这是钉钉桌面版至少一天前的界面缓存；关闭钉钉后确认可清理，不影响聊天记录与文件。",
-      "source": { "name": "Chromium 缓存目录布局说明（钉钉桌面版）", "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "钉钉桌面版", "versionRange": "AppData\\Roaming\\DingTalk\\Cache 布局", "method": "正反路径样本、DingTalk.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\DingTalk\\Cache\\Cache_Data\\data_0"], "negative": ["%APPDATA%\\DingTalk\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Chromium 缓存目录布局说明（钉钉桌面版）",
+        "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "钉钉桌面版",
+        "versionRange": "AppData\\Roaming\\DingTalk\\Cache 布局",
+        "method": "正反路径样本、DingTalk.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\DingTalk\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\DingTalk\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "dingtalk.code-cache",
@@ -263,15 +635,38 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%APPDATA%\\DingTalk\\Code Cache", "operation": "delete-children" },
-      "processNames": ["DingTalk.exe"],
+      "target": {
+        "template": "%APPDATA%\\DingTalk\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "DingTalk.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "钉钉桌面版保存的可重建网页脚本编译缓存。",
       "result": "不会删除聊天记录与个人设置，重新打开时会自动重建。",
       "plainSummary": "这是钉钉桌面版至少一天前的脚本缓存；关闭钉钉后确认可清理，不影响聊天记录与设置。",
-      "source": { "name": "Chromium 缓存目录布局说明（钉钉桌面版）", "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "钉钉桌面版", "versionRange": "AppData\\Roaming\\DingTalk\\Code Cache 布局", "method": "正反路径样本、DingTalk.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\DingTalk\\Code Cache\\js\\index"], "negative": ["%APPDATA%\\DingTalk\\Cookies"] }
+      "source": {
+        "name": "Chromium 缓存目录布局说明（钉钉桌面版）",
+        "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "钉钉桌面版",
+        "versionRange": "AppData\\Roaming\\DingTalk\\Code Cache 布局",
+        "method": "正反路径样本、DingTalk.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\DingTalk\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\DingTalk\\Cookies"
+        ]
+      }
     },
     {
       "id": "feishu.web-cache",
@@ -280,15 +675,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\LarkShell\\Cache", "operation": "delete-children" },
-      "processNames": ["Feishu.exe", "Lark.exe"],
+      "target": {
+        "template": "%LOCALAPPDATA%\\LarkShell\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Feishu.exe",
+        "Lark.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "飞书 / Lark 桌面客户端保存的网页界面资源缓存。",
       "result": "不会删除云文档、聊天记录和登录状态，再次打开时会按需重新加载。",
       "plainSummary": "这是飞书桌面版至少一天前的界面缓存；关闭飞书后确认可清理，不影响聊天与文档。",
-      "source": { "name": "Chromium 缓存目录布局说明（飞书 LarkShell 桌面版）", "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "飞书 / Lark 桌面版", "versionRange": "LocalAppData\\LarkShell\\Cache 布局", "method": "正反路径样本、Feishu.exe/Lark.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\LarkShell\\Cache\\Cache_Data\\data_0"], "negative": ["%LOCALAPPDATA%\\LarkShell\\Local Storage\\leveldb\\CURRENT"] }
+      "source": {
+        "name": "Chromium 缓存目录布局说明（飞书 LarkShell 桌面版）",
+        "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "飞书 / Lark 桌面版",
+        "versionRange": "LocalAppData\\LarkShell\\Cache 布局",
+        "method": "正反路径样本、Feishu.exe/Lark.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\LarkShell\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\LarkShell\\Local Storage\\leveldb\\CURRENT"
+        ]
+      }
     },
     {
       "id": "feishu.code-cache",
@@ -297,15 +716,39 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\LarkShell\\Code Cache", "operation": "delete-children" },
-      "processNames": ["Feishu.exe", "Lark.exe"],
+      "target": {
+        "template": "%LOCALAPPDATA%\\LarkShell\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Feishu.exe",
+        "Lark.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "飞书 / Lark 桌面客户端保存的可重建脚本编译缓存。",
       "result": "不会删除聊天记录和个人设置，再次打开时会自动重新生成。",
       "plainSummary": "这是飞书桌面版至少一天前的脚本缓存；关闭飞书后确认可清理，不影响聊天与设置。",
-      "source": { "name": "Chromium 缓存目录布局说明（飞书 LarkShell 桌面版）", "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/", "license": "TrashVoid rule; Chromium documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "飞书 / Lark 桌面版", "versionRange": "LocalAppData\\LarkShell\\Code Cache 布局", "method": "正反路径样本、Feishu.exe/Lark.exe 关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\LarkShell\\Code Cache\\js\\index"], "negative": ["%LOCALAPPDATA%\\LarkShell\\Cookies"] }
+      "source": {
+        "name": "Chromium 缓存目录布局说明（飞书 LarkShell 桌面版）",
+        "url": "https://www.chromium.org/developers/design-documents/network-stack/disk-cache/",
+        "license": "TrashVoid rule; Chromium documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "飞书 / Lark 桌面版",
+        "versionRange": "LocalAppData\\LarkShell\\Code Cache 布局",
+        "method": "正反路径样本、Feishu.exe/Lark.exe 关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\LarkShell\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\LarkShell\\Cookies"
+        ]
+      }
     },
     {
       "id": "wps.office-cache",
@@ -314,15 +757,41 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 24,
-      "target": { "template": "%LOCALAPPDATA%\\Kingsoft\\WPS Office\\cache", "operation": "delete-children" },
-      "processNames": ["wps.exe", "et.exe", "wpp.exe", "wpscenter.exe"],
+      "target": {
+        "template": "%LOCALAPPDATA%\\Kingsoft\\WPS Office\\cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "wps.exe",
+        "et.exe",
+        "wpp.exe",
+        "wpscenter.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "WPS Office 运行时保存的模板预览与界面资源缓存。",
       "result": "不会删除本地文档、自动备份和云文档，关闭 WPS 后确认即可清理。",
       "plainSummary": "这是 WPS Office 至少一天前的界面与预览缓存；关闭 WPS 后确认可清理，不碰文档与备份。",
-      "source": { "name": "WPS Office 官方帮助中心（缓存目录隔离原则）", "url": "https://www.wps.cn/", "license": "TrashVoid rule; vendor documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "WPS Office", "versionRange": "LocalAppData\\Kingsoft\\WPS Office\\cache 布局", "method": "正反路径样本（排除 office6/backup）、WPS 进程关闭门禁、24 小时保留期", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%LOCALAPPDATA%\\Kingsoft\\WPS Office\\cache\\preview.bin"], "negative": ["%APPDATA%\\kingsoft\\office6\\backup\\doc.docx"] }
+      "source": {
+        "name": "WPS Office 官方帮助中心（缓存目录隔离原则）",
+        "url": "https://www.wps.cn/",
+        "license": "TrashVoid rule; vendor documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "WPS Office",
+        "versionRange": "LocalAppData\\Kingsoft\\WPS Office\\cache 布局",
+        "method": "正反路径样本（排除 office6/backup）、WPS 进程关闭门禁、24 小时保留期",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Kingsoft\\WPS Office\\cache\\preview.bin"
+        ],
+        "negative": [
+          "%APPDATA%\\kingsoft\\office6\\backup\\doc.docx"
+        ]
+      }
     },
     {
       "id": "adobe.media-cache",
@@ -331,15 +800,843 @@
       "category": "app-cache",
       "risk": "caution",
       "minAgeHours": 168,
-      "target": { "template": "%APPDATA%\\Adobe\\Common\\Media Cache Files", "operation": "delete-children" },
-      "processNames": ["Adobe Premiere Pro.exe", "AfterFX.exe", "Adobe Media Encoder.exe"],
+      "target": {
+        "template": "%APPDATA%\\Adobe\\Common\\Media Cache Files",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Adobe Premiere Pro.exe",
+        "AfterFX.exe",
+        "Adobe Media Encoder.exe"
+      ],
       "requiresSoftwareClosed": true,
       "what": "Premiere Pro / After Effects / Media Encoder 为加快剪辑预览生成的音频波形与媒体索引缓存。",
       "result": "不会删除原始视频素材和工程文件；重新打开旧工程时 Adobe 会按需重新生成媒体缓存。",
       "plainSummary": "这是 Adobe 至少一周前的媒体预览缓存；关闭剪辑软件后确认可清理，不影响工程与素材。",
-      "source": { "name": "Adobe Help：管理 Premiere Pro 媒体缓存文件", "url": "https://helpx.adobe.com/premiere-pro/using/manage-media-cache-files.html", "license": "TrashVoid rule; Adobe documentation referenced" },
-      "tested": { "platform": "Windows 10/11 x64", "product": "Adobe Creative Cloud 视频套件", "versionRange": "AppData\\Roaming\\Adobe\\Common\\Media Cache Files 默认布局", "method": "Adobe 官方缓存路径核对、正反路径样本、7 天保留期、进程关闭门禁", "status": "verified", "reviewedAt": "2026-11-26" },
-      "samples": { "positive": ["%APPDATA%\\Adobe\\Common\\Media Cache Files\\clip.pek"], "negative": ["%PROFILE%\\Documents\\Adobe\\Premiere Pro\\project.prproj"] }
+      "source": {
+        "name": "Adobe Help：管理 Premiere Pro 媒体缓存文件",
+        "url": "https://helpx.adobe.com/premiere-pro/using/manage-media-cache-files.html",
+        "license": "TrashVoid rule; Adobe documentation referenced"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Adobe Creative Cloud 视频套件",
+        "versionRange": "AppData\\Roaming\\Adobe\\Common\\Media Cache Files 默认布局",
+        "method": "Adobe 官方缓存路径核对、正反路径样本、7 天保留期、进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-11-26"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Adobe\\Common\\Media Cache Files\\clip.pek"
+        ],
+        "negative": [
+          "%PROFILE%\\Documents\\Adobe\\Premiere Pro\\project.prproj"
+        ]
+      }
+    },
+    {
+      "id": "baidu-netdisk.web-cache",
+      "revision": 1,
+      "label": "百度网盘 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\baidunetdisk\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "BaiduNetdisk.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "百度网盘 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 百度网盘 时会按需重新加载。",
+      "plainSummary": "这是 百度网盘 的界面缓存，建议关闭 百度网盘 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "本机安装的百度网盘目录结构核对（%APPDATA%\\baidunetdisk）",
+        "url": "https://pan.baidu.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "百度网盘",
+        "versionRange": "Windows 桌面版（baidunetdisk\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\baidunetdisk\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\baidunetdisk\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "baidu-netdisk.code-cache",
+      "revision": 1,
+      "label": "百度网盘 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\baidunetdisk\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "BaiduNetdisk.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "百度网盘 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 百度网盘 时会按需重新编译。",
+      "plainSummary": "这是 百度网盘 的脚本编译缓存，建议关闭 百度网盘 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的百度网盘目录结构核对（%APPDATA%\\baidunetdisk）",
+        "url": "https://pan.baidu.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "百度网盘",
+        "versionRange": "Windows 桌面版（baidunetdisk\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\baidunetdisk\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\baidunetdisk\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "baidu-netdisk.gpu-cache",
+      "revision": 1,
+      "label": "百度网盘 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\baidunetdisk\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "BaiduNetdisk.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "百度网盘 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 百度网盘 时会自动重新生成。",
+      "plainSummary": "这是 百度网盘 的界面图形缓存，建议关闭 百度网盘 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的百度网盘目录结构核对（%APPDATA%\\baidunetdisk）",
+        "url": "https://pan.baidu.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "百度网盘",
+        "versionRange": "Windows 桌面版（baidunetdisk\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\baidunetdisk\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\baidunetdisk\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "quark-cloud-drive.web-cache",
+      "revision": 1,
+      "label": "夸克网盘 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "QuarkCloudDrive.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "夸克网盘 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 夸克网盘 时会按需重新加载。",
+      "plainSummary": "这是 夸克网盘 的界面缓存，建议关闭 夸克网盘 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "本机安装的夸克网盘目录结构核对（%LOCALAPPDATA%\\QuarkCloudDrive）",
+        "url": "https://pan.quark.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "夸克网盘",
+        "versionRange": "Windows 桌面版（QuarkCloudDrive\\User Data\\Default\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\Preferences"
+        ]
+      }
+    },
+    {
+      "id": "quark-cloud-drive.code-cache",
+      "revision": 1,
+      "label": "夸克网盘 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "QuarkCloudDrive.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "夸克网盘 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 夸克网盘 时会按需重新编译。",
+      "plainSummary": "这是 夸克网盘 的脚本编译缓存，建议关闭 夸克网盘 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的夸克网盘目录结构核对（%LOCALAPPDATA%\\QuarkCloudDrive）",
+        "url": "https://pan.quark.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "夸克网盘",
+        "versionRange": "Windows 桌面版（QuarkCloudDrive\\User Data\\Default\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\Preferences"
+        ]
+      }
+    },
+    {
+      "id": "quark-cloud-drive.gpu-cache",
+      "revision": 1,
+      "label": "夸克网盘 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "QuarkCloudDrive.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "夸克网盘 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 夸克网盘 时会自动重新生成。",
+      "plainSummary": "这是 夸克网盘 的界面图形缓存，建议关闭 夸克网盘 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的夸克网盘目录结构核对（%LOCALAPPDATA%\\QuarkCloudDrive）",
+        "url": "https://pan.quark.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "夸克网盘",
+        "versionRange": "Windows 桌面版（QuarkCloudDrive\\User Data\\Default\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\QuarkCloudDrive\\User Data\\Default\\Preferences"
+        ]
+      }
+    },
+    {
+      "id": "adrive.web-cache",
+      "revision": 1,
+      "label": "阿里云盘 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\aDrive\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "aDrive.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "阿里云盘 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 阿里云盘 时会按需重新加载。",
+      "plainSummary": "这是 阿里云盘 的界面缓存，建议关闭 阿里云盘 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "阿里云盘 Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.alipan.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "阿里云盘",
+        "versionRange": "Windows 桌面版（aDrive\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\aDrive\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\aDrive\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "adrive.code-cache",
+      "revision": 1,
+      "label": "阿里云盘 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\aDrive\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "aDrive.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "阿里云盘 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 阿里云盘 时会按需重新编译。",
+      "plainSummary": "这是 阿里云盘 的脚本编译缓存，建议关闭 阿里云盘 后清理，不影响个人数据。",
+      "source": {
+        "name": "阿里云盘 Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.alipan.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "阿里云盘",
+        "versionRange": "Windows 桌面版（aDrive\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\aDrive\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\aDrive\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "adrive.gpu-cache",
+      "revision": 1,
+      "label": "阿里云盘 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\aDrive\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "aDrive.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "阿里云盘 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 阿里云盘 时会自动重新生成。",
+      "plainSummary": "这是 阿里云盘 的界面图形缓存，建议关闭 阿里云盘 后清理，不影响个人数据。",
+      "source": {
+        "name": "阿里云盘 Windows 客户端 Chromium/Electron 缓存目录规范",
+        "url": "https://www.alipan.com/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "阿里云盘",
+        "versionRange": "Windows 桌面版（aDrive\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\aDrive\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\aDrive\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "kook.web-cache",
+      "revision": 1,
+      "label": "KOOK 语音 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\KOOK\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "KOOK.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "KOOK 语音 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 KOOK 语音 时会按需重新加载。",
+      "plainSummary": "这是 KOOK 语音 的界面缓存，建议关闭 KOOK 语音 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "本机安装的 KOOK 客户端目录结构核对（%APPDATA%\\KOOK）",
+        "url": "https://www.kookapp.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "KOOK 语音",
+        "versionRange": "Windows 桌面版（KOOK\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\KOOK\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\KOOK\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "kook.code-cache",
+      "revision": 1,
+      "label": "KOOK 语音 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\KOOK\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "KOOK.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "KOOK 语音 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 KOOK 语音 时会按需重新编译。",
+      "plainSummary": "这是 KOOK 语音 的脚本编译缓存，建议关闭 KOOK 语音 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的 KOOK 客户端目录结构核对（%APPDATA%\\KOOK）",
+        "url": "https://www.kookapp.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "KOOK 语音",
+        "versionRange": "Windows 桌面版（KOOK\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\KOOK\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\KOOK\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "kook.gpu-cache",
+      "revision": 1,
+      "label": "KOOK 语音 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\KOOK\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "KOOK.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "KOOK 语音 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 KOOK 语音 时会自动重新生成。",
+      "plainSummary": "这是 KOOK 语音 的界面图形缓存，建议关闭 KOOK 语音 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的 KOOK 客户端目录结构核对（%APPDATA%\\KOOK）",
+        "url": "https://www.kookapp.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "KOOK 语音",
+        "versionRange": "Windows 桌面版（KOOK\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\KOOK\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\KOOK\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "coze.web-cache",
+      "revision": 1,
+      "label": "Coze 扣子 界面缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Coze\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Coze.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Coze 扣子 加载界面、图片与静态资源保存的本地缓存。",
+      "result": "不会删除账号、配置和本地数据，下次打开 Coze 扣子 时会按需重新加载。",
+      "plainSummary": "这是 Coze 扣子 的界面缓存，建议关闭 Coze 扣子 后清理，不影响账号和个人数据。",
+      "source": {
+        "name": "本机安装的 Coze 客户端目录结构核对（%APPDATA%\\Coze）",
+        "url": "https://www.coze.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Coze 扣子",
+        "versionRange": "Windows 桌面版（Coze\\Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Coze\\Cache\\Cache_Data\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Coze\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "coze.code-cache",
+      "revision": 1,
+      "label": "Coze 扣子 脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Coze\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Coze.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Coze 扣子 预编译界面脚本生成的本地缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Coze 扣子 时会按需重新编译。",
+      "plainSummary": "这是 Coze 扣子 的脚本编译缓存，建议关闭 Coze 扣子 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的 Coze 客户端目录结构核对（%APPDATA%\\Coze）",
+        "url": "https://www.coze.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Coze 扣子",
+        "versionRange": "Windows 桌面版（Coze\\Code Cache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Coze\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%APPDATA%\\Coze\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "coze.gpu-cache",
+      "revision": 1,
+      "label": "Coze 扣子 图形缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Coze\\GPUCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Coze.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Coze 扣子 渲染界面时保存的图形缓存文件。",
+      "result": "不会删除账号、配置和本地数据，下次启动 Coze 扣子 时会自动重新生成。",
+      "plainSummary": "这是 Coze 扣子 的界面图形缓存，建议关闭 Coze 扣子 后清理，不影响个人数据。",
+      "source": {
+        "name": "本机安装的 Coze 客户端目录结构核对（%APPDATA%\\Coze）",
+        "url": "https://www.coze.cn/",
+        "license": "TrashVoid rule; verified standard client cache layout"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Coze 扣子",
+        "versionRange": "Windows 桌面版（Coze\\GPUCache）",
+        "method": "正反路径样本核对、敏感目录隔离、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Coze\\GPUCache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Coze\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "wxwork.desktop-web-cache",
+      "revision": 1,
+      "label": "企业微信网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Tencent\\WXWork\\radium\\cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "WXWork.exe",
+        "WXWorkWeb.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "企业微信内置浏览器打开工作台与网页时保存的临时缓存。",
+      "result": "不影响聊天记录、文件、通讯录和登录状态，再次打开网页时会重新加载。",
+      "plainSummary": "这是企业微信内置网页的缓存，关闭企业微信后可清理，不会删聊天记录和文件。",
+      "source": {
+        "name": "本机安装的企业微信目录结构核对（%APPDATA%\\Tencent\\WXWork\\radium\\cache）",
+        "url": "https://work.weixin.qq.com/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "企业微信",
+        "versionRange": "WXWork 客户端（radium\\cache）",
+        "method": "对照本机 radium\\cache 目录，排除聊天记录与配置目录",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Tencent\\WXWork\\radium\\cache\\data_0"
+        ],
+        "negative": [
+          "%APPDATA%\\Tencent\\WXWork\\Pref\\config.ini"
+        ]
+      }
+    },
+    {
+      "id": "jianying.prerender-cache",
+      "revision": 1,
+      "label": "剪映预渲染缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\prerender",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "JianyingPro.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "剪映专业版预览时间线时生成的临时预渲染片段缓存。",
+      "result": "不会删除本地剪辑草稿和已导出视频，再次打开旧工程预览时会按需重新渲染。",
+      "plainSummary": "这是剪映预览时生成的临时渲染缓存，关闭剪映后可清理，不影响草稿和成片。",
+      "source": {
+        "name": "本机安装的剪映专业版目录结构核对（%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\prerender）",
+        "url": "https://www.capcut.cn/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "剪映专业版",
+        "versionRange": "JianyingPro 客户端（Cache\\prerender）",
+        "method": "对照本机 Cache\\prerender 子目录，完全隔离 JianyingPro Drafts 草稿目录",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\prerender\\clip_001.mp4"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\draft_content.json"
+        ]
+      }
+    },
+    {
+      "id": "jianying.image-cache",
+      "revision": 1,
+      "label": "剪映素材缩略图缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\image",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "JianyingPro.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "剪映专业版浏览在线素材库时保存的预览图缓存。",
+      "result": "不会删除本地剪辑草稿、原素材和成片，下次浏览素材库时会重新加载缩略图。",
+      "plainSummary": "这是剪映素材库的预览图缓存，关闭剪映后可清理，不影响本地草稿和素材。",
+      "source": {
+        "name": "本机安装的剪映专业版目录结构核对（%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\image）",
+        "url": "https://www.capcut.cn/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "剪映专业版",
+        "versionRange": "JianyingPro 客户端（Cache\\image）",
+        "method": "对照本机 Cache\\image 子目录，完全隔离本地草稿与素材库",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Cache\\image\\thumb_01.webp"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\draft_content.json"
+        ]
+      }
+    },
+    {
+      "id": "lenovo-pcmanager.web-cache",
+      "revision": 1,
+      "label": "联想电脑管家网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "LenovoPcManager.exe",
+        "PCManager.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "联想电脑管家内置网页模块保存的页面图片与静态资源缓存。",
+      "result": "不影响驱动、电源模式和电脑管家设置，下次打开界面时会按需重新加载。",
+      "plainSummary": "这是联想电脑管家的网页缓存，关闭界面后可清理，不影响系统与驱动设置。",
+      "source": {
+        "name": "本机安装的联想电脑管家目录结构核对（%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Cache）",
+        "url": "https://guanjia.lenovo.com.cn/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "联想电脑管家",
+        "versionRange": "devicecenter\\cefcache\\Cache",
+        "method": "对照本机 cefcache\\Cache 目录结构与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Cache\\Cache_Data\\f_000001"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
+    },
+    {
+      "id": "lenovo-pcmanager.code-cache",
+      "revision": 1,
+      "label": "联想电脑管家脚本缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Code Cache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "LenovoPcManager.exe",
+        "PCManager.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "联想电脑管家内置网页模块保存的脚本编译缓存。",
+      "result": "不影响软件功能与系统设置，下次打开界面时会按需重新生成。",
+      "plainSummary": "这是联想电脑管家的脚本缓存，关闭界面后可清理，不影响软件设置。",
+      "source": {
+        "name": "本机安装的联想电脑管家目录结构核对（%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Code Cache）",
+        "url": "https://guanjia.lenovo.com.cn/",
+        "license": "TrashVoid rule; verified against a local installation"
+      },
+      "tested": {
+        "platform": "Windows 11 x64",
+        "product": "联想电脑管家",
+        "versionRange": "devicecenter\\cefcache\\Code Cache",
+        "method": "对照本机 cefcache\\Code Cache 目录结构与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Code Cache\\js\\index"
+        ],
+        "negative": [
+          "%LOCALAPPDATA%\\Lenovo\\devicecenter\\cefcache\\Local Storage\\leveldb\\000001.ldb"
+        ]
+      }
     }
   ]
 }

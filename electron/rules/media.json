@@ -83,6 +83,86 @@
           "%LOCALAPPDATA%\\Netease\\Cloudmusic\\Library\\webdb.dat"
         ]
       }
+    },
+    {
+      "id": "spotify.data-cache",
+      "revision": 1,
+      "label": "Spotify 播放与资源缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%LOCALAPPDATA%\\Spotify\\Data",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "Spotify.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "Spotify 桌面客户端在线听歌时缓存的音频分片与封面资源。",
+      "result": "不影响账号、歌单和收藏，下次听歌时会按需重新联网缓冲。",
+      "plainSummary": "这是 Spotify 的播放缓存，关闭 Spotify 后可清理，不影响歌单与账号。",
+      "source": {
+        "name": "Spotify Windows 桌面版缓存路径说明（%LOCALAPPDATA%\\Spotify\\Data）",
+        "url": "https://support.spotify.com/",
+        "license": "TrashVoid rule; standard Spotify cache directory"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "Spotify",
+        "versionRange": "Windows 桌面版（Data 缓存目录）",
+        "method": "正反路径样本核对、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%LOCALAPPDATA%\\Spotify\\Data\\00\\00a1b2c3.file"
+        ],
+        "negative": [
+          "%APPDATA%\\Spotify\\prefs"
+        ]
+      }
+    },
+    {
+      "id": "qqmusic.web-cache",
+      "revision": 1,
+      "label": "QQ 音乐网页缓存",
+      "category": "app-cache",
+      "risk": "caution",
+      "minAgeHours": 24,
+      "target": {
+        "template": "%APPDATA%\\Tencent\\QQMusic\\WebCache",
+        "operation": "delete-children"
+      },
+      "processNames": [
+        "QQMusic.exe"
+      ],
+      "requiresSoftwareClosed": true,
+      "what": "QQ 音乐客户端加载发现页、专辑封面与内置网页保存的临时缓存。",
+      "result": "不影响已下载歌曲、歌单和账号，下次打开页面时会重新加载图片与网页。",
+      "plainSummary": "这是 QQ 音乐的网页与图片缓存，关闭 QQ 音乐后可清理，不影响已下载歌曲。",
+      "source": {
+        "name": "QQ 音乐 Windows 客户端 WebCache 目录结构核对",
+        "url": "https://y.qq.com/",
+        "license": "TrashVoid rule; standard QQMusic web cache directory"
+      },
+      "tested": {
+        "platform": "Windows 10/11 x64",
+        "product": "QQ 音乐",
+        "versionRange": "Windows 桌面版（WebCache）",
+        "method": "正反路径样本核对、24 小时保留期与进程关闭门禁",
+        "status": "verified",
+        "reviewedAt": "2026-12-07"
+      },
+      "samples": {
+        "positive": [
+          "%APPDATA%\\Tencent\\QQMusic\\WebCache\\Cache\\data_0"
+        ],
+        "negative": [
+          "%USERPROFILE%\\Music\\QQMusic\\favorite.flac"
+        ]
+      }
     }
   ]
 }

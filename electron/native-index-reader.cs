@@ -85,6 +85,7 @@ public static class TvNativeIndexReader {
   static long bulkTicks, bulkCalls, bulkEntries;
   static ulong volumeSerial;
   static bool narrowFallbackSafe;
+  static string mftFallbackReason;
   // One unmanaged page per worker thread, reused for every directory listing.
   [ThreadStatic] static IntPtr bulkBuffer;
   static long Tick() { return profiling ? Stopwatch.GetTimestamp() : 0; }
@@ -504,10 +505,23 @@ public static class TvNativeIndexReader {
   }
 
   static bool ReadAt(IntPtr handle, long offset, byte[] buffer, int length) {
-    long position;
-    if (!SetFilePointerEx(handle, offset, out position, 0)) return false;
-    uint read;
-    return ReadFile(handle, buffer, (uint)length, out read, IntPtr.Zero) && read == (uint)length;
+    if (offset < 0 || length <= 0 || length > buffer.Length) return false;
+    if ((offset & 4095L) == 0 && (length & 4095) == 0) {
+      long position;
+      if (!SetFilePointerEx(handle, offset, out position, 0)) return false;
+      uint read;
+      return ReadFile(handle, buffer, (uint)length, out read, IntPtr.Zero) && read == (uint)length;
+    }
+    long alignedOffset = offset & ~4095L;
+    int lead = (int)(offset - alignedOffset);
+    int alignedLength = ((lead + length + 4095) / 4096) * 4096;
+    var temp = new byte[alignedLength];
+    long alignedPos;
+    if (!SetFilePointerEx(handle, alignedOffset, out alignedPos, 0)) return false;
+    uint alignedRead;
+    if (!ReadFile(handle, temp, (uint)alignedLength, out alignedRead, IntPtr.Zero) || alignedRead < (uint)(lead + length)) return false;
+    Buffer.BlockCopy(temp, lead, buffer, 0, length);
+    return true;
   }
 
   static bool ReadRecordFromRuns(IntPtr volume, List<long[]> runs, int clusterSize, int recordSize, long recordNumber, byte[] buffer) {
@@ -516,6 +530,7 @@ public static class TvNativeIndexReader {
     for (int i = 0; i < runs.Count; i++) {
       long runBytes = runs[i][1] * clusterSize;
       if (targetByte < seenBytes + runBytes) {
+        if (runs[i][0] < 0) return false;
         long diskOffset = runs[i][0] * clusterSize + (targetByte - seenBytes);
         return ReadAt(volume, diskOffset, buffer, recordSize);
       }
@@ -524,31 +539,56 @@ public static class TvNativeIndexReader {
     return false;
   }
 
-  static void AppendDataRuns(byte[] record, int p, int length, List<long[]> runs) {
+  static bool AppendDataRuns(byte[] record, int p, int length, List<long[]> runs) {
     int runOffset = U16(record, p + 32);
-    if (runOffset < 64 || runOffset >= length) return;
+    if (runOffset < 40 || runOffset >= length) return false;
     int i = p + runOffset, end = p + length;
     long lcn = 0;
+    int added = 0;
     while (i < end) {
       int header = record[i++];
       if (header == 0) break;
       int countSize = header & 0x0f, offsetSize = (header >> 4) & 0x0f;
-      if (i + countSize + offsetSize > end) break;
+      if (countSize == 0 || countSize > 8 || offsetSize > 8 || i + countSize + offsetSize > end) return false;
       long count = 0, delta = 0;
       for (int n = 0; n < countSize; n++) count += (long)record[i + n] << (8 * n);
       i += countSize;
       for (int n = 0; n < offsetSize; n++) delta += (long)record[i + n] << (8 * n);
       if (offsetSize > 0 && offsetSize < 8 && (record[i + offsetSize - 1] & 0x80) != 0) delta -= 1L << (8 * offsetSize);
       i += offsetSize;
-      if (offsetSize == 0 || count <= 0) continue;
+      if (count <= 0) continue;
+      if (offsetSize == 0) {
+        runs.Add(new long[] { -1, count });
+        added++;
+        continue;
+      }
       lcn += delta;
+      if (lcn < 0) return false;
       runs.Add(new long[] { lcn, count });
+      added++;
+    }
+    return added > 0;
+  }
+
+  static void ParseAttributeListEntries(byte[] data, int offset, int length, List<long[]> extRecords) {
+    int cur = offset, end = offset + length;
+    while (cur + 26 <= end) {
+      uint attrType = U32(data, cur);
+      int entryLen = U16(data, cur + 4);
+      if (entryLen < 26 || cur + entryLen > end) break;
+      byte nameLen = data[cur + 6];
+      long startVcn = I64(data, cur + 8);
+      long extRef = (long)(U64(data, cur + 16) & 0xFFFFFFFFFFFFUL);
+      if (attrType == 0x80 && nameLen == 0 && extRef != 0) {
+        extRecords.Add(new long[] { startVcn, extRef });
+      }
+      cur += entryLen;
     }
   }
 
   // $MFT's own data can be fragmented across record 0 and optional $ATTRIBUTE_LIST
-  // extension records. If any $ATTRIBUTE_LIST entry cannot be resolved, fail safely
-  // so the caller falls back to the verified directory walk instead of truncating.
+  // extension records (resident or non-resident). If any extent cannot be resolved
+  // cleanly, fail safely so the caller falls back to the verified directory walk.
   static List<long[]> MftRuns(IntPtr volume, byte[] record, int clusterSize, int recordSize) {
     var runs = new List<long[]>();
     var extRecords = new List<long[]>();
@@ -561,24 +601,32 @@ public static class TvNativeIndexReader {
       int length = (int)U32(record, p + 4);
       if (length < 8 || p + length > used) break;
       if (type == 0x80 && record[p + 8] == 1 && record[p + 9] == 0) {
-        AppendDataRuns(record, p, length, runs);
+        if (!AppendDataRuns(record, p, length, runs)) return null;
       } else if (type == 0x20) {
-        if (record[p + 8] != 0) return null;
-        int voff = U16(record, p + 20);
-        int vlen = (int)U32(record, p + 16);
-        int cur = p + voff, end = cur + vlen;
-        if (voff < 24 || end > p + length) return null;
-        while (cur + 26 <= end) {
-          uint attrType = U32(record, cur);
-          int entryLen = U16(record, cur + 4);
-          if (entryLen < 26 || cur + entryLen > end) break;
-          byte nameLen = record[cur + 6];
-          long startVcn = I64(record, cur + 8);
-          long extRef = (long)(U64(record, cur + 16) & 0xFFFFFFFFFFFFUL);
-          if (attrType == 0x80 && nameLen == 0 && extRef != 0) {
-            extRecords.Add(new long[] { startVcn, extRef });
+        if (record[p + 8] == 0) {
+          int voff = U16(record, p + 20);
+          int vlen = (int)U32(record, p + 16);
+          if (voff < 24 || vlen < 0 || p + voff + vlen > p + length) return null;
+          ParseAttributeListEntries(record, p + voff, vlen, extRecords);
+        } else {
+          if (length < 56) return null;
+          long realSize = I64(record, p + 48);
+          if (realSize <= 0 || realSize > 16L * 1024 * 1024) return null;
+          var listRuns = new List<long[]>();
+          if (!AppendDataRuns(record, p, length, listRuns)) return null;
+          var listBuf = new byte[(int)realSize];
+          int copied = 0;
+          for (int lr = 0; lr < listRuns.Count && copied < listBuf.Length; lr++) {
+            if (listRuns[lr][0] < 0) return null;
+            long runBytes = listRuns[lr][1] * clusterSize;
+            int take = (int)Math.Min(runBytes, listBuf.Length - copied);
+            var seg = new byte[take];
+            if (!ReadAt(volume, listRuns[lr][0] * clusterSize, seg, take)) return null;
+            Buffer.BlockCopy(seg, 0, listBuf, copied, take);
+            copied += take;
           }
-          cur += entryLen;
+          if (copied < listBuf.Length) return null;
+          ParseAttributeListEntries(listBuf, 0, listBuf.Length, extRecords);
         }
       }
       p += length;
@@ -601,7 +649,9 @@ public static class TvNativeIndexReader {
           if (eType == 0xffffffff) break;
           int eLen = (int)U32(extBuf, ep + 4);
           if (eLen < 8 || ep + eLen > eUsed) break;
-          if (eType == 0x80 && extBuf[ep + 8] == 1 && extBuf[ep + 9] == 0) AppendDataRuns(extBuf, ep, eLen, runs);
+          if (eType == 0x80 && extBuf[ep + 8] == 1 && extBuf[ep + 9] == 0) {
+            if (!AppendDataRuns(extBuf, ep, eLen, runs)) return null;
+          }
           ep += eLen;
         }
       }
@@ -651,37 +701,42 @@ public static class TvNativeIndexReader {
   }
 
   static bool MftScan(Request request) {
+    mftFallbackReason = null;
     string root = request.root;
     // The table describes one whole volume; a subfolder scan must keep walking.
-    if (root.Length != 3 || root[1] != ':' || root[2] != (char)92) return false;
+    if (root.Length != 3 || root[1] != ':' || root[2] != (char)92) { mftFallbackReason = "not-volume-root"; return false; }
     IntPtr volume = CreateFileW(@"\\.\" + root.Substring(0, 2), 0x80000000u, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
-    if (volume == new IntPtr(-1)) return false;
+    if (volume == new IntPtr(-1)) { mftFallbackReason = "open-volume:" + Marshal.GetLastWin32Error(); return false; }
     try {
       var boot = new byte[512];
-      if (!ReadAt(volume, 0, boot, 512)) return false;
-      if (boot[3] != (byte)'N' || boot[4] != (byte)'T' || boot[5] != (byte)'F' || boot[6] != (byte)'S') return false;
+      if (!ReadAt(volume, 0, boot, 512)) { mftFallbackReason = "read-boot:" + Marshal.GetLastWin32Error(); return false; }
+      if (boot[3] != (byte)'N' || boot[4] != (byte)'T' || boot[5] != (byte)'F' || boot[6] != (byte)'S') { mftFallbackReason = "not-ntfs"; return false; }
       int clusterSize = U16(boot, 0x0b) * boot[0x0d];
       int recordClusters = (sbyte)boot[0x40];
       int recordSize = recordClusters > 0 ? recordClusters * clusterSize : 1 << -recordClusters;
       long mftLcn = I64(boot, 0x30);
-      if (clusterSize <= 0 || clusterSize > 65536 || recordSize < 512 || recordSize > 8192 || mftLcn <= 0) return false;
+      if (clusterSize <= 0 || clusterSize > 65536 || recordSize < 512 || recordSize > 8192 || mftLcn <= 0) { mftFallbackReason = "invalid-geometry"; return false; }
 
       var first = new byte[recordSize];
-      if (!ReadAt(volume, mftLcn * clusterSize, first, recordSize)) return false;
-      if (first[0] != (byte)'F' || first[1] != (byte)'I' || first[2] != (byte)'L' || first[3] != (byte)'E') return false;
-      if (!ApplyFixup(first, 0, recordSize)) return false;
+      if (!ReadAt(volume, mftLcn * clusterSize, first, recordSize)) { mftFallbackReason = "read-mft0:" + Marshal.GetLastWin32Error(); return false; }
+      if (first[0] != (byte)'F' || first[1] != (byte)'I' || first[2] != (byte)'L' || first[3] != (byte)'E') { mftFallbackReason = "invalid-mft0"; return false; }
+      if (!ApplyFixup(first, 0, recordSize)) { mftFallbackReason = "fixup-mft0"; return false; }
       List<long[]> runs = MftRuns(volume, first, clusterSize, recordSize);
-      if (runs == null || runs.Count == 0) return false;
+      if (runs == null || runs.Count == 0) { mftFallbackReason = "mft-runs"; return false; }
 
       long totalRecords = 0;
       for (int i = 0; i < runs.Count; i++) totalRecords += runs[i][1] * clusterSize / recordSize;
-      if (totalRecords <= 16 || totalRecords > 64L * 1024 * 1024) return false;
+      if (totalRecords <= 16 || totalRecords > 64L * 1024 * 1024) { mftFallbackReason = "record-count"; return false; }
 
       var nodes = new MftNode[totalRecords];
       var extensions = new List<MftExt>(16384);
       var chunk = new byte[8 * 1024 * 1024];
       long recordNumber = 0;
       for (int r = 0; r < runs.Count; r++) {
+        if (runs[r][0] < 0) {
+          recordNumber += runs[r][1] * clusterSize / recordSize;
+          continue;
+        }
         long start = runs[r][0] * clusterSize;
         long bytes = runs[r][1] * clusterSize;
         long consumed = 0;
@@ -689,7 +744,7 @@ public static class TvNativeIndexReader {
           int want = (int)Math.Min(chunk.Length, bytes - consumed);
           want -= want % recordSize;
           if (want == 0) break;
-          if (!ReadAt(volume, start + consumed, chunk, want)) return false;
+          if (!ReadAt(volume, start + consumed, chunk, want)) { mftFallbackReason = "read-chunk:" + Marshal.GetLastWin32Error(); return false; }
           for (int off = 0; off + recordSize <= want && recordNumber < totalRecords; off += recordSize, recordNumber++) {
             if (chunk[off] != (byte)'F' || chunk[off + 1] != (byte)'I' || chunk[off + 2] != (byte)'L' || chunk[off + 3] != (byte)'E') continue;
             if (!ApplyFixup(chunk, off, recordSize)) continue;
@@ -757,11 +812,11 @@ public static class TvNativeIndexReader {
               } else if (type == 0x80 && chunk[off + p + 9] == 0) {
                 // Only the first extent (lowestVcn == 0) holds the real file size.
                 if (chunk[off + p + 8] == 1) {
-                  if (p + 56 <= used && I64(chunk, off + p + 16) == 0) {
+                  if (length >= 56 && I64(chunk, off + p + 16) == 0) {
                     long real = I64(chunk, off + p + 48);
                     if (real >= 0) { size = real; hasData = true; }
                   }
-                } else {
+                } else if (length >= 24) {
                   size = U32(chunk, off + p + 16);
                   hasData = true;
                 }
@@ -853,12 +908,14 @@ public static class TvNativeIndexReader {
       }
 
       uint serial, maxComponent, fsFlags;
-      var label = new StringBuilder(64);
-      if (!GetVolumeInformationW(root.Substring(0, 3), label, 64, out serial, out maxComponent, out fsFlags, label, 0)) return false;
+      if (!GetVolumeInformationW(root.Substring(0, 3), null, 0, out serial, out maxComponent, out fsFlags, null, 0)) {
+        mftFallbackReason = "volume-info:" + Marshal.GetLastWin32Error();
+        return false;
+      }
 
       const long rootRecord = 5;
       MftNode rootNode = nodes[rootRecord];
-      if (rootNode == null || !rootNode.directory) return false;
+      if (rootNode == null || !rootNode.directory) { mftFallbackReason = "no-root-node"; return false; }
       ulong rootIno = ((ulong)rootNode.seq << 48) | (ulong)rootRecord;
       WriteFrame("{\"type\":\"ready\",\"narrowFallbackSafe\":true,\"attributes\":16,\"stat\":[" + Quote(serial.ToString(culture)) + "," + Quote(rootIno.ToString(culture)) + "," + Quote(Number(0)) + "," + Quote(Number(1)) + "," + Quote(Number(rootNode.birth)) + "," + Quote(Number(rootNode.mtime)) + "," + Quote(Number(rootNode.ctime)) + "]}");
       if (!ReadReply().ok) return true;
@@ -885,7 +942,15 @@ public static class TvNativeIndexReader {
             continue;
           }
           uint attrs = node.hasStdInfo ? node.stdAttrs : (node.directory ? 16u : 128u);
-          if (node.isReparse) attrs |= 0x400u;
+          // In raw NTFS $STANDARD_INFORMATION, bit 0x40000 is FILE_ATTRIBUTE_EA (set by
+          // Windows Code Integrity / Defender on binaries), not Win32's virtual
+          // FILE_ATTRIBUTE_RECALL_ON_OPEN (cloud files still carry a cloud reparse point
+          // or OFFLINE/UNPINNED/RECALL_ON_DATA_ACCESS bits). WOF single-file compression
+          // (0x80000017) is transparently local under wof.sys and not a link/cloud placeholder.
+          attrs &= ~0x00040000u;
+          bool isWofFile = !node.directory && node.isReparse && node.reparseTag == 0x80000017u;
+          if (node.isReparse && !isWofFile) attrs |= 0x400u;
+          else if (isWofFile) attrs &= ~0x400u;
           if ((attrs & 0x400u) != 0 && (node.reparseTag == 0xa0000003u || node.reparseTag == 0xa000000cu)) {
             Skipped(childPath);
             continue;
@@ -916,7 +981,7 @@ public static class TvNativeIndexReader {
         }
       }
       Flush();
-      WriteFrame("{\"type\":\"done\"}");
+      WriteFrame(profiling ? "{\"type\":\"done\",\"mode\":\"mft\",\"profile\":" + Profile() + "}" : "{\"type\":\"done\",\"mode\":\"mft\"}");
       return true;
     } finally { CloseHandle(volume); }
   }
@@ -970,7 +1035,8 @@ public static class TvNativeIndexReader {
           Flush(); WriteFrame("{\"type\":\"progress\",\"pendingDirectories\":" + Number(pending.Count) + "}"); lastProgress = elapsed.ElapsedMilliseconds;
         }
       }
-      Flush(); WriteFrame(profiling ? "{\"type\":\"done\",\"profile\":" + Profile() + "}" : "{\"type\":\"done\"}");
+      string fallbackField = !string.IsNullOrEmpty(mftFallbackReason) ? ",\"mftFallback\":" + Quote(mftFallbackReason) : "";
+      Flush(); WriteFrame(profiling ? "{\"type\":\"done\",\"mode\":\"walk\"" + fallbackField + ",\"profile\":" + Profile() + "}" : "{\"type\":\"done\",\"mode\":\"walk\"" + fallbackField + "}");
     } catch (DllNotFoundException) { WriteFrame(narrowFallbackSafe ? "{\"type\":\"unsupported\"}" : "{\"type\":\"error\"}"); }
     catch (EntryPointNotFoundException) { WriteFrame(narrowFallbackSafe ? "{\"type\":\"unsupported\"}" : "{\"type\":\"error\"}"); }
     catch (OperationCanceledException) { }

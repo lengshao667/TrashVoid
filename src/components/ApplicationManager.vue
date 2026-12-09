@@ -81,7 +81,7 @@ const visibleApps = computed(() => {
 const applicationSections = computed(() => [
   { key: 'registered', supplementary: false, items: visibleApps.value.filter(app => app.identityVerified !== false) },
   { key: 'candidates', supplementary: true, items: visibleApps.value.filter(app => app.identityVerified === false) }
-].filter(section => section.items.length))
+])
 const selectedApp = computed(() => visibleApps.value.find(app => appKey(app) === expandedAppId.value && (app.identityVerified !== false || showCandidates.value)) || null)
 watch([visibleApps, showCandidates], ([apps, candidates]) => {
   const available = apps.filter(app => app.identityVerified !== false || candidates)
@@ -123,8 +123,11 @@ watch([visibleApps, showCandidates], ([apps, candidates]) => {
     <div class="application-workbench" :class="{ 'has-selection': selectedApp && !loading }">
     <div v-if="!loading && visibleApps.length === 0" class="workspace-empty">{{ enriching ? '正在读取其他应用来源…' : '没有找到符合条件的应用。' }}</div>
     <div v-else-if="!loading" class="application-results" tabindex="0" role="region" aria-label="应用清单">
-    <section v-for="section in applicationSections" :key="section.key" class="application-section">
-      <button v-if="section.supplementary" type="button" class="candidate-heading" :aria-expanded="showCandidates" @click="showCandidates = !showCandidates">{{ showCandidates ? '⌄' : '›' }} 补充发现 {{ section.items.length }} 个程序 · 未找到对应安装记录</button>
+    <div v-if="applicationSections[1].items.length" class="application-segment" role="tablist" aria-label="应用来源">
+      <button type="button" role="tab" class="application-segment-btn" :class="{ 'is-active': !showCandidates }" :aria-selected="!showCandidates" @click="showCandidates = false">已记录应用（{{ applicationSections[0].items.length }}）</button>
+      <button type="button" role="tab" class="application-segment-btn" :class="{ 'is-active': showCandidates }" :aria-selected="showCandidates" :title="'未找到对应安装记录的程序'" @click="showCandidates = true">补充发现（{{ applicationSections[1].items.length }}）</button>
+    </div>
+    <section v-for="section in applicationSections" v-show="section.supplementary ? showCandidates : !showCandidates" :key="section.key" class="application-section">
       <div v-if="!section.supplementary || showCandidates" class="application-list readable-table">
       <article v-for="app in section.items" :key="appKey(app)" class="application-row" :class="{ selected: expandedAppId === appKey(app) }">
         <div class="application-row-summary data-row" @click="toggleApp(app)">
@@ -205,4 +208,13 @@ watch([visibleApps, showCandidates], ([apps, candidates]) => {
 .application-publisher{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 @media(max-width:1050px){.application-row-summary.data-row{grid-template-columns:minmax(0,1fr) 76px}}
 @media(max-width:760px){.application-row-summary.data-row{grid-template-columns:minmax(0,1fr) 90px}}
+</style>
+
+<style scoped>
+.application-segment{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:3px;border-radius:10px;background:var(--fill,#eef1f6);margin:2px 0 10px}
+.application-segment-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;padding:7px 18px;border-radius:7.5px;cursor:pointer;white-space:nowrap;transition:background-color .16s cubic-bezier(0.22,1,0.36,1),color .16s cubic-bezier(0.22,1,0.36,1),box-shadow .16s cubic-bezier(0.22,1,0.36,1)}
+.application-segment-btn:hover{color:var(--text)}
+.application-segment-btn.is-active{background:#ffffff;color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(15,23,42,.08),0 0 0 .5px rgba(15,23,42,.06)}
+.application-segment-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.application-segment-btn{transition:none}}
 </style>

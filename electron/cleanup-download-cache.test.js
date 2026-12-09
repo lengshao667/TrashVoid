@@ -37,7 +37,7 @@ test('pip cache layout requires the full 56-character name and matching five-dir
 })
 test('pip and DISM rules are caution-only and cannot be widened through an imported layout declaration', () => {
   const rules = loadCleanupRules(), pip = rules.find(rule => rule.id === ids[0]), dism = rules.find(rule => rule.id === ids[1])
-  assert.equal(rules.length, 114)
+  assert.equal(rules.length, 167)
   for (const rule of [pip, dism]) { assert.equal(rule.risk, 'caution'); assert.equal(rule.minAgeHours, 168); assert.equal(rule.requiresSoftwareClosed, true) }
   assert.equal(dism.requiresServicesStopped, true)
   for (const changed of [{ ...pip, risk: 'safe' }, { ...pip, minAgeHours: 1 }, { ...pip, requiresSoftwareClosed: false },

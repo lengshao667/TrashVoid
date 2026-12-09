@@ -69,13 +69,14 @@ const stopProgress = api?.onCapacityProgress?.(value => {
 async function startCapacity() {
   if (busy.value || exporting.value) return
   if (!api?.scanCapacity) return ElMessage.info('请在桌面版统计磁盘容量。')
+  const reuse = !props.capacitySnapshot && !capacityStale.value
   capacityStale.value = false
   busy.value = true; stopping.value = false; progressPercent.value = null; progress.value = { bytes: 0, files: 0, directories: 0, unreadable: 0 }
   const revision = ++requestRevision, drive = props.drive
   scanId.value = crypto.randomUUID()
   selectedDirectory.value = null; resetCapacityPage()
   try {
-    const result = await api.scanCapacity(drive, scanId.value, { root: scanScope.value.trim() })
+    const result = await api.scanCapacity(drive, scanId.value, { root: scanScope.value.trim(), reuse })
     if (revision !== requestRevision || drive !== props.drive) return
     emit('capacity-done', result)
   } catch (error) { if (revision === requestRevision) ElMessage.error(error.message || '统计未完成，请重试。') }
@@ -262,7 +263,7 @@ function locate(item) { return locatePath(item.path) }
                     <article v-for="item in visibleCapacityRows" :key="item.path" class="space-row data-row" :class="{ selected: selectedSpacePath === item.path }" :data-space-path="item.path">
                       <div class="space-description data-cell"><i class="space-color" :style="{ background: spaceColor(item) }" aria-hidden="true"></i><button class="space-item-open data-title" type="button" :title="item.name" :disabled="busy" @click="selectSpaceItem(item)">{{ item.name }}</button><span class="data-path" :title="item.path">{{ item.path }}</span><div v-if="spacePercent(item) > 0" class="space-row-share" aria-hidden="true"><span class="space-share-track"><i :style="{ width: Math.max(2, spacePercent(item)) + '%', background: spaceColor(item) }"></i></span><span class="space-share-pct">{{ spacePercent(item) >= 0.1 ? spacePercent(item).toFixed(1) + '%' : '<0.1%' }}</span></div></div>
                       <strong class="data-cell data-size">{{ item.unreadable && !item.files ? '无法读取' : `${item.unreadable ? '至少 ' : ''}${formatBytes(item.bytes)}` }}</strong>
-                      <div class="space-actions data-actions"><FileActionMenu :context="item.name"><LocalExplainButton :path="item.path" :disabled="busy" /><el-button size="small" @click="locate(item)">位置</el-button></FileActionMenu></div>
+                      <div class="space-actions data-actions"><FileActionMenu :context="item.name"><LocalExplainButton :path="item.path" :bytes="item.bytes" :bytes-partial="item.unreadable" :size-unknown="item.unreadable && !item.files" :disabled="busy" /><el-button size="small" @click="locate(item)">位置</el-button></FileActionMenu></div>
                     </article>
                     <p v-if="!visibleCapacityRows.length" class="data-empty">这个目录没有可显示的项目。</p>
                   </div>

@@ -57,10 +57,10 @@ async function noLinks(target, { filesystem = fs, allowMissing = false, storageP
   return true
 }
 
-async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500, now = Date.now, storageProbe = inspectStoragePath, fresh = false, signal } = {}) {
+async function scanTree(root, { filesystem = fs, maxEntries = 4000, maxMs = 1500, now = Date.now, storageProbe = inspectStoragePath, fresh = false, useSharedIndex = true, signal } = {}) {
   const check = () => { if (signal?.aborted) throw Object.assign(Error('目录检查已停止。'), { code: 'ABORT_ERR' }) }
   check()
-  const shared = require('./unified-runtime').unifiedRuntime()
+  const shared = useSharedIndex ? require('./unified-runtime').unifiedRuntime() : null
   if (shared && filesystem === fs && !fresh) {
     try {
       const snapshot = await shared.ensure(shared.rootFor(root))

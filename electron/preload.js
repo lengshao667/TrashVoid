@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   cleanupIndexedItem: (token, path) => ipcRenderer.invoke('trashvoid:cleanup-indexed-item', { token, path }),
   indexedCleanupPage: (token, group, offset, selection, selectedOnly = true) => ipcRenderer.invoke('trashvoid:indexed-cleanup-page', { token, group, offset, selection, selectedOnly }),
   cleanupIndexed: (token, selection, allowCaution, deleteMode = 'recycle') => ipcRenderer.invoke('trashvoid:cleanup-indexed', { token, selection, allowCaution, deleteMode }),
+  scanOldInstallers: drive => ipcRenderer.invoke('trashvoid:scan-old-installers', drive),
+  trashOldInstallers: options => ipcRenderer.invoke('trashvoid:trash-old-installers', options),
   cancelDailyCleanup: () => ipcRenderer.invoke('trashvoid:cancel-daily-cleanup'),
   cleanupResultsPage: (token, offset) => ipcRenderer.invoke('trashvoid:cleanup-results-page', { token, offset }),
   largeFilesPage: (token, offset) => ipcRenderer.invoke('trashvoid:large-files-page', { token, offset }),
@@ -61,7 +63,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     ipcRenderer.on('trashvoid:disk-monitor-changed', listener)
     return () => ipcRenderer.removeListener('trashvoid:disk-monitor-changed', listener)
   },
-  scanCapacity: (drive, scanId, options = {}) => ipcRenderer.invoke('trashvoid:scan-capacity', { drive, scanId, root: options?.root }),
+  scanCapacity: (drive, scanId, options = {}) => ipcRenderer.invoke('trashvoid:scan-capacity', { drive, scanId, root: options?.root, reuse: options?.reuse === true }),
   getCapacityChildren: (capacityToken, targetPath, offset = 0, limit = 30) => ipcRenderer.invoke('trashvoid:get-capacity-children', { token: capacityToken, targetPath, offset, limit }),
   cancelCapacity: scanId => ipcRenderer.invoke('trashvoid:cancel-capacity', scanId),
   onCapacityProgress: callback => {
@@ -83,7 +85,8 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   platform: process.platform,
   assistantRecognize: (requestId, target, providerId, customPort) => ipcRenderer.invoke('trashvoid:assistant-recognize', { requestId, target, providerId, customPort }),
   cancelAssistantRecognition: requestId => ipcRenderer.invoke('trashvoid:cancel-assistant-recognition', requestId),
-  discoverAiCaches: (requestId, providerId, customPort) => ipcRenderer.invoke('trashvoid:discover-ai-caches', { requestId, providerId, customPort }),
+  pickCustomAssistantPort: preferred => ipcRenderer.invoke('trashvoid:pick-custom-assistant-port', preferred),
+  discoverAiCaches: (requestId, providerId, customPort, projectOnly) => ipcRenderer.invoke('trashvoid:discover-ai-caches', { requestId, providerId, customPort, projectOnly }),
   cancelAiCacheDiscovery: requestId => ipcRenderer.invoke('trashvoid:cancel-ai-cache-discovery', requestId),
   listCustomCleanupRules: () => ipcRenderer.invoke('trashvoid:list-custom-cleanup-rules'),
   saveCustomCleanupRules: rules => ipcRenderer.invoke('trashvoid:save-custom-cleanup-rules', rules),
@@ -148,13 +151,23 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
   },
   getRecycleBinInfo: (retentionDays = 30) => ipcRenderer.invoke('trashvoid:get-recycle-bin-info', retentionDays),
   emptyRecycleBin: (token) => ipcRenderer.invoke('trashvoid:empty-recycle-bin', { token }),
+  restoreRecycleFile: (token, itemId) => ipcRenderer.invoke('trashvoid:restore-recycle-file', { token, itemId }),
+  restoreRecycleBundle: (token, bundleId) => ipcRenderer.invoke('trashvoid:restore-recycle-bundle', { token, bundleId }),
   onRecycleProgress: (callback) => {
     const listener = (_event, progress) => callback(progress)
     ipcRenderer.on('trashvoid:recycle-progress', listener)
     return () => ipcRenderer.removeListener('trashvoid:recycle-progress', listener)
   },
+  onRecycleRestoreProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress)
+    ipcRenderer.on('trashvoid:recycle-restore-progress', listener)
+    return () => ipcRenderer.removeListener('trashvoid:recycle-restore-progress', listener)
+  },
   openTaskManager: () => ipcRenderer.invoke('trashvoid:open-task-manager'),
-  findLeftovers: (options = {}) => ipcRenderer.invoke('trashvoid:find-leftovers', { root: options.root, drive: options.drive }),
+  findResidueRegistryClues: () => ipcRenderer.invoke('trashvoid:find-residue-registry-clues'),
+  findLeftovers: (options = {}) => ipcRenderer.invoke('trashvoid:find-leftovers', { root: options.root, drive: options.drive, deep: options.deep === true }),
+  discoverAiLeftovers: (requestId, providerId, customPort, drive) => ipcRenderer.invoke('trashvoid:discover-ai-leftovers', { requestId, providerId, customPort, drive }),
+  cancelAiLeftovers: (requestId) => ipcRenderer.invoke('trashvoid:cancel-ai-leftovers', requestId),
   trashLeftover: (token, itemId) => ipcRenderer.invoke('trashvoid:trash-leftover', { token, itemId }),
   getSchedule: () => ipcRenderer.invoke('trashvoid:get-schedule'),
   clearScheduleHistory: () => ipcRenderer.invoke('trashvoid:clear-schedule-history'),
@@ -175,6 +188,7 @@ contextBridge.exposeInMainWorld('trashVoidAPI', {
     return () => ipcRenderer.removeListener('trashvoid:audit-changed', listener)
   },
   auditCleanup: (ids, deleteMode = 'recycle', auditToken) => ipcRenderer.invoke('trashvoid:audit-cleanup', { ids, deleteMode, auditToken }),
+  prepareCleanup: () => ipcRenderer.invoke('trashvoid:prepare-cleanup'),
   removeCleanupExclusion: (targetPath) => ipcRenderer.invoke('trashvoid:remove-cleanup-exclusion', targetPath),
   getRuleUpdateStatus: () => ipcRenderer.invoke('trashvoid:get-rule-update-status'),
   selectRuleUpdate: () => ipcRenderer.invoke('trashvoid:select-rule-update'),

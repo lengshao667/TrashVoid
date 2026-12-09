@@ -100,10 +100,10 @@ onMounted(load)
       <ElButton size="small" :disabled="loading" @click="testAlert">测试提醒</ElButton>
     </div>
     <div v-if="startupAvailable" class="alert-head startup-row">
-      <strong>登录 Windows 时打开 TrashVoid</strong>
-      <ElSwitch :model-value="startupEnabled" :disabled="startupSaving" aria-label="登录 Windows 时打开 TrashVoid" @change="saveStartup" />
+      <strong>登录 Windows 时启动到托盘</strong>
+      <ElSwitch :model-value="startupEnabled" :disabled="startupSaving" aria-label="登录 Windows 时启动到托盘" @change="saveStartup" />
     </div>
-    <p v-if="startupAvailable" class="alert-hint">开启后，登录时自动打开软件并检查磁盘空间。关闭窗口后仍会在托盘检查，从托盘菜单退出才会停止提醒。</p>
+    <p v-if="startupAvailable" class="alert-hint">开启后，登录时 TrashVoid 会在托盘运行。点托盘图标可打开主窗口，从托盘退出会停止空间提醒。</p>
   </section>
 </template>
 

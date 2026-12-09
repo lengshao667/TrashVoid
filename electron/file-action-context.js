@@ -35,6 +35,6 @@ async function canonicalActionContext({ apps, exclusions }) {
     for (const root of applicationRoots(app)) roots.push(await expand(root))
     normalizedApps.push({ ...app, canonicalActionRoots: roots })
   }
-  return { apps: normalizedApps, exclusions: Array.isArray(normalizedExclusions) ? prepareIgnoredExclusions(normalizedExclusions) : normalizedExclusions }
+  return { apps: Array.isArray(normalizedApps) ? Object.freeze(normalizedApps) : normalizedApps, exclusions: Array.isArray(normalizedExclusions) ? prepareIgnoredExclusions(normalizedExclusions) : normalizedExclusions }
 }
 module.exports = { canonicalActionContext }

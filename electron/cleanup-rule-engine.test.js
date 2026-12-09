@@ -165,7 +165,7 @@ test('Concurrent profile checks preserve order and omit inaccessible targets', a
 
 test('Built-in cleanup rules are verified, attributable and beginner-safe', () => {
   const rules = loadCleanupRules()
-  assert.equal(rules.length, 114)
+  assert.equal(rules.length, 167)
   for (const rule of rules) {
     assert.ok(Number.isInteger(rule.revision) && rule.revision > 0)
     assert.ok(['safe', 'caution'].includes(rule.risk))

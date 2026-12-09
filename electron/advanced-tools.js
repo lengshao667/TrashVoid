@@ -529,9 +529,12 @@ async function measureRecyclePayload(payloadPath, state) {
 }
 
 async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now() } = {}) {
+  const { readRecycleBundleManifest } = require('./recycle-bundle')
   const days = normalizeRecycleRetentionDays(retentionDays)
   const cutoffMs = nowMs - days * 24 * 60 * 60 * 1000
   const items = []
+  const bundles = []
+  const ordinary = []
   let orphanMetadataCount = 0
   let invalidMetadataCount = 0
   let scanPartial = false
@@ -594,18 +597,35 @@ async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now
 
       const isSymlink = payloadEntry.isSymbolicLink()
       if (payloadEntry.isDirectory() && !isSymlink) {
+        const bundleSummary = await readRecycleBundleManifest(payloadPath, { summaryOnly: true })
         const record = {
           id: crypto.createHash('sha256').update(`${recycleRoot}\0${entry.name}\0${metadata.deletedAtMs}`).digest('hex').slice(0, 24),
           recycleRoot: resolvedRoot,
           metadataPath,
           payloadPath,
           metadataName: entry.name,
-          bytes: metadata.bytes,
+          bytes: bundleSummary ? Math.max(metadata.bytes, bundleSummary.bytes) : metadata.bytes,
           deletedAtMs: metadata.deletedAtMs,
           topLevelSymbolicLink: false
         }
         items.push(record)
-        directoryTasks.push({ record, metadataBytes: metadata.bytes })
+        if (bundleSummary) {
+          bundles.push({
+            id: record.id,
+            bundleId: bundleSummary.id,
+            category: bundleSummary.category,
+            fileCount: bundleSummary.count,
+            bytes: record.bytes,
+            drive: bundleSummary.drive,
+            createdAt: bundleSummary.createdAt,
+            deletedAtMs: metadata.deletedAtMs,
+            recycleRoot: resolvedRoot,
+            metadataPath,
+            payloadPath
+          })
+        } else {
+          directoryTasks.push({ record, metadataBytes: metadata.bytes })
+        }
         return
       }
 
@@ -618,7 +638,7 @@ async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now
         return
       }
 
-      items.push({
+      const record = {
         id: crypto.createHash('sha256').update(`${recycleRoot}\0${entry.name}\0${metadata.deletedAtMs}`).digest('hex').slice(0, 24),
         recycleRoot: resolvedRoot,
         metadataPath,
@@ -627,7 +647,11 @@ async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now
         bytes: Math.max(metadata.bytes, payloadSize),
         deletedAtMs: metadata.deletedAtMs,
         topLevelSymbolicLink: isSymlink
-      })
+      }
+      items.push(record)
+      if (payloadEntry.isFile() && !isSymlink && isSafeRecycleOriginalPath(metadata.originalPath, resolvedRoot)) {
+        ordinary.push({ ...record, originalPath: metadata.originalPath })
+      }
     })
 
     if (processedMetadata > 100000) break
@@ -648,6 +672,7 @@ async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now
     })
   }
 
+  bundles.sort((a, b) => (b.deletedAtMs || 0) - (a.deletedAtMs || 0))
   const eligibleItems = items.filter((item) => item.deletedAtMs <= cutoffMs)
   const bytes = items.reduce((sum, item) => sum + item.bytes, 0)
   const eligibleBytes = eligibleItems.reduce((sum, item) => sum + item.bytes, 0)
@@ -664,6 +689,8 @@ async function scanRecycleBinRoots(roots, { retentionDays = 30, nowMs = Date.now
     orphanMetadataCount,
     invalidMetadataCount,
     scanPartial,
+    bundles,
+    ordinary: ordinary.sort((a, b) => b.deletedAtMs - a.deletedAtMs).slice(0, 50),
     items: eligibleItems
   }
 }
@@ -681,6 +708,7 @@ async function getRecycleBinSnapshot(retentionDays = 30) {
       orphanMetadataCount: 0,
       invalidMetadataCount: 0,
       scanPartial: false,
+      bundles: [],
       items: []
     }
   }
@@ -688,7 +716,7 @@ async function getRecycleBinSnapshot(retentionDays = 30) {
 }
 
 async function getRecycleBinInfo(retentionDays = 30) {
-  const { items, cutoffMs, ...info } = await getRecycleBinSnapshot(retentionDays)
+  const { items, ordinary, cutoffMs, ...info } = await getRecycleBinSnapshot(retentionDays)
   return info
 }
 
@@ -698,10 +726,10 @@ function normalizeRecyclePath(targetPath) {
 
 async function verifyNoRecycleLinks(payloadPath) {
   const queue = [payloadPath]
-  const deadline = Date.now() + 5000
+  const deadline = Date.now() + 20000
   let visited = 0
   while (queue.length > 0) {
-    if (visited >= 100000 || Date.now() >= deadline) return false
+    if (visited >= 250000 || Date.now() >= deadline) return false
     const current = queue.pop()
     const stat = await fsp.lstat(current)
     if (stat.isSymbolicLink()) return false
@@ -794,24 +822,15 @@ async function findNewRecycleItems(originalPaths, beforeState, { deletedAfterMs 
   return [...matches.values()]
 }
 
-async function verifyRestoreParent(originalPath) {
-  let current = path.dirname(originalPath)
-  while (true) {
-    const stat = await fsp.lstat(current)
-    if (!stat.isDirectory() || stat.isSymbolicLink()) return false
-    const parent = path.dirname(current)
-    if (parent === current) return true
-    current = parent
-  }
-}
-
 async function restoreRecycleBinItems(items, { allowedRoots } = {}) {
-  const roots = (allowedRoots || await listCurrentUserRecycleRoots()).map(normalizeRecyclePath)
+  const { readRecycleBundleManifest, restoreRecycleBundle, ensurePlainParentDirs } = require('./recycle-bundle')
+  const rawRoots = allowedRoots || await listCurrentUserRecycleRoots()
+  const roots = rawRoots.map(normalizeRecyclePath)
   const results = []
   let count = 0
   let bytes = 0
   for (const item of Array.isArray(items) ? items : []) {
-    let status = 'error'
+    let status = 'error', remaining = 0
     try {
       const recycleRoot = normalizeRecyclePath(item.recycleRoot)
       const metadataPath = path.resolve(item.metadataPath)
@@ -821,7 +840,8 @@ async function restoreRecycleBinItems(items, { allowedRoots } = {}) {
       const immediateChildren = normalizeRecyclePath(path.dirname(metadataPath)) === recycleRoot
         && normalizeRecyclePath(path.dirname(payloadPath)) === recycleRoot
       if (!roots.includes(recycleRoot) || !immediateChildren || !/^\$I.+/i.test(metadataName)
-        || path.basename(payloadPath) !== expectedPayloadName || !isSafeRecycleOriginalPath(item.originalPath, item.recycleRoot)) {
+        || path.basename(payloadPath).toLowerCase() !== expectedPayloadName.toLowerCase() || !isSafeRecycleOriginalPath(item.originalPath, item.recycleRoot)
+        || !await safeMetadataPath(item.recycleRoot)) {
         status = 'unsafe-path'
       } else {
         const [metadataStat, payloadStat, metadata] = await Promise.all([
@@ -834,10 +854,20 @@ async function restoreRecycleBinItems(items, { allowedRoots } = {}) {
           && metadata.deletedAtMs === item.deletedAtMs
         if (!metadataStat.isFile() || metadataStat.isSymbolicLink() || payloadStat.isSymbolicLink() || !unchanged) {
           status = 'changed'
+        } else if (payloadStat.isDirectory() && await readRecycleBundleManifest(payloadPath, { summaryOnly: true })) {
+          const unpacked = await restoreRecycleBundle(item, { allowedRoots: rawRoots })
+          status = unpacked.status
+          remaining = unpacked.remaining
+          count += unpacked.count
+          bytes += unpacked.bytes
         } else if (await fsp.lstat(item.originalPath).then(() => true, error => error.code === 'ENOENT' ? false : Promise.reject(error))) {
           status = 'conflict'
-        } else if (!await verifyRestoreParent(item.originalPath) || !await verifyNoRecycleLinks(payloadPath)) {
+        } else if (!await verifyNoRecycleLinks(payloadPath)) {
           status = 'unsafe-path'
+        } else if (!await ensurePlainParentDirs(item.originalPath)) {
+          status = 'destination-unavailable'
+        } else if (await fsp.lstat(item.originalPath).then(() => true, error => error.code === 'ENOENT' ? false : Promise.reject(error))) {
+          status = 'conflict'
         } else {
           await fsp.rename(payloadPath, item.originalPath)
           try {
@@ -853,10 +883,16 @@ async function restoreRecycleBinItems(items, { allowedRoots } = {}) {
     } catch (error) {
       status = error?.code === 'ENOENT' ? 'missing' : 'error'
     }
-    results.push({ id: item.id, originalPath: item.originalPath, status, bytes: ['restored', 'partial'].includes(status) ? item.bytes : 0 })
+    results.push({ id: item.id, originalPath: item.originalPath, status, remaining, bytes: ['restored', 'partial'].includes(status) ? item.bytes : 0 })
   }
   const failed = results.filter(item => !['restored', 'partial'].includes(item.status)).length
   return { count, bytes, failed, results, status: failed ? 'partial' : 'done' }
+}
+
+async function restoreRecycleBundleEntry(record, { allowedRoots, onProgress } = {}) {
+  const { restoreRecycleBundle } = require('./recycle-bundle')
+  const roots = allowedRoots || await listCurrentUserRecycleRoots()
+  return restoreRecycleBundle(record, { allowedRoots: roots, onProgress })
 }
 
 async function deleteRecycleBinItems(items, {
@@ -1202,6 +1238,7 @@ module.exports = {
   captureRecycleBinState,
   findNewRecycleItems,
   restoreRecycleBinItems,
+  restoreRecycleBundleEntry,
   normalizeRecycleRetentionDays,
   isRecycleManifestValid,
   explainAdvancedFile,

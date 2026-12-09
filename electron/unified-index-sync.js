@@ -1,7 +1,8 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { indexReader, indexWriter, inside, key, stamp } = require('./unified-index-store')
-const { inspectStoragePath } = require('./file-storage-state')
+const { inspectStoragePath, inspectStoragePaths, readWindowsSiblingStates, stateDecision } = require('./file-storage-state')
+const { storageContext } = require('./cloud-storage')
 
 const gap = message => Object.assign(Error(message), { code: 'EJOURNAL_GAP' })
 function validatePoint(point) {
@@ -79,6 +80,48 @@ async function changedDirectories(root, snapshot, journal, { excludedRoots = [],
   } finally { reader.close() }
 }
 
+async function inspectChildBatch(targets, { io, probe, check }) {
+  const allowStates = new Array(targets.length)
+  if (probe === inspectStoragePath && io === fs && process.platform === 'win32') {
+    const eligible = []
+    for (let i = 0; i < targets.length; i++) {
+      const ctx = storageContext(targets[i])
+      if (ctx) allowStates[i] = { allowed: false, code: 'ESTORAGE', message: ctx.result }
+      else eligible.push(i)
+    }
+    if (eligible.length) {
+      try {
+        const rows = await readWindowsSiblingStates(eligible.map(i => targets[i]))
+        for (let k = 0; k < eligible.length; k++) allowStates[eligible[k]] = stateDecision(rows?.[k] ?? null)
+      } catch {
+        for (const i of eligible) allowStates[i] = { allowed: false, code: 'ESTORAGE' }
+      }
+    }
+  } else {
+    let pCursor = 0
+    await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
+      while (pCursor < targets.length) {
+        const i = pCursor++
+        try { allowStates[i] = await probe(targets[i]) }
+        catch (error) { allowStates[i] = { error } }
+      }
+    }))
+  }
+  const stats = new Array(targets.length)
+  let sCursor = 0
+  await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
+    while (sCursor < targets.length) {
+      check()
+      const i = sCursor++, decision = allowStates[i]
+      if (decision?.error) { stats[i] = { error: decision.error }; continue }
+      if (!decision?.allowed) { stats[i] = { error: Object.assign(Error('此位置不能读取。'), { code: decision?.code || 'ESTORAGE' }) }; continue }
+      try { stats[i] = { stat: await io.lstat(targets[i], { bigint: true }) } }
+      catch (error) { stats[i] = { error } }
+    }
+  }))
+  return stats
+}
+
 async function reconcileChanges(snapshot, filename, plan, { io = fs, probe = inspectStoragePath, excludedRoots = [], signal, onProgress = () => {} } = {}) {
   const root = snapshot.root, initial = await io.lstat(root, { bigint: true })
   if (stamp(initial) !== snapshot.state.rootIdentity) throw gap('磁盘身份已变化，需要重新建立文件记录。')
@@ -150,34 +193,57 @@ async function reconcileChanges(snapshot, filename, plan, { io = fs, probe = ins
         const folder = writer.directory(target, stat, parent)
         let known = []
         try { known = reader.children(target) } catch (error) { if (error.code !== 'ENOENT') throw error }
+        const knownMap = new Map()
+        for (const item of known) knownMap.set(key(item.path), item)
         const seen = new Set(), stream = await io.opendir(target)
         writer.clearIssues(target, false)
-        for await (const entry of stream) {
+        const pendingEntries = []
+        async function flushEntries() {
+          if (!pendingEntries.length) return
           check()
-          const child = path.join(target, entry.name); seen.add(key(child))
-          if (excluded(child)) { writer.remove(child); continue }
-          try {
-            const current = await inspect(child)
-            if (current.isSymbolicLink()) { writer.remove(child); continue }
-            let old
-            try { old = reader.stat(child) } catch (error) { if (error.code !== 'ENOENT') throw error }
-            if (current.isDirectory()) {
-              const replaced = !old?.isDirectory() || stamp(old) !== stamp(current)
-              if (replaced) writer.remove(child)
-              writer.directory(child, current, folder)
-              if (recursiveNow || replaced) queue.push({ target: child, recursive: true })
-            } else if (current.isFile()) {
-              if (old?.isDirectory()) writer.remove(child)
-              const oldFile = reader.file(child)
-              if (oldFile && oldFile.path !== child && key(oldFile.path) === key(child)) writer.remove(oldFile.path)
-              writer.file(child, current, folder); writer.clearIssues(child, false); checked++
+          const batch = pendingEntries.splice(0, pendingEntries.length)
+          const targets = batch.map(item => item.child)
+          const stats = await inspectChildBatch(targets, { io, probe, check })
+          for (let i = 0; i < batch.length; i++) {
+            check()
+            const child = targets[i], childKey = batch[i].childKey
+            try {
+              if (stats[i]?.error) throw stats[i].error
+              const current = stats[i].stat
+              if (current.isSymbolicLink()) { writer.remove(child); continue }
+              const knownEntry = knownMap.get(childKey)
+              if (current.isDirectory()) {
+                let oldDir = null
+                if (knownEntry?.kind === 'directory') {
+                  try { oldDir = reader.stat(knownEntry.path) } catch (error) { if (error.code !== 'ENOENT') throw error }
+                }
+                const replaced = !oldDir?.isDirectory() || stamp(oldDir) !== stamp(current)
+                if (replaced) {
+                  writer.remove(child)
+                  if (knownEntry?.path && knownEntry.path !== child) writer.remove(knownEntry.path)
+                }
+                writer.directory(child, current, folder)
+                if (recursiveNow || replaced) queue.push({ target: child, recursive: true })
+              } else if (current.isFile()) {
+                if (knownEntry?.kind === 'directory') writer.remove(knownEntry.path)
+                else if (knownEntry?.kind === 'file' && knownEntry.path !== child) writer.remove(knownEntry.path)
+                writer.file(child, current, folder); writer.clearIssues(child, false); checked++
+              }
+            } catch (error) {
+              if (error.code === 'ABORT_ERR') throw error
+              if (['ENOENT', 'ENOTDIR'].includes(error.code)) writer.remove(child)
+              else writer.issue(child, error.code || 'EIO')
             }
-          } catch (error) {
-            if (error.code === 'ABORT_ERR') throw error
-            if (['ENOENT', 'ENOTDIR'].includes(error.code)) writer.remove(child)
-            else writer.issue(child, error.code || 'EIO')
           }
         }
+        for await (const entry of stream) {
+          check()
+          const child = path.join(target, entry.name), childKey = key(child); seen.add(childKey)
+          if (excluded(child)) { writer.remove(child); continue }
+          pendingEntries.push({ child, childKey })
+          if (pendingEntries.length === 64) await flushEntries()
+        }
+        await flushEntries()
         // Only successful enumeration proves that an old name disappeared.
         for (const old of known) if (!seen.has(key(old.path))) writer.remove(old.path)
         directories++
@@ -207,18 +273,26 @@ async function hasMetadataChanges(snapshot, plan, { io = fs, probe = inspectStor
   if (plan.paths.length || plan.unresolved && !snapshot.state.partial) return true
   const reader = indexReader(snapshot.filename)
   try {
-    for (let start = 0; start < plan.files.length; start += 8) {
+    for (let start = 0; start < plan.files.length; start += 64) {
       if (signal?.aborted) throw Object.assign(Error('同步已停止。'), { code: 'ABORT_ERR' })
-      const batch = plan.files.slice(start, start + 8).map(target => ({ target, old: reader.file(target) }))
-      const changed = await Promise.all(batch.map(async ({ target, old }) => {
-        try {
-          if (!(await probe(target)).allowed) return true
-          const stat = await io.lstat(target, { bigint: true })
-          return !old || old.path !== target || !stat.isFile() || stat.isSymbolicLink() || BigInt(old.bytes) !== stat.size || old.fileIdentity.ino !== String(stat.ino) || old.fileIdentity.dev !== String(stat.dev) || old.mtimeNs !== String(stat.mtimeNs) || old.ctimeNs !== String(stat.ctimeNs) || old.birthtimeNs !== String(stat.birthtimeNs) || old.links !== Number(stat.nlink)
-        } catch (error) { return !['ENOENT', 'ENOTDIR'].includes(error.code) || Boolean(old) }
-      }))
+      const targets = plan.files.slice(start, start + 64)
+      const decisions = probe === inspectStoragePath ? await inspectStoragePaths(targets) : null
+      let changed = false
+      for (let chunk = 0; chunk < targets.length; chunk += 8) {
+        if (signal?.aborted) throw Object.assign(Error('同步已停止。'), { code: 'ABORT_ERR' })
+        const slice = targets.slice(chunk, chunk + 8).map((target, index) => ({ target, old: reader.file(target), decision: decisions ? decisions[chunk + index] : null }))
+        const results = await Promise.all(slice.map(async ({ target, old, decision }) => {
+          try {
+            const allowed = decision ? decision.allowed : (await probe(target)).allowed
+            if (!allowed) return true
+            const stat = await io.lstat(target, { bigint: true })
+            return !old || old.path !== target || !stat.isFile() || stat.isSymbolicLink() || BigInt(old.bytes) !== stat.size || old.fileIdentity.ino !== String(stat.ino) || old.fileIdentity.dev !== String(stat.dev) || old.mtimeNs !== String(stat.mtimeNs) || old.ctimeNs !== String(stat.ctimeNs) || old.birthtimeNs !== String(stat.birthtimeNs) || old.links !== Number(stat.nlink)
+          } catch (error) { return !['ENOENT', 'ENOTDIR'].includes(error.code) || Boolean(old) }
+        }))
+        if (results.some(Boolean)) { changed = true; break }
+      }
       if (signal?.aborted) throw Object.assign(Error('同步已停止。'), { code: 'ABORT_ERR' })
-      if (changed.some(Boolean)) return true
+      if (changed) return true
     }
     return false
   } finally { reader.close() }

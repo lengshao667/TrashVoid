@@ -9,7 +9,7 @@ function openAnalysis(filename, { create = false, kind, readOnly = !create, defe
   const db = new DatabaseSync(filename, { readOnly })
   try {
     if (create) {
-      db.exec(`PRAGMA temp_store=FILE; PRAGMA cache_size=-4096;
+      db.exec(`PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-32768;
         CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE scopes(id INTEGER PRIMARY KEY,filename TEXT NOT NULL,root TEXT NOT NULL);
         CREATE TABLE refs(id INTEGER PRIMARY KEY,scope INTEGER,file INTEGER,bytes INTEGER,type TEXT NOT NULL,payload TEXT,grouping TEXT);`)
@@ -17,7 +17,10 @@ function openAnalysis(filename, { create = false, kind, readOnly = !create, defe
       db.prepare('INSERT INTO meta VALUES(?,?)').run('kind', 'TV-unified-analysis-v1')
       db.prepare('INSERT INTO meta VALUES(?,?)').run('analysis', kind)
       if (kind === 'search' && !deferSearchIndexes) db.exec('CREATE INDEX search_order_desc ON refs((bytes IS NULL),bytes DESC,id); CREATE INDEX search_order_asc ON refs((bytes IS NULL),bytes ASC,id);')
-    } else if (db.prepare("SELECT value FROM meta WHERE key='kind'").get()?.value !== 'TV-unified-analysis-v1') throw Error('分析记录归属无法确认。')
+    } else {
+      if (db.prepare("SELECT value FROM meta WHERE key='kind'").get()?.value !== 'TV-unified-analysis-v1') throw Error('分析记录归属无法确认。')
+      if (!readOnly) db.exec('PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA temp_store=FILE; PRAGMA cache_size=-32768;')
+    }
     return db
   } catch (error) { db.close(); throw error }
 }
@@ -27,10 +30,17 @@ function analysisWriter(filename, kind, { deferResultSizeIndex = false } = {}) {
   const scope = db.prepare('INSERT INTO scopes VALUES(?,?,?)')
   const add = db.prepare('INSERT INTO refs(scope,file,bytes,type,payload,grouping) VALUES(?,?,?,?,?,?)')
   const addFiles = kind === 'search' ? db.prepare('INSERT INTO refs(scope,file,bytes,type,payload,grouping) VALUES ' + Array(200).fill("(?,?,?,'file',NULL,NULL)").join(',')) : null
+  const addBatch = kind === 'search' ? null : db.prepare('INSERT INTO refs(scope,file,bytes,type,payload,grouping) VALUES ' + Array(200).fill('(?,?,?,?,?,?)').join(','))
   const pending = []
-  function flushFiles() {
-    if (pending.length === 600) addFiles.run(...pending)
-    else for (let i = 0; i < pending.length; i += 3) add.run(pending[i], pending[i + 1], pending[i + 2], 'file', null, null)
+  function flushRows() {
+    if (!pending.length) return
+    if (addFiles) {
+      if (pending.length === 600) addFiles.run(...pending)
+      else for (let i = 0; i < pending.length; i += 3) add.run(pending[i], pending[i + 1], pending[i + 2], 'file', null, null)
+    } else {
+      if (pending.length === 1200) addBatch.run(...pending)
+      else for (let i = 0; i < pending.length; i += 6) add.run(pending[i], pending[i + 1], pending[i + 2], pending[i + 3], pending[i + 4], pending[i + 5])
+    }
     pending.length = 0
   }
   let count = 0
@@ -40,15 +50,18 @@ function analysisWriter(filename, kind, { deferResultSizeIndex = false } = {}) {
     add(scopeId, file, bytes, type = 'file', payload = null, grouping = null) {
       if (addFiles && type === 'file' && payload == null && grouping == null) {
         pending.push(scopeId, file, bytes)
-        if (pending.length === 600) flushFiles()
+        if (pending.length === 600) flushRows()
+      } else if (addBatch) {
+        pending.push(scopeId, file, bytes, type, payload == null ? null : JSON.stringify(payload), grouping)
+        if (pending.length === 1200) flushRows()
       } else {
-        flushFiles()
+        flushRows()
         add.run(scopeId, file, bytes, type, payload == null ? null : JSON.stringify(payload), grouping)
       }
-      if (++count % 2000 === 0) { flushFiles(); db.exec('COMMIT; BEGIN') }
+      if (++count % 20000 === 0) { flushRows(); db.exec('COMMIT; BEGIN') }
     },
     finish() {
-      flushFiles()
+      flushRows()
       if (kind === 'search') db.exec('CREATE INDEX search_order_desc ON refs((bytes IS NULL),bytes DESC,id,type); CREATE INDEX search_order_asc ON refs((bytes IS NULL),bytes ASC,id,type)')
       db.exec('COMMIT'); db.close()
     },

@@ -43,12 +43,27 @@ async function searchIndexed(roots, query, filters, { signal, progress, software
       partial ||= Boolean(snapshot.state.partial)
       scopes.push({ target, snapshot })
     }
+    const cacheDir = typeof index.derivedCacheDir === 'function' ? index.derivedCacheDir() : ''
     const softwarePromise = filters.kind === 'file' ? Promise.resolve(null) : Promise.resolve().then(() => softwareSearch())
     softwarePromise.catch(() => {})
     const [fileResult, software] = await Promise.all([
-      searchInWorker({ filename, scopes, query, minBytes }, signal, progress),
+      searchInWorker({ filename, scopes, query, minBytes, cacheDir }, signal, progress),
       softwarePromise
     ])
+    if (cacheDir && query) {
+      try {
+        const { snapshotStamp, scheduleFtsBuild } = require('./search-fts-cache')
+        const { indexReader } = require('./unified-index-store')
+        for (const { snapshot } of scopes) {
+          if ((snapshot.state?.files || 0) >= 50000) {
+            const reader = indexReader(snapshot.filename)
+            let stamp = ''
+            try { stamp = snapshotStamp(snapshot.filename, reader.dataVersion()) } finally { reader.close() }
+            if (stamp) scheduleFtsBuild(cacheDir, snapshot.filename, stamp)
+          }
+        }
+      } catch {}
+    }
     ;({ checked, unreadable, skippedDirectories, found, filteredBySize } = fileResult)
     check()
     progress({ checked, found, phase: '正在整理搜索结果', items: [] })
@@ -62,8 +77,10 @@ async function searchIndexed(roots, query, filters, { signal, progress, software
     const loadPage = async (offset = 0, ascending = false, kind = filters.kind) => {
       if (disposal || signal?.aborted) throw Error('搜索结果已失效，请重新查找。')
       if (filesOnly && kind === 'software') return { items: [], total: 0, offset, limit: 50 }
-      const loaded = await pageSession.request('analysis-page', { offset, limit: 50, ascending, kind: filesOnly && kind === 'file' ? 'all' : kind })
-      const context = await fileContext()
+      const [loaded, context] = await Promise.all([
+        pageSession.request('analysis-page', { offset, limit: 50, ascending, kind: filesOnly && kind === 'file' ? 'all' : kind }),
+        fileContext()
+      ])
       return { ...loaded, items: loaded.items.map(item => item.kind === 'software' ? item : fileListRow(item, context)) }
     }
     const first = await loadPage()

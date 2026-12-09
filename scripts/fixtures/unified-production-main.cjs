@@ -55,6 +55,10 @@ process.env.LOCALAPPDATA = path.join(root, 'data', 'Local')
 process.env.APPDATA = path.join(root, 'data', 'Roaming')
 process.env.WINDIR = path.join(root, 'data', 'Windows')
 process.env.PROGRAMDATA = path.join(root, 'data', 'ProgramData')
+const historical = require(path.join(source, 'electron/historical-leftovers.js'))
+const multiDriveStandardRoots = historical.multiDriveStandardRoots
+// Keep the packaged verification inside the fixture instead of visiting real ProgramData.
+historical.multiDriveStandardRoots = roots => multiDriveStandardRoots(roots, [])
 const advanced = require(path.join(source, 'electron/advanced-tools.js'))
 advanced.listRegisteredApps = async () => []; advanced.listWindowsAppxApps = async () => []; advanced.listInstalledApps = async () => []
 const findDuplicates = advanced.findDuplicates

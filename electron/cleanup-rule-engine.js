@@ -129,6 +129,7 @@ const WHOLE_AREA_TARGETS = new Set([
 ])
 const REVIEWED_APP_CACHE_PREFIXES = new Set([
   '%APPDATA%\\TENCENT\\XWECHAT\\RADIUM\\CACHE',
+  '%APPDATA%\\TENCENT\\WXWORK\\RADIUM\\CACHE',
   '%APPDATA%\\TENCENT\\QQ\\WEBKIT_CACHE'
 ])
 const REVIEWED_APP_LOG_PREFIXES = new Set([
@@ -696,12 +697,15 @@ async function expandRuleTargets(rule, environment = process.env, signal) {
   return (await existingPaths(possibleTargets, signal)).map(target => assertResolvedTargetSafe(rule, target, environment))
 }
 
-async function buildCleanupRuleCandidates({ drive, environment = process.env, detectedVersions, signal } = {}) {
+async function buildCleanupRuleCandidates({ drive, environment = process.env, detectedVersions, ruleIds = null, signal } = {}) {
   checkCancelled(signal)
-  const rules = loadCleanupRules()
+  const allRules = loadCleanupRules()
+  const ruleFilter = ruleIds ? new Set(ruleIds) : null
+  const rules = ruleFilter ? allRules.filter(rule => ruleFilter.has(rule.id)) : allRules
   const watchedServiceNames = [...new Set(rules.flatMap((rule) => rule.serviceNames || []))]
+  const needsProcessCheck = rules.some((rule) => rule.requiresSoftwareClosed === true)
   const [runningProcessNames, runningServiceNames, versionByRule] = await Promise.all([
-    listRunningProcessNames(signal),
+    needsProcessCheck ? listRunningProcessNames(signal) : Promise.resolve(new Set()),
     listRunningServiceNames(watchedServiceNames, signal),
     detectedVersions ? new Map(Object.entries(detectedVersions)) : detectRuleVersions(rules, environment, signal)
   ])
@@ -798,6 +802,8 @@ async function buildCleanupRuleCandidates({ drive, environment = process.env, de
 
   return {
     candidates,
+    runningProcessNames,
+    runningServiceNames,
     audit: {
       ruleCount: rules.length,
       candidateCount: candidates.length,

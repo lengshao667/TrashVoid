@@ -29,7 +29,7 @@ test('Shared cleanup samples distinguish matched, preserved and out-of-scope fil
     ['edge-cache', 'LOCALAPPDATA', 'Microsoft/Edge/User Data/Default/Cache/Cache_Data/f_000001', 'allowed'],
     ['cookies', 'LOCALAPPDATA', 'Microsoft/Edge/User Data/Default/Network/Cookies', 'absent'],
     ['account-db', 'LOCALAPPDATA', 'Microsoft/Edge/User Data/Default/Login Data', 'absent'],
-    ['thumbcache', 'LOCALAPPDATA', 'Microsoft/Windows/Explorer/thumbcache_256.db', 'allowed'],
+    ['thumbcache', 'LOCALAPPDATA', 'Microsoft/Windows/Explorer/thumbcache_256.db', 'absent'],
     ['iconcache', 'LOCALAPPDATA', 'Microsoft/Windows/Explorer/iconcache_256.db', 'absent'],
     // The temporary profile is deliberately nonstandard: a matching rule cannot
     // turn an unrecognized file into known safe cache content by itself.

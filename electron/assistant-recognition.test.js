@@ -144,6 +144,47 @@ test('Doubao reuses a single session across calls and recovers if the session wa
   assert.equal(calls.at(-1).includes('--resume'), false)
 })
 
+test('DSH reuses unchanged defaults and checks the effective configuration on every request', async t => {
+  const fs = require('node:fs/promises')
+  const os = require('node:os')
+  const path = require('node:path')
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-dsh-defaults-'))
+  const executable = path.join(directory, 'fixture-dsh.exe')
+  await fs.writeFile(executable, 'initial')
+  t.after(async () => { await fs.unlink(executable); await fs.rmdir(directory) })
+
+  const defaults = "- id: headless-runner\n  name: runner\n- id: tool-fs\n  name: filesystem\n"
+  const patched = defaults + "  disabled: true\n"
+  const probes = []
+  let invalid = false
+  const service = createAssistantRecognition({
+    resolveProvider: async () => ({ executable, prefix: [] }),
+    invoke: async (_exe, args, { input }) => {
+      if (args.includes('--dump-default-config')) { probes.push('default'); return defaults }
+      if (args.includes('--dump-config')) { probes.push('effective'); return invalid ? defaults : patched }
+      assert.ok(args.includes('read-only'))
+      assert.match(input, /示例缓存/)
+      probes.push('model')
+      return '固定测试结果'
+    }
+  })
+  const recognize = () => service.recognize(1, randomUUID(), () => ({ kind: 'category', name: '示例缓存' }), 'dsh')
+  assert.equal((await recognize()).text, '固定测试结果')
+  assert.equal((await recognize()).text, '固定测试结果')
+  assert.deepEqual(probes, ['default', 'effective', 'model', 'effective', 'model'])
+
+  await fs.appendFile(executable, 'changed')
+  await recognize()
+  assert.deepEqual(probes.slice(-3), ['default', 'effective', 'model'])
+
+  invalid = true
+  await assert.rejects(recognize(), /无法核对的工具或插件/)
+  assert.equal(probes.at(-1), 'effective')
+  invalid = false
+  await recognize()
+  assert.deepEqual(probes.slice(-3), ['default', 'effective', 'model'])
+})
+
 test('Rate-limit errors report the active provider name instead of hardcoding Codex', async () => {
   const service = createAssistantRecognition({
     resolveProvider: async () => ({ executable: 'claude.exe', prefix: [] }),
@@ -155,4 +196,91 @@ test('Rate-limit errors report the active provider name instead of hardcoding Co
     service.recognize(1, randomUUID(), () => ({ kind: 'category', name: 'Temp' }), 'claude'),
     /Claude Code 当前额度或请求频率受限/
   )
+})
+
+test('Pairing waits for the intended service and checks a fresh reply', async t => {
+  const { createServer } = require('node:http')
+  const { recognizeWithCustomAssistant } = require('./custom-assistant')
+  const pairingId = randomUUID()
+  let healthCalls = 0, modelCalls = 0, answerChallenge = true
+  const server = createServer(async (request, response) => {
+    response.setHeader('Content-Type', 'application/json')
+    if (request.url.endsWith('/health')) {
+      response.end(JSON.stringify({ protocol: 'trashvoid-assistant-v1', pairingId: ++healthCalls > 1 ? pairingId : 'unrelated' }))
+      return
+    }
+    modelCalls++
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const payload = JSON.parse(Buffer.concat(chunks))
+    const reply = payload.prompt.match(/TRASHVOID_ASSISTANT_READY_[a-f0-9-]{36}/)[0]
+    response.end(JSON.stringify({ text: answerChallenge ? reply : 'TRASHVOID_ASSISTANT_READY' }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const options = { kind: 'test', port: server.address().port, pairingId, signal: new AbortController().signal }
+  const timing = { retryMs: 10, waitMs: 500, requestMs: 500 }
+  assert.match(await recognizeWithCustomAssistant(options, timing), /^TRASHVOID_ASSISTANT_READY_/)
+  assert.equal(healthCalls, 2)
+  assert.equal(modelCalls, 1)
+  answerChallenge = false
+  await assert.rejects(recognizeWithCustomAssistant(options, timing), /未返回有效结果/)
+  await assert.rejects(recognizeWithCustomAssistant({ ...options, pairingId: randomUUID() }, { ...timing, waitMs: 65 }), /没等到本机助手/)
+  const controller = new AbortController()
+  const pending = recognizeWithCustomAssistant({ ...options, pairingId: randomUUID(), signal: controller.signal }, timing)
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(modelCalls, 2)
+})
+
+test('pickAvailableCustomPort falls back to another free loopback port when preferred is occupied', async t => {
+  const net = require('node:net')
+  const { pickAvailableCustomPort } = require('./custom-assistant')
+  const blocker = net.createServer()
+  t.after(() => new Promise(resolve => blocker.close(() => resolve())))
+  await new Promise((resolve, reject) => {
+    blocker.once('error', reject)
+    blocker.listen({ host: '127.0.0.1', port: 0, exclusive: true }, resolve)
+  })
+  const occupied = blocker.address().port
+  const chosen = await pickAvailableCustomPort(occupied)
+  assert.ok(Number.isInteger(chosen) && chosen >= 1024 && chosen <= 65535)
+  assert.notEqual(chosen, occupied)
+})
+
+test('Alternative assistants receive bounded folder evidence without raw paths or generic unknown localDescription', async t => {
+  const fs = require('node:fs/promises')
+  const os = require('node:os')
+  const path = require('node:path')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-assistant-folder-'))
+  const feedbackDir = path.join(root, 'feedback')
+  const uuidDir = path.join(root, '4854a2fd-1f9f-405d-8ab5-7ca5c608ac27')
+  await fs.mkdir(feedbackDir, { recursive: true })
+  await fs.mkdir(uuidDir, { recursive: true })
+  await fs.writeFile(path.join(feedbackDir, 'policy.xml'), '<config><ProductName>SampleTool</ProductName></config>')
+  await fs.writeFile(path.join(uuidDir, 'data_4854a2fd-1f9f-405d-8ab5-7ca5c608ac27.json'), '{"app_name":"sample-cli","owner":"sample-org"}')
+  t.after(async () => { await fs.rm(root, { recursive: true, force: true }) })
+  const service = createAssistantRecognition({
+    resolveProvider: async () => ({ executable: 'doubao.exe', prefix: [] }),
+    invoke: async (_exe, _args, options) => {
+      assert.ok(!options.input.includes(root))
+      const data = JSON.parse(options.input.split('\n').at(-1))
+      assert.equal(data.localDescription, undefined)
+      assert.equal(data.path, undefined)
+      assert.ok(data.evidence.subfolders.includes('feedback'))
+      assert.ok(data.evidence.sampleFiles.some(f => f.includes('policy.xml')))
+      assert.ok(data.evidence.sampleFiles.some(f => f.includes('data_<uuid>.json')))
+      assert.ok(data.evidence.productClues.includes('SampleTool'))
+      assert.ok(data.evidence.productClues.includes('sample-cli'))
+      return '这是什么：SampleTool 的反馈目录。\n删了会怎样：一般没事。\n处理建议：可放心移入回收站。'
+    }
+  })
+  const res = await service.recognize(1, randomUUID(), () => ({
+    kind: 'folder',
+    path: root,
+    name: 'com.sample.tool',
+    localDescription: '暂时看不出它是干什么用的。'
+  }), 'doubao')
+  assert.equal(res.usedSample, true)
+  assert.match(res.text, /SampleTool/)
 })

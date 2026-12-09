@@ -202,7 +202,12 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
       // would cost a statement plus an UPDATE for every folder on the volume.
       const signature = `${stamp(stat)}|${stat.mtimeNs}|${stat.ctimeNs}`
       const stored = previous?.written === signature ? previous : null
-      const id = stored ? stored.id : await writer.directory(target, stat, rootEntry ? null : parent.id)
+      let id
+      if (stored) id = stored.id
+      else {
+        const result = writer.directory(target, stat, rootEntry ? null : parent.id)
+        id = result?.then ? await result : result
+      }
       const value = previous || { id, path: target, prefix: target.replace(/[\\/]$/, '') + path.sep, entered: false }
       value.id = id; value.written = signature
       if (message.fresh) { if (value.entered) throw Error('原生扫描重复进入同一个目录。'); value.entered = true; directories++ }
@@ -210,7 +215,9 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
       return { ok: true, directory: true }
     }
     if (!stat.isFile() || rootEntry) return { ok: false }
-    await writer.file(target, stat, parent.id); files++
+    const wrote = writer.file(target, stat, parent.id)
+    if (wrote?.then) await wrote
+    files++
     return { ok: true, file: true }
   }
   return new Promise((resolve, reject) => {
@@ -319,7 +326,9 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
           // A directory listing carries no link count, so hardlink counts are derived
           // from how many enumerated names share one identity when the record is closed.
           linksDerived: true, wideIdentity,
-          scanMethod: 'windows-native-metadata-stream', elapsedMs: Date.now() - began }
+          scanMethod: value.mode === 'mft' ? 'windows-mft-fast-scan' : 'windows-native-metadata-stream',
+          ...(value.mftFallback ? { mftFallback: String(value.mftFallback) } : {}),
+          elapsedMs: Date.now() - began }
         check(); await writer.finish(state); writerClosed = true; check()
         state.timings = { initializationMs: readyAt - began, traversalMs: traversedAt - readyAt, finalizationMs: Date.now() - traversedAt }
         if (profiling) {
@@ -361,7 +370,7 @@ async function runNativeScan(root, filename, { initial, signal, onProgress = () 
         await complete()
       }).catch(error => finish(error))
     })
-    startupTimer = setTimeout(() => requestStop(Error('原生扫描初始化超时。')), 15000)
+    startupTimer = setTimeout(() => requestStop(Error('原生扫描初始化超时。')), mft ? 60000 : 15000)
     cancelTimer = setInterval(() => { if (signal?.aborted) requestStop(Object.assign(Error('扫描已停止，原记录保持不变。'), { code: 'ABORT_ERR' })) }, 50)
     const requestPayload = { root, concurrency: Math.min(8, concurrency), profiling, mode: mft ? 'mft' : 'walk' }
     if (mft) {

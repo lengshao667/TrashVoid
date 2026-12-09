@@ -8,9 +8,29 @@ const { isIgnored, createIgnoredMatcher, minimalIgnoredDirectories } = require('
 const { createExclusionMatcher } = require('./exclusion-manager')
 const { wholeCacheRule } = require('./cache-directory-recycle')
 
-function cleanupItem(rule, file, id, listedRisk) {
-  const explanation = explainFile({ name: file.name, path: file.path, type: rule.type, parentWhat: rule.what, parentResult: rule.result })
-  let risk = require('./scanner').adjustRiskForExplanation(rule.ruleRisk || rule.risk, explanation)
+const GENERIC_CACHE_STEM = /^(?:f_[0-9a-f]+|data_\d+|cache[-_.]?\d+|tmp[-_.]?\d+|temp[-_.]?\d+|[0-9a-f]{16,}|\d{6,})$/i
+
+function explainFileCached(rule, file, cache) {
+  if (!cache) return explainFile({ name: file.name, path: file.path, type: rule.type, parentWhat: rule.what, parentResult: rule.result })
+  const ext = path.extname(file.name).toLowerCase()
+  const stem = ext ? file.name.slice(0, -ext.length) : file.name
+  if (!GENERIC_CACHE_STEM.test(stem)) {
+    return explainFile({ name: file.name, path: file.path, type: rule.type, parentWhat: rule.what, parentResult: rule.result })
+  }
+  const dir = path.dirname(file.path).toLowerCase()
+  const keyStr = `${dir}\0${ext}`
+  let hit = cache.get(keyStr)
+  if (hit === undefined) {
+    hit = explainFile({ name: file.name, path: file.path, type: rule.type, parentWhat: rule.what, parentResult: rule.result })
+    if (cache.size >= 4096) cache.clear()
+    cache.set(keyStr, hit)
+  }
+  return hit
+}
+
+function cleanupItem(rule, file, id, listedRisk, adjustRisk, explainCache) {
+  const explanation = explainFileCached(rule, file, explainCache)
+  let risk = (adjustRisk || require('./scanner').adjustRiskForExplanation)(rule.ruleRisk || rule.risk, explanation)
   if (risk === 'safe' && (rule.softwareRunning || rule.servicesRunning)) risk = 'caution'
   risk = listedRisk || tempCleanupRisk({ ...rule, risk, path: file.path, explanationKind: explanation.kind, mtimeMs: file.mtimeMs })
   return { ...rule, id: String(id), name: file.name, path: file.path, root: file.path, ruleRoot: rule.root,
@@ -39,28 +59,35 @@ async function buildIndexedCleanupCore(filename, measurements, snapshot, signal,
       if (offset + 256 < exclusions.length) await new Promise(resolve => setImmediate(resolve))
     }
     if (reader.dataVersion() !== exclusionVersion) throw Error('扫描记录已经变化，请重新扫描。')
+    const { adjustRiskForExplanation, ruleAllowsFile } = require('./scanner')
+    const hasExclusions = exclusions.length > 0
     for (let index = 0; index < rules.length; index++) {
       const rule = rules[index], stat = { ruleId: rule.ruleId, ruleLabel: rule.ruleLabel || rule.name, root: rule.root, scannedFiles: 0, matchedFiles: 0, matchedBytes: 0, eligibleFiles: 0, listedFiles: 0, omittedFiles: 0, tooNewFiles: 0, excludedByPattern: 0, preservedFiles: 0, ignoredFiles: 0, ignoredLocations: 0, unreadableCount: rule.unreadableCount || 0, softwareRunning: rule.softwareRunning, servicesRunning: rule.servicesRunning, ruleCompatibilityStatus: rule.ruleCompatibilityStatus,
         // Same wording as the rule itself, so a retained group can say what deleting it would do.
         ruleResult: rule.result || null, rulePlainSummary: rule.plainSummary || null, ruleRisk: rule.ruleRisk || rule.risk || null, ruleMinAgeHours: rule.ruleMinAgeHours ?? null }
-      const rootIgnored = excluded(rule.root)
-      const ignored = minimalIgnoredDirectories(ignoredDirectories, rule.root), ignoredFile = createIgnoredMatcher(ignored)
+      const rootIgnored = hasExclusions && excluded(rule.root)
+      const ignored = minimalIgnoredDirectories(ignoredDirectories, rule.root), hasIgnored = ignored.length > 0, ignoredFile = hasIgnored ? createIgnoredMatcher(ignored) : null
       stat.ignoredLocations = rootIgnored ? 1 : ignored.length
+      const userTemp = isUserTempRule(rule)
+      const minAgeCutoff = !userTemp && rule.ruleMinAgeHours ? Date.now() - rule.ruleMinAgeHours * 3600000 : null
+      const rootPrefix = rule.root.endsWith(path.sep) ? rule.root : rule.root + path.sep
+      const explainCache = new Map()
       let visited = 0
       for (const file of rootIgnored ? [] : reader.files(rule.root, { folderFirst: key(rule.root) !== key(snapshot.root) })) {
         if (signal?.aborted) throw Error('扫描已停止。')
         // Still yield when most references belong to an ignored subtree.
-        if (++visited % 256 === 0) { onProgress({ progress: 72 + Math.round(index / Math.max(1, rules.length) * 25), phase: '正在核对清理规则：' + (rule.ruleLabel || rule.name), cleanupItems: stat.eligibleFiles }); await new Promise(resolve => setImmediate(resolve)) }
-        if (ignoredFile(file.path)) continue
+        if (++visited === 256 || visited % 2048 === 0) { onProgress({ progress: 72 + Math.round(index / Math.max(1, rules.length) * 25), phase: '正在核对清理规则：' + (rule.ruleLabel || rule.name), cleanupItems: stat.eligibleFiles }); await new Promise(resolve => setImmediate(resolve)) }
+        if (hasIgnored && ignoredFile(file.path)) continue
         stat.scannedFiles++
-        if (excluded(file.path)) { stat.preservedFiles++; stat.ignoredFiles++; continue }
-        if (!require('./scanner').ruleAllowsFile(rule, file.name, path.relative(rule.root, file.path))) { stat.excludedByPattern++; continue }
-        if (!isUserTempRule(rule) && rule.ruleMinAgeHours && Date.now() - file.mtimeMs < rule.ruleMinAgeHours * 3600000) { stat.tooNewFiles++; continue }
+        if (hasExclusions && excluded(file.path)) { stat.preservedFiles++; stat.ignoredFiles++; continue }
+        const rel = file.path.startsWith(rootPrefix) ? file.path.slice(rootPrefix.length) : path.relative(rule.root, file.path)
+        if (!ruleAllowsFile(rule, file.name, rel)) { stat.excludedByPattern++; continue }
+        if (minAgeCutoff !== null && file.mtimeMs > minAgeCutoff) { stat.tooNewFiles++; continue }
         stat.matchedFiles++; stat.matchedBytes += file.bytes
         const id = Number(file.id)
-        const item = cleanupItem(rule, file, id)
+        const item = cleanupItem(rule, file, id, undefined, adjustRiskForExplanation, explainCache)
         if (!['safe', 'caution'].includes(item.risk) || localReviewReason(item) ||
-            isUserTempRule(item) && await isProtectedTempBinary(item)) { stat.preservedFiles++; continue }
+            userTemp && await isProtectedTempBinary(item)) { stat.preservedFiles++; continue }
         writer.add(1, id, file.bytes, item.risk, index, index + ':' + item.risk)
         stat.eligibleFiles++; stat.listedFiles++
       }
@@ -207,7 +234,7 @@ async function selectionPaths(filename, selection = null) {
 }
 
 async function executeCleanupPlan(filename, rules, selection, allowCaution, options = {}) {
-  const { clean, onProgress = () => {}, deleteMode = 'recycle', recycleDirectories, recycleCacheGroups, shouldContinue = () => true } = options
+  const { clean, onProgress = () => {}, onStageProgress = null, deleteMode = 'recycle', recycleDirectories, recycleCacheGroups, shouldContinue = () => true } = options
   const direct = deleteMode === 'direct'
   const db = openAnalysis(filename, { readOnly: false }), reader = planSource(db, filename)
   let count = 0, bytes = 0, failed = 0, completed = 0, total = 0, saved = 0
@@ -253,15 +280,27 @@ async function executeCleanupPlan(filename, rules, selection, allowCaution, opti
       }
     }
     const movedDirectoryPrefixes = directories.map(directory => path.resolve(directory.path).toLowerCase() + path.sep)
+    const chunkLimit = Number.isInteger(options.batchSize) && options.batchSize > 0 ? Math.min(4000, options.batchSize) : 200
     let cursor = 0
     while (true) {
-      const refs = db.prepare(`SELECT r.* FROM refs r WHERE r.id>? AND ${filter} ORDER BY r.id LIMIT ?`).all(cursor, 200)
+      const refs = db.prepare(`SELECT r.* FROM refs r WHERE r.id>? AND ${filter} ORDER BY r.id LIMIT ?`).all(cursor, chunkLimit)
       if (!refs.length) break
       cursor = refs.at(-1).id
       const items = cleanupItems(refs, reader, rules)
         .filter(item => !movedDirectoryPrefixes.some(prefix => path.resolve(item.path).toLowerCase().startsWith(prefix)))
       if (!items.length) continue
-      const result = await clean(items, { allowCaution, onProgress: row => onProgress({ ...row, completed: completed + row.completed, total }) })
+      const scalePercent = raw => raw == null || total <= 0 ? undefined
+        : Math.min(100, Math.round(((completed + items.length * (Number(raw) / 100)) / total) * 100))
+      const result = await clean(items, {
+        allowCaution,
+        onProgress: row => onProgress({ ...row, completed: completed + row.completed, total, ...(row.percent != null ? { percent: scalePercent(row.percent) } : {}) }),
+        onStageProgress: onStageProgress ? stage => onStageProgress({
+          ...stage,
+          completed: completed + (stage.completed || 0),
+          total,
+          ...(stage.percent != null ? { percent: scalePercent(stage.percent) } : {})
+        }) : undefined
+      })
       // OS moves already happened. Never hide their real counts if result storage fails.
       count += result.count || 0; bytes += result.bytes || 0; failed += result.failed || 0; completed += result.results.length
       if (Array.isArray(result.skipped)) skipped.push(...result.skipped)

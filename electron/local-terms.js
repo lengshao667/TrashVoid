@@ -28,7 +28,7 @@ const termGroups = [
   ['摄影', [
     ['photo photos photograph photography', '照片'], ['image images', '图像'], ['raw', '原始素材'],
     ['thumbnail thumbnails', '缩略图'], ['catalog catalogue catalogs', '素材目录'], ['negative negatives', '底片'],
-    ['exposure', '曝光'], ['develop', '照片冲洗调整'], ['lens lenses', '镜头'], ['profile profiles', '配置档案'],
+    ['exposure', '曝光'], ['lens lenses', '镜头'], ['profile profiles', '配置档案'],
     ['metadata', '元数据'], ['sidecar sidecars', '配套编辑记录'], ['panorama panoramas', '全景图'], ['hdr', '高动态范围图像']
   ]],
   ['设计', [
@@ -36,14 +36,14 @@ const termGroups = [
     ['vector vectors', '矢量图形'], ['raster', '栅格图像'], ['layer layers', '图层'], ['mask masks', '蒙版'],
     ['font fonts', '字体'], ['layout layouts', '版式'], ['template templates', '模板'], ['canvas', '画布'],
     ['model models', '模型'], ['sculpt sculpting', '雕刻'], ['rig rigs rigging', '骨骼绑定'], ['skeleton skeletons', '骨架'],
-    ['geometry', '几何体'], ['uv uvs', '纹理坐标'], ['bake baked baking', '烘焙'], ['particle particles', '粒子'],
+    ['geometry', '几何体'], ['uvs', '纹理坐标'], ['bake baked baking', '烘焙'], ['particle particles', '粒子'],
     ['simulation simulations', '模拟'], ['fluid fluids', '流体'], ['volume volumes', '体积数据'], ['alembic', '动画交换数据'],
     ['normals', '法线'], ['displacement', '置换'], ['roughness', '粗糙度'], ['albedo', '基础颜色']
   ]],
   ['办公', [
     ['document documents', '文档'], ['spreadsheet spreadsheets workbook workbooks', '电子表格'],
     ['presentation presentations slides', '演示文稿'], ['report reports', '报告'], ['notes notebook notebooks', '笔记'],
-    ['draft drafts', '草稿'], ['attachment attachments', '附件'], ['reference references bibliography', '参考文献'],
+    ['draft drafts', '草稿'], ['attachment attachments', '附件'], ['bibliography', '参考文献'], ['reference references', '引用参考'],
     ['citation citations', '引用'], ['chart charts diagram diagrams', '图表'], ['ebook ebooks', '电子书'], ['outline outlines', '大纲']
   ]],
   ['开发', [
@@ -63,7 +63,7 @@ const termGroups = [
     ['database databases', '数据库'], ['index indices', '索引'], ['shard shards', '数据分片'], ['experiment experiments', '实验']
   ]],
   ['工程', [
-    ['drawing drawings', '图纸'], ['assembly assemblies', '装配体'], ['part parts', '零件'], ['sketch sketches', '草图'],
+    ['drawing drawings', '图纸'], ['assembly assemblies', '程序集或组件'], ['part parts', '零件'], ['sketch sketches', '草图'],
     ['bim', '建筑信息模型'], ['cad', '计算机辅助设计'], ['cam', '计算机辅助制造'], ['schematic schematics', '原理图'],
     ['pcb', '电路板'], ['gerber', '电路板制造图层'], ['toolpath toolpaths', '刀具路径'], ['gcode', '加工指令'],
     ['slicer slicing', '切片'], ['manufacturing', '制造'], ['constraint constraints', '约束'], ['solver', '求解器'], ['analysis', '分析']

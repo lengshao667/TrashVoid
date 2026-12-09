@@ -72,8 +72,8 @@ async function run() {
     assert.match(await page.locator('.daily-summary').innerText(), /找到 3 项/)
     assert.match(await page.locator('.daily-summary').innerText(), /可清理 70 B/)
 
-    const primary = page.locator('.daily-group').filter({ has: page.getByRole('heading', { name: '首要清理' }) })
-    const optional = page.locator('.daily-group').filter({ has: page.getByRole('heading', { name: '可选' }) })
+    const primary = page.locator('.daily-group[aria-labelledby="daily-primary-title"]')
+    const optional = page.locator('.daily-group[aria-labelledby="daily-optional-title"]')
     assert.equal(await primary.locator('.daily-row').count(), 2, 'both safe rules are listed on the home page')
     assert.equal(await optional.locator('.daily-row').count(), 1, 'the caution rule is listed on the home page')
     assert.equal(await primary.locator('.daily-check').nth(0).isChecked(), true)
@@ -145,6 +145,7 @@ async function run() {
     assert.equal(await page.locator('.windows-cleanup-action').count(), 0, 'a run without skipped files keeps the entry hidden')
 
     // The selected caution row can be permanently deleted after explicit confirmation.
+    await page.getByRole('tab', { name: /^可选（/ }).click()
     await optional.locator('.daily-check').click()
     assert.match(await page.locator('.daily-bar').innerText(), /已选 3 个文件/)
     await page.locator('.primary-clean').click()
@@ -162,6 +163,7 @@ async function run() {
     assert.equal(last.deleteMode, 'direct')
 
     // A new confirmation defaults to recycle even after permanent deletion.
+    await page.getByRole('tab', { name: /^可选（/ }).click()
     await optional.locator('.daily-check').click()
     await page.locator('.primary-clean').click()
     dialog = page.getByRole('dialog', { name: '确认清理', exact: true })

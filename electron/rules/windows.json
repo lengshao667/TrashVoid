@@ -171,49 +171,6 @@
       }
     },
     {
-      "id": "windows.thumbnail-cache",
-      "revision": 4,
-      "label": "Windows 缩略图缓存",
-      "category": "system-cache",
-      "risk": "safe",
-      "compatibility": {
-        "kind": "windows-release",
-        "minVersion": "10.0.19045",
-        "maxVersion": "10.0.29999"
-      },
-      "target": {
-        "template": "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer",
-        "operation": "delete-matches",
-        "includePatterns": [
-          "thumbcache_*.db"
-        ]
-      },
-      "what": "Windows 为图片和视频预览生成的缩略图数据库。",
-      "result": "不会删除原始图片和视频，之后浏览文件夹时系统会重新生成缩略图。",
-      "plainSummary": "这是 Windows 缩略图缓存，建议删除；原始图片和视频不会受影响。",
-      "source": {
-        "name": "Microsoft Support：Windows 临时文件清理",
-        "url": "https://support.microsoft.com/en-US/Windows/Experience/Storage-FileManagement/free-up-drive-space-in-windows",
-        "license": "TrashVoid rule; Microsoft documentation referenced"
-      },
-      "tested": {
-        "platform": "Windows 10/11 x64",
-        "product": "Windows Explorer 缩略图缓存",
-        "versionRange": "Windows 10 22H2 至 Windows 11 build 26200",
-        "method": "thumbcache 文件名白名单、反向文件名样本、真实路径范围验证",
-        "status": "verified",
-        "reviewedAt": "2026-11-26"
-      },
-      "samples": {
-        "positive": [
-          "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer\\thumbcache_256.db"
-        ],
-        "negative": [
-          "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer\\iconcache_256.db"
-        ]
-      }
-    },
-    {
       "id": "windows.directx-shader-cache",
       "revision": 4,
       "label": "DirectX 着色器缓存",

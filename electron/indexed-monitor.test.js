@@ -98,3 +98,53 @@ test('Excluded indexed files still report progress and allow asynchronous cancel
   const reopened = openMonitorDatabase(database, { readOnly: true })
   try { assert.equal(stateOf(reopened).at, at); assert.equal(reopened.prepare('SELECT COUNT(*) AS n FROM checks').get().n, 1) } finally { reopened.close() }
 })
+
+test('Batched indexed comparison preserves batch boundaries, single-file exclusions, hardlinks and incremental file updates', async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'tv-monitor-batch-'))
+  t.after(async () => { assert.equal(path.dirname(base), path.resolve(os.tmpdir())); assert.ok(path.basename(base).startsWith('tv-monitor-batch-')); await fs.rm(base, { recursive: true, force: true }) })
+  const root = path.join(base, 'data'), indexDir = path.join(base, 'index'), keepDir = path.join(root, 'keep'), moveDir = path.join(root, 'moved'), database = path.join(base, 'monitor.sqlite')
+  await Promise.all([fs.mkdir(keepDir, { recursive: true }), fs.mkdir(moveDir, { recursive: true }), fs.mkdir(indexDir, { recursive: true })])
+  const stat = await fs.lstat(root, { bigint: true }), rootIdentity = `${stat.dev}:${stat.ino}`, t0 = Date.now() - 10000
+  const excludedFile = path.join(keepDir, 'ignore-me.tmp')
+  const writeSnap = (name, entries, at) => {
+    const filename = path.join(indexDir, name), writer = indexWriter(filename)
+    const rootId = writer.directory(root, stat), keepId = writer.directory(keepDir, { ...stat, ino: 2n }, rootId), moveId = writer.directory(moveDir, { ...stat, ino: 3n }, rootId)
+    for (const entry of entries) writer.file(entry.path, { ...stat, size: BigInt(entry.bytes), ino: BigInt(entry.ino), nlink: BigInt(entry.nlink || 1) }, entry.dir === 'move' ? moveId : keepId)
+    const state = { root, rootIdentity: stamp(stat), directories: 3, files: entries.length, scannedAt: new Date(at).toISOString() }
+    writer.finish(state)
+    return { filename, state }
+  }
+  const round1 = [
+    ...Array.from({ length: 405 }, (_, i) => ({ dir: 'keep', path: path.join(keepDir, `item-${i}.bin`), bytes: 100 + i, ino: 1000 + i })),
+    { dir: 'keep', path: excludedFile, bytes: 999999, ino: 9000 },
+    { dir: 'keep', path: path.join(keepDir, 'hl-a.bin'), bytes: 500, ino: 9001, nlink: 2 },
+    { dir: 'keep', path: path.join(keepDir, 'hl-b.bin'), bytes: 500, ino: 9001, nlink: 2 }
+  ]
+  const snap1 = writeSnap('snap1.sqlite', round1, t0)
+  const r1 = await compareIndexedSnapshot({ snapshot: snap1, root, database, excluded: [excludedFile] })
+  assert.equal(r1.baseline, true); assert.equal(r1.files, 407)
+
+  const round2 = round1.slice(1).map(entry => {
+    if (entry.ino === 1005) return { ...entry, dir: 'move', path: path.join(moveDir, 'moved-5.bin'), bytes: entry.bytes + 250 * 1024 * 1024 }
+    if (entry.ino === 1006) return { ...entry, bytes: entry.bytes + 1024 }
+    return entry
+  })
+  round2.push({ dir: 'move', path: path.join(moveDir, 'brand-new.bin'), bytes: 2048, ino: 9500 })
+  const snap2 = writeSnap('snap2.sqlite', round2, t0 + 5000)
+  const r2 = await compareIndexedSnapshot({ snapshot: snap2, root, database, excluded: [excludedFile] })
+  assert.equal(r2.baseline, false); assert.equal(r2.files, 407)
+
+  const db = openMonitorDatabase(database, { readOnly: true })
+  try {
+    const fileKeys = db.prepare('SELECT key,bytes FROM files').all()
+    assert.equal(fileKeys.length, 406) // 404 remaining items + 1 deduped hardlink key + 1 brand-new; excludedFile omitted
+    assert.equal(fileKeys.some(row => row.bytes === 999999), false)
+    assert.equal(fileKeys.some(row => row.key.includes(':1000:')), false) // deleted item-0 removed from files
+    const movedRow = db.prepare("SELECT folder,name,bytes FROM files WHERE key LIKE '%:1005:%'").get()
+    assert.equal(movedRow.name, 'moved-5.bin'); assert.equal(movedRow.bytes, 105 + 250 * 1024 * 1024)
+    const report = require('./disk-monitor-store').monitorReport(db, { minimumMb: 200 }, t0 + 6000)
+    assert.equal(report.groups.length, 1); assert.equal(report.groups[0].path, moveDir)
+    assert.equal(report.groups[0].added, 250 * 1024 * 1024 + 2048)
+    assert.equal(report.removed, 100)
+  } finally { db.close() }
+})

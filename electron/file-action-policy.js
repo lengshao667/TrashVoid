@@ -12,6 +12,30 @@ const PROGRAM_EXTENSIONS = /\.(?:exe|dll|sys|lnk|url|node|pyd|msi|msp|msix|appx|
 const normalize = value => path.normalize(String(value || '')).replace(/\\+$/, '').toLowerCase()
 const inside = (target, root) => Boolean(root) && (normalize(target) === normalize(root) || normalize(target).startsWith(normalize(root) + '\\'))
 const ignoredIndexes = new WeakMap()
+const appsIndexes = new WeakMap()
+function isOwnedByApp(target, apps) {
+  if (!Array.isArray(apps) || !apps.length || !target) return false
+  let keys = appsIndexes.get(apps)
+  if (!keys && Object.isFrozen(apps)) {
+    keys = new Set()
+    for (const app of apps) {
+      if (!app) continue
+      for (const root of applicationRoots(app)) {
+        const norm = normalize(root)
+        if (norm) keys.add(norm)
+      }
+    }
+    appsIndexes.set(apps, keys)
+  }
+  if (!keys) return apps.some(app => applicationRoots(app).some(root => inside(target, root)))
+  if (!keys.size) return false
+  const value = normalize(target)
+  if (keys.has(value)) return true
+  for (let position = value.indexOf('\\'); position !== -1; position = value.indexOf('\\', position + 1)) {
+    if (keys.has(value.slice(0, position))) return true
+  }
+  return false
+}
 function isExcluded(target, exclusions) {
   if (!isPreparedIgnoredExclusions(exclusions)) return exclusions.some(rule => inside(target, rule.path))
   if (!ignoredIndexes.has(exclusions)) {
@@ -43,7 +67,7 @@ function fileActionPolicy(item, { apps = null, exclusions = null } = {}) {
   // A freshly identified protected role must win over an older scan's generic format label.
   const freshProtection = explanation.preserve === true || (explanation.kind !== 'unknown' && PRESERVED_KINDS.has(explanation.kind))
   const kind = freshProtection ? explanation.kind : item?.roleKind || item?.explanationKind || explanation.kind
-  const owned = Array.isArray(apps) && apps.some(app => applicationRoots(app).some(root => inside(item?.path, root)))
+  const owned = isOwnedByApp(item?.path, apps)
   const managed = MANAGED_AREA.test(normalize(item?.path)) ||
     [process.env.LOCALAPPDATA, process.env.APPDATA, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.PROGRAMDATA].some(root => inside(item?.path, root))
   let contentKind = 'ordinary', contentLabel = '普通文件', actionLabel = '待确认'
