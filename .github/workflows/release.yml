@@ -95,7 +95,8 @@ jobs:
           }
 
       - name: Run unit tests
-        run: node --test --test-concurrency=1 "electron/**/*.test.js"
+        timeout-minutes: 25
+        run: node --test --test-concurrency=1 --test-timeout=60000 "electron/**/*.test.js"
 
       - name: Build icon and renderer bundle
         run: |
